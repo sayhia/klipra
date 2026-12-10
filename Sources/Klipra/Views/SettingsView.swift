@@ -280,31 +280,30 @@ struct SettingsView: View {
     private var notchTab: some View {
         let style = store.settings.notchVisualStyle
         let displayMode = store.settings.notchExternalDisplayMode
+        let whisperStyle = store.settings.notchWhisperStyle
+        let accentTint = store.settings.notchAccentTint
         let enabled = store.settings.notchShelfEnabled
         let styleColumns = [
-            GridItem(.flexible(), spacing: 8),
-            GridItem(.flexible(), spacing: 8),
-            GridItem(.flexible(), spacing: 8)
+            GridItem(.flexible(), spacing: 7),
+            GridItem(.flexible(), spacing: 7),
+            GridItem(.flexible(), spacing: 7),
+            GridItem(.flexible(), spacing: 7)
         ]
 
         return Form {
             Section {
-                // Live interactive macOS top-bar + Notch style & external-display studio mockup
+                // Live interactive macOS top-bar + Notch style, accent & external-display studio mockup
                 VStack(spacing: 8) {
                     ZStack(alignment: .top) {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(
                                 LinearGradient(
-                                    colors: style == .cyberNeon
-                                        ? [(Color(hex: "#06B6D4") ?? .cyan).opacity(0.30), (Color(hex: "#E879F9") ?? .pink).opacity(0.24)]
-                                        : (style == .aurora
-                                            ? [(Color(hex: "#6366F1") ?? .indigo).opacity(0.34), (Color(hex: "#EC4899") ?? .pink).opacity(0.24)]
-                                            : [(Color(hex: "#6366F1") ?? .indigo).opacity(enabled ? 0.22 : 0.08), (Color(hex: "#06B6D4") ?? .cyan).opacity(enabled ? 0.16 : 0.04)]),
+                                    colors: notchStudioBackdropColors(for: style, enabled: enabled),
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
                             )
-                            .frame(height: 92)
+                            .frame(height: 94)
 
                         // Simulated macOS menu bar strip so user clearly sees zero menu-bar icon collision
                         HStack(spacing: 8) {
@@ -322,7 +321,7 @@ struct SettingsView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "wifi")
                                 Image(systemName: "battery.100")
-                                Text("12:10")
+                                Text("12:30")
                                     .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                             }
                             .font(.system(size: 8.5))
@@ -333,19 +332,34 @@ struct SettingsView: View {
                         .background(Color.black.opacity(0.24))
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
 
-                        // Dynamic Notch preview matching BOTH visual style and external display mode
+                        // Dynamic Notch preview matching Visual Style + Accent + External Display + Whisper Style
                         if displayMode == .autoHideEdge {
                             VStack(spacing: 0) {
-                                Capsule()
-                                    .fill(notchPreviewBorder(for: style, enabled: enabled))
-                                    .frame(width: 72, height: 4)
-                                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                                if whisperStyle == .pillDot {
+                                    HStack(spacing: 4.5) {
+                                        Circle().fill(accentTint.swatchColor).frame(width: 4, height: 4)
+                                        Capsule()
+                                            .fill(notchPreviewBorder(for: style, enabled: enabled))
+                                            .frame(width: 22, height: 4)
+                                        Circle().fill(accentTint.swatchColor).frame(width: 4, height: 4)
+                                    }
                                     .padding(.top, 2)
+                                } else {
+                                    Capsule()
+                                        .fill(notchPreviewBorder(for: style, enabled: enabled))
+                                        .frame(
+                                            width: whisperStyle == .minimalLine ? 52 : 74,
+                                            height: whisperStyle == .minimalLine ? 2.5 : 4.2
+                                        )
+                                        .opacity(whisperStyle == .minimalLine ? 0.65 : 1.0)
+                                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                                        .padding(.top, 2)
+                                }
                             }
                             .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         } else if displayMode == .belowMenuBar {
-                            notchPreviewPillContent(style: style, enabled: enabled)
-                                .frame(width: 218, height: 28)
+                            notchPreviewPillContent(style: style, accentTint: accentTint, enabled: enabled)
+                                .frame(width: 220, height: 28)
                                 .background(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .fill(notchPreviewBackground(for: style, enabled: enabled))
@@ -354,15 +368,15 @@ struct SettingsView: View {
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .strokeBorder(
                                             notchPreviewBorder(for: style, enabled: enabled),
-                                            lineWidth: (style == .aurora || style == .cyberNeon) ? 1.4 : 0.9
+                                            lineWidth: (style == .aurora || style == .cyberNeon || style == .sunsetGlow) ? 1.4 : 0.9
                                         )
                                 )
                                 .shadow(color: .black.opacity(enabled ? 0.36 : 0.10), radius: 8, y: 4)
                                 .padding(.top, 28)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         } else {
-                            notchPreviewPillContent(style: style, enabled: enabled)
-                                .frame(width: 232, height: 28)
+                            notchPreviewPillContent(style: style, accentTint: accentTint, enabled: enabled)
+                                .frame(width: 234, height: 28)
                                 .background(
                                     NotchShape(topEarRadius: 9, bottomCornerRadius: 13)
                                         .fill(notchPreviewBackground(for: style, enabled: enabled))
@@ -371,7 +385,7 @@ struct SettingsView: View {
                                     NotchOutlineShape(topEarRadius: 9, bottomCornerRadius: 13)
                                         .stroke(
                                             notchPreviewBorder(for: style, enabled: enabled),
-                                            lineWidth: (style == .aurora || style == .cyberNeon) ? 1.4 : 0.9
+                                            lineWidth: (style == .aurora || style == .cyberNeon || style == .sunsetGlow) ? 1.4 : 0.9
                                         )
                                 )
                                 .shadow(color: .black.opacity(enabled ? 0.36 : 0.10), radius: 8, y: 4)
@@ -380,7 +394,9 @@ struct SettingsView: View {
                     }
                     .animation(.spring(response: 0.28, dampingFraction: 0.80), value: enabled)
                     .animation(.easeInOut(duration: 0.22), value: style)
+                    .animation(.easeInOut(duration: 0.20), value: accentTint)
                     .animation(.spring(response: 0.28, dampingFraction: 0.82), value: displayMode)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.80), value: whisperStyle)
 
                     HStack {
                         Text(store.t(displayMode.descriptionL10nKey))
@@ -404,42 +420,43 @@ struct SettingsView: View {
             Section(store.t(.sectionMacBookNotch)) {
                 Toggle(store.t(.enableNotchToggle), isOn: $store.settings.notchShelfEnabled)
 
+                // 8 Visual Styles in 4x2 grid
                 VStack(alignment: .leading, spacing: 8) {
                     Text(store.t(.notchVisualStyleLabel))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
 
-                    LazyVGrid(columns: styleColumns, spacing: 8) {
+                    LazyVGrid(columns: styleColumns, spacing: 7) {
                         ForEach(NotchVisualStyle.allCases) { item in
                             let selected = store.settings.notchVisualStyle == item
                             Button {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 store.settings.notchVisualStyle = item
                             } label: {
-                                VStack(spacing: 5) {
+                                VStack(spacing: 4) {
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         .fill(notchPreviewBackground(for: item, enabled: true))
-                                        .frame(height: 22)
+                                        .frame(height: 20)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                                 .strokeBorder(
                                                     notchPreviewBorder(for: item, enabled: true),
-                                                    lineWidth: (item == .aurora || item == .cyberNeon) ? 1.4 : 0.9
+                                                    lineWidth: (item == .aurora || item == .cyberNeon || item == .sunsetGlow) ? 1.4 : 0.9
                                                 )
                                         )
                                     Text(store.t(item.l10nKey))
-                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                                        .font(.system(size: 10, weight: selected ? .semibold : .medium))
                                         .foregroundStyle(selected ? Color.accentColor : .primary)
                                         .lineLimit(1)
                                 }
-                                .padding(6)
+                                .padding(5)
                                 .frame(maxWidth: .infinity)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: selected ? 1.4 : 0.7)
                                 )
                             }
@@ -450,9 +467,68 @@ struct SettingsView: View {
                 .disabled(!enabled)
                 .padding(.vertical, 2)
 
+                // Accent Glow Tint swatch strip
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(store.t(.notchAccentTintLabel))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(NotchAccentTint.allCases) { tint in
+                            let active = store.settings.notchAccentTint == tint
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                store.settings.notchAccentTint = tint
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if tint == .dynamic {
+                                        Image(systemName: "sparkles")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(active ? Color.accentColor : .secondary)
+                                    } else {
+                                        Circle()
+                                            .fill(tint.swatchColor)
+                                            .frame(width: 9, height: 9)
+                                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.6))
+                                    }
+                                    Text(store.t(tint.l10nKey))
+                                        .font(.system(size: 10, weight: active ? .semibold : .medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(active ? Color.accentColor : Color.primary.opacity(0.09), lineWidth: active ? 1.2 : 0.6)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .disabled(!enabled)
+                .padding(.vertical, 2)
+
+                Picker(store.t(.notchCardStyleLabel), selection: $store.settings.notchCardStyle) {
+                    ForEach(NotchCardStyle.allCases) { mode in
+                        Text(store.t(mode.l10nKey)).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!enabled)
+
                 Picker(store.t(.notchShelfSizeLabel), selection: $store.settings.notchShelfSize) {
                     ForEach(NotchShelfSize.allCases) { size in
                         Text(store.t(size.l10nKey)).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!enabled)
+
+                Picker(store.t(.notchAnimationStyleLabel), selection: $store.settings.notchAnimationStyle) {
+                    ForEach(NotchAnimationStyle.allCases) { anim in
+                        Text(store.t(anim.l10nKey)).tag(anim)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -464,6 +540,16 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(!enabled)
+
+                if displayMode == .autoHideEdge {
+                    Picker(store.t(.notchWhisperStyleLabel), selection: $store.settings.notchWhisperStyle) {
+                        ForEach(NotchWhisperStyle.allCases) { mode in
+                            Text(store.t(mode.l10nKey)).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!enabled)
+                }
 
                 Picker(store.t(.notchTriggerModeLabel), selection: Binding(
                     get: { store.settings.notchTriggerMode },
@@ -504,16 +590,40 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    private func notchPreviewPillContent(style: NotchVisualStyle, enabled: Bool) -> some View {
-        HStack(spacing: 6) {
+    private func notchStudioBackdropColors(for style: NotchVisualStyle, enabled: Bool) -> [Color] {
+        guard enabled else {
+            return [(Color(hex: "#6366F1") ?? .indigo).opacity(0.08), (Color(hex: "#06B6D4") ?? .cyan).opacity(0.04)]
+        }
+        switch style {
+        case .cyberNeon:
+            return [(Color(hex: "#06B6D4") ?? .cyan).opacity(0.32), (Color(hex: "#E879F9") ?? .pink).opacity(0.24)]
+        case .aurora:
+            return [(Color(hex: "#6366F1") ?? .indigo).opacity(0.34), (Color(hex: "#EC4899") ?? .pink).opacity(0.24)]
+        case .sunsetGlow:
+            return [(Color(hex: "#F97316") ?? .orange).opacity(0.34), (Color(hex: "#EC4899") ?? .pink).opacity(0.26)]
+        case .emeraldGlass:
+            return [(Color(hex: "#10B981") ?? .green).opacity(0.30), (Color(hex: "#0D9488") ?? .teal).opacity(0.22)]
+        default:
+            return [(Color(hex: "#6366F1") ?? .indigo).opacity(0.22), (Color(hex: "#06B6D4") ?? .cyan).opacity(0.16)]
+        }
+    }
+
+    private func notchPreviewPillContent(style: NotchVisualStyle, accentTint: NotchAccentTint, enabled: Bool) -> some View {
+        let dotColor: Color = {
+            guard enabled else { return Color.secondary.opacity(0.5) }
+            if let fixed = accentTint.fixedColor { return fixed }
+            switch style {
+            case .cyberNeon: return Color(hex: "#22D3EE") ?? .cyan
+            case .sunsetGlow: return Color(hex: "#FB923C") ?? .orange
+            case .emeraldGlass: return Color(hex: "#34D399") ?? .green
+            case .minimal: return Color.white.opacity(0.75)
+            default: return Color(hex: "#818CF8") ?? .indigo
+            }
+        }()
+
+        return HStack(spacing: 6) {
             Circle()
-                .fill(
-                    enabled
-                        ? (style == .cyberNeon
-                            ? (Color(hex: "#22D3EE") ?? .cyan)
-                            : (style == .minimal ? Color.white.opacity(0.75) : (Color(hex: "#818CF8") ?? .indigo)))
-                        : Color.secondary.opacity(0.5)
-                )
+                .fill(dotColor)
                 .frame(width: 6, height: 6)
             Text(store.t(.appName))
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -571,6 +681,28 @@ struct SettingsView: View {
                     endPoint: .trailing
                 )
             )
+        case .sunsetGlow:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.22, green: 0.09, blue: 0.10).opacity(0.96 * alpha),
+                        Color(red: 0.14, green: 0.06, blue: 0.16).opacity(0.96 * alpha)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        case .emeraldGlass:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.05, green: 0.20, blue: 0.16).opacity(0.84 * alpha),
+                        Color(red: 0.04, green: 0.12, blue: 0.13).opacity(0.88 * alpha)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
         }
     }
 
@@ -589,6 +721,22 @@ struct SettingsView: View {
             return AnyShapeStyle(
                 LinearGradient(
                     colors: [Color(hex: "#22D3EE") ?? .cyan, Color(hex: "#E879F9") ?? .pink],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .sunsetGlow:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(hex: "#FBBF24") ?? .yellow, Color(hex: "#F97316") ?? .orange, Color(hex: "#EC4899") ?? .pink],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .emeraldGlass:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(hex: "#34D399") ?? .green, Color(hex: "#14B8A6") ?? .teal],
                     startPoint: .leading,
                     endPoint: .trailing
                 )

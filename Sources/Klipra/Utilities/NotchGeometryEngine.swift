@@ -52,12 +52,40 @@ struct NotchLayoutRequest: Equatable {
     let isExpanded: Bool
     let isPulsing: Bool
     let showSearchField: Bool
+    let showStyleDrawer: Bool
+    let showInlineInspector: Bool
     let hasInlineQueueBar: Bool
     let isHoveringPill: Bool
     let externalDisplayMode: NotchExternalDisplayMode
     let shelfSize: NotchShelfSize
     let hideInFullScreen: Bool
     let forceShowInFullScreen: Bool
+
+    init(
+        isExpanded: Bool,
+        isPulsing: Bool,
+        showSearchField: Bool,
+        showStyleDrawer: Bool = false,
+        showInlineInspector: Bool = false,
+        hasInlineQueueBar: Bool,
+        isHoveringPill: Bool,
+        externalDisplayMode: NotchExternalDisplayMode,
+        shelfSize: NotchShelfSize,
+        hideInFullScreen: Bool,
+        forceShowInFullScreen: Bool
+    ) {
+        self.isExpanded = isExpanded
+        self.isPulsing = isPulsing
+        self.showSearchField = showSearchField
+        self.showStyleDrawer = showStyleDrawer
+        self.showInlineInspector = showInlineInspector
+        self.hasInlineQueueBar = hasInlineQueueBar
+        self.isHoveringPill = isHoveringPill
+        self.externalDisplayMode = externalDisplayMode
+        self.shelfSize = shelfSize
+        self.hideInFullScreen = hideInFullScreen
+        self.forceShowInFullScreen = forceShowInFullScreen
+    }
 }
 
 struct NotchLayoutSolution: Equatable {
@@ -105,10 +133,14 @@ enum NotchGeometryEngine {
         let preferredExpandedShellWidth = min(request.shelfSize.preferredShellWidth, maxSafeShellWidth)
 
         let searchExtra: CGFloat = request.showSearchField ? 38 : 0
+        let styleExtra: CGFloat = request.showStyleDrawer ? 42 : 0
+        let inspectorExtra: CGFloat = request.showInlineInspector ? 124 : 0
         let queueExtra: CGFloat = request.hasInlineQueueBar ? 32 : 0
         let expandedShellHeight: CGFloat = request.shelfSize.expandedBaseHeight
             + (hasNotch ? 2 : 0)
             + searchExtra
+            + styleExtra
+            + inspectorExtra
             + queueExtra
 
         let shellWidth: CGFloat

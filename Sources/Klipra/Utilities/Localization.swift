@@ -536,6 +536,42 @@ enum L10nKey: String, CaseIterable {
     case notchCycleStyleTooltip
     case notchPausedIndicator
     case notchDropPanelPrompt
+    case notchStyleSunsetGlow
+    case notchStyleEmeraldGlass
+    case notchAccentTintLabel
+    case notchAccentDynamic
+    case notchAccentIndigo
+    case notchAccentRose
+    case notchAccentEmerald
+    case notchAccentAmber
+    case notchAccentCyan
+    case notchAccentMonochrome
+    case notchCardStyleLabel
+    case notchCardRichVisual
+    case notchCardGlassMinimal
+    case notchCardCompactList
+    case notchAnimationStyleLabel
+    case notchAnimSilky
+    case notchAnimSnappy
+    case notchAnimBouncy
+    case notchAnimMinimal
+    case notchWhisperStyleLabel
+    case notchWhisperSubtleGlow
+    case notchWhisperMinimalLine
+    case notchWhisperPillDot
+    case notchStyleDrawerTooltip
+    case notchInlineInspectTitle
+    case notchOpenInTimelineAction
+    case notchSmartOpenURL
+    case notchSmartCopyOCR
+    case notchSmartCopyRGB
+    case notchSmartRevealFinder
+    case notchSmartPrettyJSON
+    case notchSmartPlainPaste
+    case notchEmptyTakeScreenshot
+    case notchEmptyPickColor
+    case notchEmptyPinLatest
+    case notchModifierClickHint
 }
 
 enum L10n {
@@ -1030,7 +1066,43 @@ enum L10n {
         .notchStyleSwitchedFormat: "Notch Style: %@",
         .notchCycleStyleTooltip: "Switch Notch Style (⌘S)",
         .notchPausedIndicator: "Paused",
-        .notchDropPanelPrompt: "Add to Klipra Shelf"
+        .notchDropPanelPrompt: "Add to Klipra Shelf",
+        .notchStyleSunsetGlow: "Sunset Glow",
+        .notchStyleEmeraldGlass: "Emerald Glass",
+        .notchAccentTintLabel: "Accent Glow",
+        .notchAccentDynamic: "Dynamic",
+        .notchAccentIndigo: "Indigo",
+        .notchAccentRose: "Rose",
+        .notchAccentEmerald: "Emerald",
+        .notchAccentAmber: "Amber",
+        .notchAccentCyan: "Cyan",
+        .notchAccentMonochrome: "Mono",
+        .notchCardStyleLabel: "Card Style",
+        .notchCardRichVisual: "Rich Visual",
+        .notchCardGlassMinimal: "Glass Minimal",
+        .notchCardCompactList: "Compact Deck",
+        .notchAnimationStyleLabel: "Motion Physics",
+        .notchAnimSilky: "Silky",
+        .notchAnimSnappy: "Snappy",
+        .notchAnimBouncy: "Bouncy",
+        .notchAnimMinimal: "Minimal",
+        .notchWhisperStyleLabel: "External Handle Style",
+        .notchWhisperSubtleGlow: "Glow Bar",
+        .notchWhisperMinimalLine: "Hairline",
+        .notchWhisperPillDot: "Constellation",
+        .notchStyleDrawerTooltip: "Customize Notch Style (⌘S cycle)",
+        .notchInlineInspectTitle: "Quick Inspect",
+        .notchOpenInTimelineAction: "Full Preview",
+        .notchSmartOpenURL: "Open URL",
+        .notchSmartCopyOCR: "Copy OCR",
+        .notchSmartCopyRGB: "Copy RGB",
+        .notchSmartRevealFinder: "Reveal",
+        .notchSmartPrettyJSON: "Pretty JSON",
+        .notchSmartPlainPaste: "Plain Paste",
+        .notchEmptyTakeScreenshot: "Screenshot",
+        .notchEmptyPickColor: "Pick Color",
+        .notchEmptyPinLatest: "Pin Latest",
+        .notchModifierClickHint: "⇧Click Plain · ⌘Click Copy · ⌥Click Queue"
     ]
 
     // MARK: - Simplified Chinese (简体中文)
@@ -1505,7 +1577,43 @@ enum L10n {
         .notchStyleSwitchedFormat: "刘海样式：%@",
         .notchCycleStyleTooltip: "切换刘海架样式 (⌘S)",
         .notchPausedIndicator: "已暂停",
-        .notchDropPanelPrompt: "收入 Klipra 刘海架"
+        .notchDropPanelPrompt: "收入 Klipra 刘海架",
+        .notchStyleSunsetGlow: "落日余晖",
+        .notchStyleEmeraldGlass: "翡翠琉璃",
+        .notchAccentTintLabel: "光晕强调色",
+        .notchAccentDynamic: "跟随内容",
+        .notchAccentIndigo: "靛蓝",
+        .notchAccentRose: "玫红",
+        .notchAccentEmerald: "翡翠",
+        .notchAccentAmber: "琥珀",
+        .notchAccentCyan: "青光",
+        .notchAccentMonochrome: "素白",
+        .notchCardStyleLabel: "卡片样式",
+        .notchCardRichVisual: "精装视觉",
+        .notchCardGlassMinimal: "清透玻璃",
+        .notchCardCompactList: "高密紧凑",
+        .notchAnimationStyleLabel: "动画手感",
+        .notchAnimSilky: "丝滑柔顺",
+        .notchAnimSnappy: "利落干脆",
+        .notchAnimBouncy: "灵动回弹",
+        .notchAnimMinimal: "极简克制",
+        .notchWhisperStyleLabel: "副屏顶部拉手形态",
+        .notchWhisperSubtleGlow: "微光拉手",
+        .notchWhisperMinimalLine: "极细隐形线",
+        .notchWhisperPillDot: "三点微光",
+        .notchStyleDrawerTooltip: "展开实时换肤彩带 (⌘S 循环切换)",
+        .notchInlineInspectTitle: "原地快览",
+        .notchOpenInTimelineAction: "完整预览",
+        .notchSmartOpenURL: "打开链接",
+        .notchSmartCopyOCR: "复制文字",
+        .notchSmartCopyRGB: "复制 RGB",
+        .notchSmartRevealFinder: "访达显示",
+        .notchSmartPrettyJSON: "美化 JSON",
+        .notchSmartPlainPaste: "纯文本粘贴",
+        .notchEmptyTakeScreenshot: "框选截屏",
+        .notchEmptyPickColor: "屏幕取色",
+        .notchEmptyPinLatest: "置顶最新一条",
+        .notchModifierClickHint: "⇧点纯文本 · ⌘点仅复制 · ⌥点入队列"
     ]
 
     // MARK: - Traditional Chinese (繁體中文)
@@ -1980,7 +2088,43 @@ enum L10n {
         .notchStyleSwitchedFormat: "瀏海樣式：%@",
         .notchCycleStyleTooltip: "切換瀏海架樣式 (⌘S)",
         .notchPausedIndicator: "已暫停",
-        .notchDropPanelPrompt: "收入 Klipra 瀏海架"
+        .notchDropPanelPrompt: "收入 Klipra 瀏海架",
+        .notchStyleSunsetGlow: "落日餘暉",
+        .notchStyleEmeraldGlass: "翡翠琉璃",
+        .notchAccentTintLabel: "光暈強調色",
+        .notchAccentDynamic: "跟隨內容",
+        .notchAccentIndigo: "靛藍",
+        .notchAccentRose: "玫紅",
+        .notchAccentEmerald: "翡翠",
+        .notchAccentAmber: "琥珀",
+        .notchAccentCyan: "青光",
+        .notchAccentMonochrome: "素白",
+        .notchCardStyleLabel: "卡片樣式",
+        .notchCardRichVisual: "精裝視覺",
+        .notchCardGlassMinimal: "清透玻璃",
+        .notchCardCompactList: "高密精簡",
+        .notchAnimationStyleLabel: "動畫手感",
+        .notchAnimSilky: "絲滑柔順",
+        .notchAnimSnappy: "俐落乾脆",
+        .notchAnimBouncy: "靈動回彈",
+        .notchAnimMinimal: "極簡克制",
+        .notchWhisperStyleLabel: "副螢幕頂部拉手形態",
+        .notchWhisperSubtleGlow: "微光拉手",
+        .notchWhisperMinimalLine: "極細隱形線",
+        .notchWhisperPillDot: "三點微光",
+        .notchStyleDrawerTooltip: "展開即時換膚彩帶 (⌘S 循環切換)",
+        .notchInlineInspectTitle: "原地快覽",
+        .notchOpenInTimelineAction: "完整預覽",
+        .notchSmartOpenURL: "開啟連結",
+        .notchSmartCopyOCR: "複製文字",
+        .notchSmartCopyRGB: "複製 RGB",
+        .notchSmartRevealFinder: "在 Finder 顯示",
+        .notchSmartPrettyJSON: "美化 JSON",
+        .notchSmartPlainPaste: "純文字貼上",
+        .notchEmptyTakeScreenshot: "框選截圖",
+        .notchEmptyPickColor: "螢幕取色",
+        .notchEmptyPinLatest: "釘選最新一筆",
+        .notchModifierClickHint: "⇧點純文字 · ⌘點僅複製 · ⌥點入佇列"
     ]
 
     // MARK: - Japanese (日本語)
@@ -2455,6 +2599,42 @@ enum L10n {
         .notchStyleSwitchedFormat: "ノッチスタイル：%@",
         .notchCycleStyleTooltip: "ノッチスタイル切替 (⌘S)",
         .notchPausedIndicator: "一時停止中",
-        .notchDropPanelPrompt: "Klipra シェルフに追加"
+        .notchDropPanelPrompt: "Klipra シェルフに追加",
+        .notchStyleSunsetGlow: "サンセット",
+        .notchStyleEmeraldGlass: "エメラルドグラス",
+        .notchAccentTintLabel: "アクセント発光",
+        .notchAccentDynamic: "自動連動",
+        .notchAccentIndigo: "インディゴ",
+        .notchAccentRose: "ローズ",
+        .notchAccentEmerald: "エメラルド",
+        .notchAccentAmber: "アンバー",
+        .notchAccentCyan: "シアン",
+        .notchAccentMonochrome: "モノクロ",
+        .notchCardStyleLabel: "カードスタイル",
+        .notchCardRichVisual: "リッチビジュアル",
+        .notchCardGlassMinimal: "グラスミニマル",
+        .notchCardCompactList: "高密度コンパクト",
+        .notchAnimationStyleLabel: "モーション物理",
+        .notchAnimSilky: "シルキー",
+        .notchAnimSnappy: "スナッピー",
+        .notchAnimBouncy: "バウンシー",
+        .notchAnimMinimal: "ミニマル",
+        .notchWhisperStyleLabel: "外部ハンドル形状",
+        .notchWhisperSubtleGlow: "グロウバー",
+        .notchWhisperMinimalLine: "ヘアライン",
+        .notchWhisperPillDot: "3ドット",
+        .notchStyleDrawerTooltip: "ライブスタイル切替リボン (⌘S 循環)",
+        .notchInlineInspectTitle: "クイック検視",
+        .notchOpenInTimelineAction: "フルプレビュー",
+        .notchSmartOpenURL: "URLを開く",
+        .notchSmartCopyOCR: "OCRコピー",
+        .notchSmartCopyRGB: "RGBコピー",
+        .notchSmartRevealFinder: "Finderで表示",
+        .notchSmartPrettyJSON: "JSON整形",
+        .notchSmartPlainPaste: "プレーン貼付",
+        .notchEmptyTakeScreenshot: "スクリーンショット",
+        .notchEmptyPickColor: "カラーピック",
+        .notchEmptyPinLatest: "最新をピン留め",
+        .notchModifierClickHint: "⇧クリック純文 · ⌘コピー · ⌥キュー"
     ]
 }

@@ -39,9 +39,13 @@ enum NotchTab: String, CaseIterable, Identifiable {
         guard let idx = all.firstIndex(of: self) else { return .recent }
         return all[(idx - 1 + all.count) % all.count]
     }
+
+    var orderIndex: Int {
+        Self.allCases.firstIndex(of: self) ?? 0
+    }
 }
 
-// MARK: - Style-Aware Surface Token Palette (6 Curated Visual Styles)
+// MARK: - Style-Aware Surface Token Palette (8 Curated Visual Styles)
 
 struct NotchStylePalette {
     let style: NotchVisualStyle
@@ -49,11 +53,13 @@ struct NotchStylePalette {
     var cardFill: Color {
         switch style {
         case .obsidian: return Color.white.opacity(0.055)
-        case .frostedGlass: return Color.white.opacity(0.11)
-        case .aurora: return Color(red: 0.14, green: 0.11, blue: 0.24).opacity(0.55)
+        case .frostedGlass: return Color.white.opacity(0.115)
+        case .aurora: return Color(red: 0.14, green: 0.11, blue: 0.24).opacity(0.56)
         case .minimal: return Color.white.opacity(0.05)
-        case .titanium: return Color(red: 0.24, green: 0.26, blue: 0.30).opacity(0.45)
+        case .titanium: return Color(red: 0.24, green: 0.26, blue: 0.30).opacity(0.46)
         case .cyberNeon: return Color(red: 0.08, green: 0.12, blue: 0.22).opacity(0.72)
+        case .sunsetGlow: return Color(red: 0.24, green: 0.12, blue: 0.16).opacity(0.56)
+        case .emeraldGlass: return Color(red: 0.06, green: 0.22, blue: 0.18).opacity(0.48)
         }
     }
 
@@ -61,7 +67,9 @@ struct NotchStylePalette {
         switch style {
         case .frostedGlass: return Color.white.opacity(0.12)
         case .titanium: return Color.white.opacity(0.10)
-        case .cyberNeon: return Color(hex: "#22D3EE")?.opacity(0.08) ?? Color.cyan.opacity(0.08)
+        case .cyberNeon: return (Color(hex: "#22D3EE") ?? .cyan).opacity(0.08)
+        case .sunsetGlow: return (Color(hex: "#FB923C") ?? .orange).opacity(0.10)
+        case .emeraldGlass: return (Color(hex: "#34D399") ?? .green).opacity(0.10)
         default: return Color.white.opacity(0.07)
         }
     }
@@ -70,6 +78,8 @@ struct NotchStylePalette {
         switch style {
         case .aurora: return (Color(hex: "#818CF8") ?? .indigo).opacity(0.32)
         case .cyberNeon: return (Color(hex: "#06B6D4") ?? .cyan).opacity(0.28)
+        case .sunsetGlow: return (Color(hex: "#F97316") ?? .orange).opacity(0.34)
+        case .emeraldGlass: return (Color(hex: "#10B981") ?? .green).opacity(0.32)
         case .titanium: return Color.white.opacity(0.22)
         case .frostedGlass: return Color.white.opacity(0.24)
         default: return Color.white.opacity(0.18)
@@ -80,6 +90,8 @@ struct NotchStylePalette {
         switch style {
         case .aurora: return (Color(hex: "#C084FC") ?? .purple).opacity(0.24)
         case .cyberNeon: return (Color(hex: "#22D3EE") ?? .cyan).opacity(0.26)
+        case .sunsetGlow: return (Color(hex: "#FDBA74") ?? .orange).opacity(0.26)
+        case .emeraldGlass: return (Color(hex: "#34D399") ?? .green).opacity(0.24)
         case .titanium: return Color.white.opacity(0.18)
         case .frostedGlass: return Color.white.opacity(0.16)
         default: return Color.white.opacity(0.10)
@@ -89,8 +101,8 @@ struct NotchStylePalette {
     var specularTopOpacity: Double {
         switch style {
         case .titanium: return 0.38
-        case .frostedGlass: return 0.34
-        case .cyberNeon: return 0.24
+        case .frostedGlass, .emeraldGlass: return 0.34
+        case .cyberNeon, .sunsetGlow: return 0.25
         case .aurora: return 0.22
         case .minimal: return 0.10
         case .obsidian: return 0.16
@@ -99,10 +111,44 @@ struct NotchStylePalette {
 
     var rimLineWidth: CGFloat {
         switch style {
-        case .aurora, .cyberNeon: return 1.55
-        case .titanium: return 1.35
+        case .aurora, .cyberNeon, .sunsetGlow: return 1.55
+        case .titanium, .emeraldGlass: return 1.35
         case .frostedGlass: return 1.25
         case .obsidian, .minimal: return 1.1
+        }
+    }
+
+    var supportsAnimatedRim: Bool {
+        switch style {
+        case .aurora, .cyberNeon, .sunsetGlow, .emeraldGlass: return true
+        default: return false
+        }
+    }
+}
+
+/// Animated 3-bar mini equalizer indicator during FIFO Paste Queue recording (0% CPU when idle or Reduce Motion).
+private struct NotchQueueWaveformView: View {
+    let reduceMotion: Bool
+    @State private var phase: Bool = false
+
+    var body: some View {
+        HStack(spacing: 1.5) {
+            Capsule()
+                .fill(Color(hex: "#FB7185") ?? .red)
+                .frame(width: 2, height: phase ? 9 : 4)
+            Capsule()
+                .fill(Color(hex: "#EF4444") ?? .red)
+                .frame(width: 2, height: phase ? 5 : 10)
+            Capsule()
+                .fill(Color(hex: "#F59E0B") ?? .orange)
+                .frame(width: 2, height: phase ? 8 : 3.5)
+        }
+        .frame(width: 10, height: 11, alignment: .center)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.48).repeatForever(autoreverses: true)) {
+                phase = true
+            }
         }
     }
 }
@@ -138,6 +184,11 @@ final class NotchShelfModel: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var quickTypeFilter: ClipType?
     @Published var showSearchField: Bool = false
+    @Published var showStyleDrawer: Bool = false
+    @Published var showInlineInspector: Bool = false
+    @Published var tabTransitionDirection: Int = 1
+    @Published var carouselEdgeBounceX: CGFloat = 0
+    @Published var pinnedSparkleID: UUID?
     @Published var searchFocusTick: Int = 0
     @Published var capturePulseClip: ClipItem?
     @Published var collapsedPeekLabel: String?
@@ -149,6 +200,8 @@ final class NotchShelfModel: ObservableObject {
     private var dropSuccessTask: DispatchWorkItem?
     private var pillPasteTask: DispatchWorkItem?
     private var styleBannerTask: DispatchWorkItem?
+    private var edgeBounceTask: DispatchWorkItem?
+    private var pinSparkleTask: DispatchWorkItem?
 
     func items(from store: ClipboardStore) -> [ClipItem] {
         var base: [ClipItem]
@@ -266,6 +319,34 @@ final class NotchShelfModel: ObservableObject {
         styleBannerTask = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
+
+    func triggerEdgeBounce(direction: CGFloat) {
+        edgeBounceTask?.cancel()
+        withAnimation(.spring(response: 0.14, dampingFraction: 0.65)) {
+            carouselEdgeBounceX = direction * 6.5
+        }
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
+                self?.carouselEdgeBounceX = 0
+            }
+        }
+        edgeBounceTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09, execute: work)
+    }
+
+    func triggerPinSparkle(for itemID: UUID) {
+        pinSparkleTask?.cancel()
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+            pinnedSparkleID = itemID
+        }
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeOut(duration: 0.28)) {
+                self?.pinnedSparkleID = nil
+            }
+        }
+        pinSparkleTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.72, execute: work)
+    }
 }
 
 // MARK: - Animatable Dynamic Island / Hardware Notch Shape (G2 Smooth Cubic Ears)
@@ -379,6 +460,8 @@ struct NotchShelfView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var pulseBreath: Bool = false
     @State private var isHoveringCarousel: Bool = false
+    @State private var cursorSpotlight: CGPoint? = nil
+    @State private var cardsRevealed: Bool = false
 
     private var shelfItems: [ClipItem] {
         notchModel.items(from: store)
@@ -420,13 +503,23 @@ struct NotchShelfView: View {
         if notchModel.isExpanded {
             let baseExpanded = shelfSize.expandedBaseHeight + (notchModel.hasHardwareNotch ? 2 : 0)
             let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
+            let styleExtra: CGFloat = notchModel.showStyleDrawer ? 42 : 0
+            let inspectorExtra: CGFloat = notchModel.showInlineInspector ? 124 : 0
             let queueExtra: CGFloat = hasInlineQueueBar ? 32 : 0
-            return baseExpanded + searchExtra + queueExtra
+            return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
         }
         if notchModel.capturePulseClip != nil {
             return max(38, notchModel.notchBaseHeight + 4)
         }
         return notchModel.isHoveringPill ? notchModel.notchBaseHeight + 3 : notchModel.notchBaseHeight
+    }
+
+    private var effectiveTileWidth: CGFloat {
+        round(shelfSize.tileWidth * store.settings.notchCardStyle.widthMultiplier)
+    }
+
+    private var motionAnim: Animation {
+        store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
     }
 
     private var topEarRadius: CGFloat {
@@ -442,13 +535,16 @@ struct NotchShelfView: View {
             return Color(hex: "#10B981") ?? .green
         }
         if notchModel.isDropTargeted {
-            return Color(hex: "#818CF8") ?? .indigo
+            return store.settings.notchAccentTint.fixedColor ?? (Color(hex: "#818CF8") ?? .indigo)
         }
         if store.isQueueRecording {
             return Color(hex: "#EF4444") ?? .red
         }
         if notchModel.isPinnedOpen && notchModel.isExpanded {
             return Color(hex: "#F59E0B") ?? .orange
+        }
+        if let fixedAccent = store.settings.notchAccentTint.fixedColor {
+            return fixedAccent
         }
         if let pulseClip = notchModel.capturePulseClip, !notchModel.isExpanded {
             return accentColor(for: pulseClip)
@@ -483,7 +579,7 @@ struct NotchShelfView: View {
         switch visualStyle {
         case .minimal:
             return 0.0
-        case .aurora:
+        case .aurora, .sunsetGlow:
             if notchModel.isExpanded { return 0.30 }
             if notchModel.capturePulseClip != nil { return 0.42 }
             if notchModel.isHoveringPill { return 0.28 }
@@ -493,6 +589,10 @@ struct NotchShelfView: View {
             if notchModel.capturePulseClip != nil { return 0.38 }
             if notchModel.isHoveringPill { return 0.26 }
             return 0.16
+        case .emeraldGlass:
+            if notchModel.isExpanded { return 0.24 }
+            if notchModel.capturePulseClip != nil { return 0.34 }
+            return 0.14
         case .titanium:
             if notchModel.isExpanded { return 0.14 }
             if notchModel.capturePulseClip != nil { return 0.22 }
@@ -509,67 +609,86 @@ struct NotchShelfView: View {
         }
     }
 
-    private var rimStrokeGradient: LinearGradient {
+    private func rimColors(phase: Double = 0) -> [Color] {
         if notchModel.isDropTargeted {
-            return LinearGradient(
-                colors: [ambientAccent.opacity(0.95), ambientAccent.opacity(0.65), ambientAccent.opacity(0.95)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            return [ambientAccent.opacity(0.95), Color.white.opacity(0.80), ambientAccent.opacity(0.95)]
         }
         switch visualStyle {
         case .aurora:
-            return LinearGradient(
-                colors: [
-                    (Color(hex: "#818CF8") ?? .indigo).opacity(0.85),
-                    (Color(hex: "#C084FC") ?? .purple).opacity(0.75),
-                    (Color(hex: "#F472B6") ?? .pink).opacity(0.85)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
+            return [
+                (Color(hex: "#818CF8") ?? .indigo).opacity(0.88),
+                (Color(hex: "#C084FC") ?? .purple).opacity(0.78),
+                (Color(hex: "#F472B6") ?? .pink).opacity(0.88),
+                (Color(hex: "#818CF8") ?? .indigo).opacity(0.88)
+            ]
         case .cyberNeon:
-            return LinearGradient(
-                colors: [
-                    (Color(hex: "#22D3EE") ?? .cyan).opacity(0.92),
-                    (Color(hex: "#6366F1") ?? .indigo).opacity(0.72),
-                    (Color(hex: "#E879F9") ?? .pink).opacity(0.90)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
+            return [
+                (Color(hex: "#22D3EE") ?? .cyan).opacity(0.95),
+                (Color(hex: "#6366F1") ?? .indigo).opacity(0.75),
+                (Color(hex: "#E879F9") ?? .pink).opacity(0.92),
+                (Color(hex: "#22D3EE") ?? .cyan).opacity(0.95)
+            ]
+        case .sunsetGlow:
+            return [
+                (Color(hex: "#FBBF24") ?? .yellow).opacity(0.90),
+                (Color(hex: "#F97316") ?? .orange).opacity(0.84),
+                (Color(hex: "#EC4899") ?? .pink).opacity(0.88),
+                (Color(hex: "#FBBF24") ?? .yellow).opacity(0.90)
+            ]
+        case .emeraldGlass:
+            return [
+                (Color(hex: "#34D399") ?? .green).opacity(0.84),
+                (Color(hex: "#14B8A6") ?? .teal).opacity(0.68),
+                Color.white.opacity(0.36),
+                (Color(hex: "#34D399") ?? .green).opacity(0.84)
+            ]
         case .titanium:
-            return LinearGradient(
-                colors: [
-                    Color.white.opacity(0.42),
-                    Color(white: 0.72).opacity(0.24),
-                    Color.white.opacity(0.32)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            return [
+                Color.white.opacity(0.42),
+                Color(white: 0.72).opacity(0.24),
+                Color.white.opacity(0.32)
+            ]
         case .frostedGlass:
-            return LinearGradient(
-                colors: [Color.white.opacity(0.34), Color.white.opacity(0.18), Color.white.opacity(0.30)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            return [Color.white.opacity(0.34), Color.white.opacity(0.18), Color.white.opacity(0.30)]
         case .minimal:
-            return LinearGradient(
-                colors: [Color.white.opacity(0.12), Color.white.opacity(0.14)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            return [Color.white.opacity(0.12), Color.white.opacity(0.14)]
         case .obsidian:
-            return LinearGradient(
-                colors: [
-                    Color.white.opacity(0.03),
-                    Color.white.opacity(notchModel.isExpanded ? 0.14 : (notchModel.isHoveringPill ? 0.24 : 0.14)),
-                    Color.white.opacity(notchModel.isExpanded ? 0.20 : 0.18)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            return [
+                Color.white.opacity(0.03),
+                Color.white.opacity(notchModel.isExpanded ? 0.14 : (notchModel.isHoveringPill ? 0.24 : 0.14)),
+                Color.white.opacity(notchModel.isExpanded ? 0.20 : 0.18)
+            ]
+        }
+    }
+
+    private var rimStrokeGradient: LinearGradient {
+        LinearGradient(
+            colors: rimColors(),
+            startPoint: palette.supportsAnimatedRim ? .leading : .top,
+            endPoint: palette.supportsAnimatedRim ? .trailing : .bottom
+        )
+    }
+
+    @ViewBuilder
+    private func animatedRimOverlay<S: Shape>(shape: S, isClosed: Bool) -> some View {
+        let shouldFlow = (notchModel.isExpanded || notchModel.isDropTargeted)
+            && (palette.supportsAnimatedRim || notchModel.isDropTargeted)
+            && !reduceMotion
+            && store.settings.notchAnimationStyle != .minimal
+
+        if shouldFlow {
+            TimelineView(.periodic(from: .now, by: 1.0 / 24.0)) { context in
+                let angle = Angle.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7.0) / 7.0 * 360.0)
+                let grad = AngularGradient(colors: rimColors(), center: .center, angle: angle)
+                shape
+                    .stroke(grad, lineWidth: notchModel.isDropTargeted ? 2.4 : palette.rimLineWidth)
+            }
+        } else {
+            shape
+                .stroke(
+                    rimStrokeGradient,
+                    lineWidth: notchModel.isDropTargeted ? 2.4 : palette.rimLineWidth
+                )
         }
     }
 
@@ -616,6 +735,17 @@ struct NotchShelfView: View {
                 pulseBreath = false
             }
         }
+        .onChange(of: notchModel.isExpanded) { _, expanded in
+            if expanded {
+                cardsRevealed = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                    cardsRevealed = true
+                }
+            } else {
+                cardsRevealed = false
+                cursorSpotlight = nil
+            }
+        }
         .onChange(of: store.isQueueRecording) { _, recording in
             if recording && !reduceMotion {
                 withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
@@ -641,18 +771,23 @@ struct NotchShelfView: View {
                 topAttachedNotchShell
             }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.30, dampingFraction: 0.80), value: notchModel.showSearchField)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.28, dampingFraction: 0.78), value: notchModel.isHoveringPill)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78), value: notchModel.capturePulseClip?.id)
+        .animation(motionAnim, value: notchModel.showSearchField)
+        .animation(motionAnim, value: notchModel.showStyleDrawer)
+        .animation(motionAnim, value: notchModel.showInlineInspector)
+        .animation(motionAnim, value: notchModel.isHoveringPill)
+        .animation(motionAnim, value: notchModel.capturePulseClip?.id)
         .animation(.easeInOut(duration: 0.20), value: notchModel.isDropTargeted)
         .animation(.easeInOut(duration: 0.22), value: store.settings.notchVisualStyle)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.30, dampingFraction: 0.82), value: store.settings.notchShelfSize)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.28, dampingFraction: 0.82), value: hasInlineQueueBar)
+        .animation(.easeInOut(duration: 0.20), value: store.settings.notchAccentTint)
+        .animation(motionAnim, value: store.settings.notchCardStyle)
+        .animation(motionAnim, value: store.settings.notchShelfSize)
+        .animation(motionAnim, value: hasInlineQueueBar)
     }
 
-    /// Ultra-slim top-edge whisper trigger bar on external displays so menu bar icons are never blocked.
+    /// Ultra-slim top-edge whisper trigger bar on external displays (3 selectable handle styles).
     private var whisperEdgeHandle: some View {
         let hovered = notchModel.isHoveringPill || notchModel.isDropTargeted
+        let whisperStyle = store.settings.notchWhisperStyle
         let handleColor: Color = {
             if notchModel.pillPastedFeedback { return Color(hex: "#34D399") ?? .green }
             if store.isQueueRecording { return Color(hex: "#EF4444") ?? .red }
@@ -660,6 +795,8 @@ struct NotchShelfView: View {
             if visualStyle == .minimal { return .white.opacity(0.68) }
             if visualStyle == .titanium { return Color(white: 0.84) }
             if visualStyle == .cyberNeon { return Color(hex: "#22D3EE") ?? .cyan }
+            if visualStyle == .sunsetGlow { return Color(hex: "#FB923C") ?? .orange }
+            if visualStyle == .emeraldGlass { return Color(hex: "#34D399") ?? .green }
             return ambientAccent
         }()
 
@@ -672,6 +809,10 @@ struct NotchShelfView: View {
                 return [Color(hex: "#818CF8") ?? .indigo, Color(hex: "#EC4899") ?? .pink]
             case .cyberNeon:
                 return [Color(hex: "#22D3EE") ?? .cyan, Color(hex: "#E879F9") ?? .pink]
+            case .sunsetGlow:
+                return [Color(hex: "#FBBF24") ?? .yellow, Color(hex: "#EC4899") ?? .pink]
+            case .emeraldGlass:
+                return [Color(hex: "#34D399") ?? .green, Color(hex: "#14B8A6") ?? .teal]
             case .titanium:
                 return [Color.white.opacity(hovered ? 0.92 : 0.65), Color(white: 0.62).opacity(hovered ? 0.85 : 0.50)]
             default:
@@ -681,13 +822,27 @@ struct NotchShelfView: View {
 
         return VStack(spacing: 0) {
             ZStack {
-                Capsule()
-                    .fill(LinearGradient(colors: barColors, startPoint: .leading, endPoint: .trailing))
-                    .frame(
-                        width: notchModel.pillPastedFeedback ? 116 : (hovered ? 104 : 62),
-                        height: (hovered || notchModel.pillPastedFeedback) ? 10 : 3.5
-                    )
-                    .shadow(color: handleColor.opacity(hovered ? 0.68 : 0.35), radius: hovered ? 6 : 3, y: 1)
+                if !hovered && !notchModel.pillPastedFeedback && whisperStyle == .pillDot {
+                    HStack(spacing: 4.5) {
+                        Circle().fill(barColors.first ?? handleColor).frame(width: 3.5, height: 3.5)
+                        Capsule()
+                            .fill(LinearGradient(colors: barColors, startPoint: .leading, endPoint: .trailing))
+                            .frame(width: 18, height: 3.5)
+                        Circle().fill(barColors.last ?? handleColor).frame(width: 3.5, height: 3.5)
+                    }
+                    .shadow(color: handleColor.opacity(0.45), radius: 3, y: 1)
+                } else {
+                    let idleW: CGFloat = whisperStyle == .minimalLine ? 46 : 62
+                    let idleH: CGFloat = whisperStyle == .minimalLine ? 2.2 : 3.5
+                    Capsule()
+                        .fill(LinearGradient(colors: barColors, startPoint: .leading, endPoint: .trailing))
+                        .opacity(!hovered && whisperStyle == .minimalLine ? 0.55 : 1.0)
+                        .frame(
+                            width: notchModel.pillPastedFeedback ? 116 : (hovered ? 112 : idleW),
+                            height: (hovered || notchModel.pillPastedFeedback) ? 10.5 : idleH
+                        )
+                        .shadow(color: handleColor.opacity(hovered ? 0.72 : 0.32), radius: hovered ? 7 : 3, y: 1)
+                }
 
                 if notchModel.pillPastedFeedback {
                     HStack(spacing: 3) {
@@ -700,15 +855,21 @@ struct NotchShelfView: View {
                     .transition(.opacity)
                 } else if hovered {
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(.white.opacity(0.95))
-                            .frame(width: 4, height: 4)
+                        if store.isQueueRecording {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 4.5, height: 4.5)
+                        } else {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 6.5, weight: .black))
+                                .foregroundStyle(.white.opacity(0.95))
+                        }
                         Text(store.t(.appName))
                             .font(.system(size: 7.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.95))
+                            .foregroundStyle(.white.opacity(0.96))
                         Text("\(store.clips.count)")
                             .font(.system(size: 7.2, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(.white.opacity(0.86))
                     }
                     .transition(.opacity)
                 }
@@ -744,8 +905,35 @@ struct NotchShelfView: View {
         case .frostedGlass:
             ZStack {
                 VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
-                Color.black.opacity(0.44)
+                Color.black.opacity(0.46)
+                LinearGradient(
+                    colors: [Color.white.opacity(0.10), Color.clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
             }
+        case .emeraldGlass:
+            ZStack {
+                VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.02, green: 0.14, blue: 0.11).opacity(0.76),
+                        Color(red: 0.03, green: 0.09, blue: 0.09).opacity(0.84)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+        case .sunsetGlow:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.14, green: 0.055, blue: 0.08),
+                    Color(red: 0.095, green: 0.04, blue: 0.095),
+                    Color(red: 0.055, green: 0.03, blue: 0.075)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
         case .minimal:
             Color(red: 0.068, green: 0.072, blue: 0.084)
         case .titanium:
@@ -832,6 +1020,35 @@ struct NotchShelfView: View {
                     startRadius: 8,
                     endRadius: notchModel.isExpanded ? 220 : 100
                 )
+            } else if visualStyle == .sunsetGlow {
+                RadialGradient(
+                    colors: [
+                        (Color(hex: "#F97316") ?? .orange).opacity(notchModel.isExpanded ? 0.22 : 0.18),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.18, y: 0.14),
+                    startRadius: 8,
+                    endRadius: notchModel.isExpanded ? 260 : 110
+                )
+                RadialGradient(
+                    colors: [
+                        (Color(hex: "#EC4899") ?? .pink).opacity(notchModel.isExpanded ? 0.16 : 0.14),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.85, y: 0.88),
+                    startRadius: 8,
+                    endRadius: notchModel.isExpanded ? 240 : 100
+                )
+            } else if visualStyle == .emeraldGlass {
+                RadialGradient(
+                    colors: [
+                        (Color(hex: "#34D399") ?? .green).opacity(notchModel.isExpanded ? 0.18 : 0.14),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.22, y: 0.10),
+                    startRadius: 10,
+                    endRadius: notchModel.isExpanded ? 260 : 110
+                )
             } else if visualStyle == .titanium {
                 LinearGradient(
                     colors: [
@@ -842,6 +1059,28 @@ struct NotchShelfView: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+            }
+
+            // Live cursor-tracking spotlight aura across expanded Notch glass (off in Minimal / Reduce Motion)
+            if notchModel.isExpanded,
+               visualStyle != .minimal,
+               !reduceMotion,
+               store.settings.notchAnimationStyle != .minimal,
+               let spot = cursorSpotlight {
+                RadialGradient(
+                    colors: [
+                        ambientAccent.opacity(0.18),
+                        Color.white.opacity(0.05),
+                        Color.clear
+                    ],
+                    center: UnitPoint(
+                        x: max(0, min(1, spot.x / max(1, shellWidth))),
+                        y: max(0, min(1, spot.y / max(1, shellHeight)))
+                    ),
+                    startRadius: 6,
+                    endRadius: 155
+                )
+                .allowsHitTesting(false)
             }
         }
     }
@@ -877,24 +1116,29 @@ struct NotchShelfView: View {
             shellAmbientAura
                 .clipShape(notchShape)
 
-            notchOutlineShape
-                .stroke(
-                    rimStrokeGradient,
-                    lineWidth: notchModel.isDropTargeted ? 2.4 : palette.rimLineWidth
-                )
+            animatedRimOverlay(shape: notchOutlineShape, isClosed: false)
                 .clipShape(notchShape)
 
             shellInnerContent
                 .clipShape(notchShape)
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
+        .onContinuousHover { phase in
+            guard notchModel.isExpanded else { return }
+            switch phase {
+            case .active(let location):
+                cursorSpotlight = location
+            case .ended:
+                cursorSpotlight = nil
+            }
+        }
         .shadow(
             color: Color.black.opacity(notchModel.isExpanded ? 0.56 : 0.42),
             radius: notchModel.isExpanded ? 20 : (notchModel.isHoveringPill ? 9 : 6),
             y: notchModel.isExpanded ? 9 : 3
         )
         .shadow(
-            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.15 : (notchModel.capturePulseClip != nil ? 0.24 : 0)),
+            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.16 : (notchModel.capturePulseClip != nil ? 0.24 : 0)),
             radius: notchModel.isExpanded ? 14 : 9,
             y: 2
         )
@@ -920,23 +1164,29 @@ struct NotchShelfView: View {
                     lineWidth: 0.9
                 )
 
-            islandShape
-                .strokeBorder(
-                    rimStrokeGradient,
-                    lineWidth: notchModel.isDropTargeted ? 2.4 : palette.rimLineWidth
-                )
+            animatedRimOverlay(shape: islandShape, isClosed: true)
+                .clipShape(islandShape)
 
             shellInnerContent
                 .clipShape(islandShape)
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
+        .onContinuousHover { phase in
+            guard notchModel.isExpanded else { return }
+            switch phase {
+            case .active(let location):
+                cursorSpotlight = location
+            case .ended:
+                cursorSpotlight = nil
+            }
+        }
         .shadow(
             color: Color.black.opacity(notchModel.isExpanded ? 0.54 : 0.38),
             radius: notchModel.isExpanded ? 22 : 11,
             y: notchModel.isExpanded ? 11 : 4
         )
         .shadow(
-            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.15 : 0.10),
+            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.16 : 0.10),
             radius: 14,
             y: 2
         )
@@ -1174,30 +1424,28 @@ struct NotchShelfView: View {
     private var statusPulseDot: some View {
         ZStack {
             if store.isQueueRecording {
+                NotchQueueWaveformView(reduceMotion: reduceMotion)
+            } else {
+                if notchModel.isHoveringPill {
+                    Circle()
+                        .fill(ambientAccent.opacity(0.38))
+                        .frame(width: 11, height: 11)
+                }
                 Circle()
-                    .fill(Color.red.opacity(pulseBreath ? 0.05 : 0.45))
-                    .frame(width: pulseBreath ? 13 : 7, height: pulseBreath ? 13 : 7)
-            } else if notchModel.isHoveringPill {
-                Circle()
-                    .fill(ambientAccent.opacity(0.38))
-                    .frame(width: 11, height: 11)
-            }
-            Circle()
-                .fill(
-                    store.isQueueRecording
-                        ? AnyShapeStyle(Color.red)
-                        : (store.isPaused
+                    .fill(
+                        store.isPaused
                             ? AnyShapeStyle(Color.orange)
                             : AnyShapeStyle(
                                 LinearGradient(
-                                    colors: [Color(hex: "#818CF8") ?? .indigo, Color(hex: "#EC4899") ?? .pink],
+                                    colors: [ambientAccent, (Color(hex: "#EC4899") ?? .pink)],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
-                            ))
-                )
-                .frame(width: 6.5, height: 6.5)
-                .shadow(color: (store.isQueueRecording ? Color.red : (Color(hex: "#818CF8") ?? .indigo)).opacity(0.55), radius: 3)
+                            )
+                    )
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: ambientAccent.opacity(0.55), radius: 3)
+            }
         }
         .frame(width: 12, height: 12)
     }
@@ -1264,6 +1512,19 @@ struct NotchShelfView: View {
                     )
             }
 
+            // Live In-Notch Quick Style, Accent & Card Style Ribbon Drawer
+            if notchModel.showStyleDrawer {
+                inlineStyleRibbonDrawer
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 6)
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)),
+                            removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                        )
+                    )
+            }
+
             // Sleek inline FIFO Paste Queue control bar when queue has items
             if hasInlineQueueBar {
                 inlineQueueStrip
@@ -1297,9 +1558,22 @@ struct NotchShelfView: View {
             .frame(height: stripHeight)
             .padding(.horizontal, 22)
 
+            // In-Notch Quick Inspect Strip (Space toggles right inside Notch without leaving!)
+            if notchModel.showInlineInspector, let inspectClip = selectedItem {
+                inlineQuickInspectorDrawer(for: inspectClip)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 6)
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)),
+                            removal: .opacity
+                        )
+                    )
+            }
+
             Spacer(minLength: 2)
 
-            // Subtle micro-footer with live metadata & interactive shortcut pills
+            // Subtle micro-footer with live metadata, context smart action & interactive shortcut pills
             expandedFooterBar
                 .padding(.horizontal, 24)
                 .padding(.bottom, 10)
@@ -1322,6 +1596,288 @@ struct NotchShelfView: View {
                 .transition(.scale(scale: 0.88).combined(with: .opacity))
             }
         }
+    }
+
+    // MARK: - Live In-Notch Quick Style & Card Ribbon Drawer
+
+    private var inlineStyleRibbonDrawer: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(NotchVisualStyle.allCases) { styleItem in
+                        let active = store.settings.notchVisualStyle == styleItem
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                store.settings.notchVisualStyle = styleItem
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: styleItem.systemImage)
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text(store.t(styleItem.l10nKey))
+                                    .font(.system(size: 9.5, weight: active ? .bold : .medium))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundStyle(active ? .white : .white.opacity(0.68))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Capsule().fill(active ? ambientAccent.opacity(0.36) : Color.white.opacity(0.08))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    active ? ambientAccent.opacity(0.85) : Color.white.opacity(0.10),
+                                    lineWidth: active ? 1.0 : 0.6
+                                )
+                            )
+                        }
+                        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+                    }
+                }
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 1, height: 18)
+
+            // Quick Card Style switcher
+            HStack(spacing: 3) {
+                ForEach(NotchCardStyle.allCases) { cardStyle in
+                    let active = store.settings.notchCardStyle == cardStyle
+                    Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        withAnimation(motionAnim) {
+                            store.settings.notchCardStyle = cardStyle
+                        }
+                    } label: {
+                        Image(systemName: cardStyle.systemImage)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(active ? .white : .white.opacity(0.55))
+                            .frame(width: 22, height: 22)
+                            .background(
+                                Circle().fill(active ? ambientAccent.opacity(0.36) : Color.white.opacity(0.07))
+                            )
+                            .overlay(
+                                Circle().strokeBorder(active ? ambientAccent.opacity(0.75) : Color.clear, lineWidth: 0.8)
+                            )
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.92))
+                    .help(store.t(cardStyle.l10nKey))
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+    }
+
+    // MARK: - In-Notch Quick Inspector Strip (Space Toggles Right Inside Notch!)
+
+    private func inlineQuickInspectorDrawer(for item: ClipItem) -> some View {
+        let isSecret = store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+
+        return HStack(spacing: 12) {
+            // Left: Rich Live Content Preview
+            Group {
+                switch item.type {
+                case .image, .screenshot:
+                    if let fullImg = item.imageFilename.flatMap({ store.storage.loadImage(filename: $0) })
+                        ?? store.storage.loadThumbnail(item: item) {
+                        HStack(spacing: 10) {
+                            Image(nsImage: fullImg)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 180, maxHeight: 98)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                                )
+                            if let ocr = item.ocrText, !ocr.isEmpty {
+                                ScrollView {
+                                    Text(ocr)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.white.opacity(0.86))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.displayTitle)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                    if let res = item.resolutionText {
+                                        Text(res)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.60))
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+
+                case .color:
+                    let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "#6366F1")
+                        ?? ParsedColor(red: 0.39, green: 0.40, blue: 0.95, alpha: 1)
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(parsed.swiftUIColor)
+                            .frame(width: 72, height: 72)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.28), lineWidth: 1)
+                            )
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                inspectorCopyChip(label: parsed.hexString) {
+                                    copyInspectorText(parsed.hexString)
+                                }
+                                inspectorCopyChip(label: parsed.rgbString) {
+                                    copyInspectorText(parsed.rgbString)
+                                }
+                                inspectorCopyChip(label: parsed.hslString) {
+                                    copyInspectorText(parsed.hslString)
+                                }
+                            }
+                            HStack(spacing: 6) {
+                                inspectorCopyChip(label: parsed.swiftUIString) {
+                                    copyInspectorText(parsed.swiftUIString)
+                                }
+                                inspectorCopyChip(label: parsed.oklchString) {
+                                    copyInspectorText(parsed.oklchString)
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                case .file:
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array((item.filePaths ?? []).prefix(4)), id: \.self) { path in
+                            HStack(spacing: 6) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 16, height: 16)
+                                Text(URL(fileURLWithPath: path).lastPathComponent)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                Text(URL(fileURLWithPath: path).deletingLastPathComponent().path)
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.46))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+                default:
+                    ScrollView {
+                        if isSecret {
+                            HStack(spacing: 8) {
+                                Image(systemName: "lock.shield.fill")
+                                    .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
+                                Text("••••••••••••")
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 12)
+                        } else if item.type == .code {
+                            Text(SyntaxHighlighter.highlight(item.textContent ?? "", maxLines: 14))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        } else {
+                            Text(item.textContent ?? item.displayTitle)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.90))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 96)
+
+            // Right: Compact Inspector Action Column
+            VStack(spacing: 5) {
+                Button {
+                    notchModel.triggerPastedFeedback(for: item.id)
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    store.pasteClip(item)
+                } label: {
+                    Label(store.t(.paste), systemImage: "doc.on.clipboard")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .frame(width: 84, height: 24)
+                        .foregroundStyle(.white)
+                        .background(ambientAccent.opacity(0.45), in: Capsule())
+                        .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.78), lineWidth: 0.7))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+
+                Button {
+                    store.selectedClipID = item.id
+                    store.previewClipID = item.id
+                    onOpenTimeline()
+                } label: {
+                    Label(store.t(.notchOpenInTimelineAction), systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .frame(width: 84, height: 24)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .background(Color.white.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+
+                Button {
+                    withAnimation(motionAnim) {
+                        notchModel.showInlineInspector = false
+                    }
+                } label: {
+                    Text(store.t(.close))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .frame(width: 84, height: 22)
+                        .foregroundStyle(.white.opacity(0.62))
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(height: 114)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(ambientAccent.opacity(0.32), lineWidth: 0.8)
+        )
+    }
+
+    private func inspectorCopyChip(label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+    }
+
+    private func copyInspectorText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        notchModel.triggerStyleSwitchBanner("\(store.t(.copied)): \(text)")
     }
 
     private var inlineQueueStrip: some View {
@@ -1449,14 +2005,15 @@ struct NotchShelfView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
-                // Liquid sliding segmented tabs (matchedGeometryEffect)
+                // Liquid sliding segmented tabs (matchedGeometryEffect + directional slide)
                 HStack(spacing: 2) {
                     ForEach(NotchTab.allCases) { tab in
                         let active = notchModel.activeTab == tab
                         let count = notchModel.count(for: tab, in: store)
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                            notchModel.tabTransitionDirection = tab.orderIndex >= notchModel.activeTab.orderIndex ? 1 : -1
+                            withAnimation(motionAnim) {
                                 notchModel.activeTab = tab
                             }
                         } label: {
@@ -1586,21 +2143,17 @@ struct NotchShelfView: View {
                     store.captureInteractiveScreenshot()
                 }
 
-                // 1-Click Notch Style Switcher right in the header
+                // Live In-Notch Quick Style & Card Ribbon Drawer Toggle (Right-click or Cmd+S cycles directly!)
                 NotchToolbarIconButton(
-                    systemName: visualStyle.systemImage,
-                    isActive: visualStyle != .obsidian,
+                    systemName: notchModel.showStyleDrawer ? "paintpalette.fill" : visualStyle.systemImage,
+                    isActive: notchModel.showStyleDrawer || visualStyle != .obsidian,
                     activeTint: ambientAccent,
-                    tooltip: store.t(.notchCycleStyleTooltip)
+                    tooltip: store.t(.notchStyleDrawerTooltip)
                 ) {
-                    let next = store.settings.notchVisualStyle.next
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        store.settings.notchVisualStyle = next
+                    withAnimation(motionAnim) {
+                        notchModel.showStyleDrawer.toggle()
                     }
-                    notchModel.triggerStyleSwitchBanner(
-                        store.tf(.notchStyleSwitchedFormat, store.t(next.l10nKey))
-                    )
                 }
 
                 // Keep Shelf Open (Pin Lock) for effortless multi-drag workflows
@@ -1632,6 +2185,13 @@ struct NotchShelfView: View {
             }
         }
         .frame(minHeight: 28)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(motionAnim) {
+                notchModel.isPinnedOpen.toggle()
+            }
+        }
     }
 
     // MARK: - Slide-Down Search & Quick Filter Drawer
@@ -1733,9 +2293,9 @@ struct NotchShelfView: View {
             Text(store.t(.notchEmptySubtitle))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.white.opacity(0.40))
-            if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
+                if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
                 Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                    withAnimation(motionAnim) {
                         notchModel.searchQuery = ""
                         notchModel.quickTypeFilter = nil
                     }
@@ -1748,7 +2308,25 @@ struct NotchShelfView: View {
                         .background(ambientAccent.opacity(0.38), in: Capsule())
                         .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.65), lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTactileButtonStyle())
+                .padding(.top, 2)
+            } else if notchModel.activeTab == .visuals {
+                HStack(spacing: 6) {
+                    emptyQuickActionPill(icon: "camera.viewfinder", title: store.t(.notchEmptyTakeScreenshot)) {
+                        store.captureInteractiveScreenshot()
+                    }
+                    emptyQuickActionPill(icon: "eyedropper", title: store.t(.notchEmptyPickColor)) {
+                        store.pickColorFromScreen()
+                    }
+                }
+                .padding(.top, 2)
+            } else if notchModel.activeTab == .pinned, let latest = store.clips.first {
+                emptyQuickActionPill(icon: "pin.fill", title: store.t(.notchEmptyPinLatest)) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(motionAnim) {
+                        store.togglePin(latest)
+                    }
+                }
                 .padding(.top, 2)
             }
         }
@@ -1761,6 +2339,23 @@ struct NotchShelfView: View {
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8)
         )
+    }
+
+    private func emptyQuickActionPill(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 9, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(ambientAccent.opacity(0.28), in: Capsule())
+            .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.55), lineWidth: 0.7))
+        }
+        .buttonStyle(NotchTactileButtonStyle())
     }
 
     private var shelfCarousel: some View {
@@ -1778,33 +2373,46 @@ struct NotchShelfView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                let shouldStagger = !reduceMotion && store.settings.notchAnimationStyle != .minimal && index < 7
                                 NotchClipTile(
                                     item: item,
-                                    tileWidth: shelfSize.tileWidth,
+                                    tileWidth: effectiveTileWidth,
                                     tileHeight: shelfSize.tileHeight,
+                                    cardStyle: store.settings.notchCardStyle,
                                     cardBaseFill: palette.cardFill,
+                                    accentOverride: store.settings.notchAccentTint.fixedColor,
                                     searchHighlightQuery: notchModel.searchQuery,
                                     isSelected: notchModel.selectedItemID == item.id,
                                     isRecentlyPasted: notchModel.recentlyPastedID == item.id,
+                                    isPinSparkling: notchModel.pinnedSparkleID == item.id,
                                     queuePosition: store.queuePosition(for: item.id),
                                     quickSlotNumber: index < 9 ? (index + 1) : nil,
                                     onSelect: {
-                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                                        withAnimation(motionAnim) {
                                             notchModel.selectedItemID = item.id
                                         }
                                     },
                                     onTap: {
-                                        if NSEvent.modifierFlags.contains(.option) {
+                                        let flags = NSEvent.modifierFlags
+                                        if flags.contains(.option) {
                                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                                            withAnimation(motionAnim) {
                                                 store.toggleInPasteQueue(item)
                                             }
                                             return
                                         }
+                                        if flags.contains(.command) {
+                                            notchModel.selectedItemID = item.id
+                                            notchModel.triggerPastedFeedback(for: item.id)
+                                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                            store.copyClipWithoutClosing(item)
+                                            return
+                                        }
+                                        let asPlain = flags.contains(.shift)
                                         notchModel.selectedItemID = item.id
                                         notchModel.triggerPastedFeedback(for: item.id)
                                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.pasteClip(item)
+                                        store.pasteClip(item, asPlainText: asPlain)
                                     },
                                     onPastePlain: {
                                         notchModel.selectedItemID = item.id
@@ -1814,28 +2422,40 @@ struct NotchShelfView: View {
                                     },
                                     onPreview: {
                                         notchModel.selectedItemID = item.id
-                                        store.selectedClipID = item.id
-                                        store.previewClipID = item.id
-                                        onOpenTimeline()
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                        withAnimation(motionAnim) {
+                                            notchModel.showInlineInspector.toggle()
+                                        }
                                     },
                                     onTogglePin: {
                                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                                        withAnimation(motionAnim) {
                                             store.togglePin(item)
                                         }
+                                        notchModel.triggerPinSparkle(for: item.id)
                                     },
                                     onToggleQueue: {
                                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                                        withAnimation(motionAnim) {
                                             store.toggleInPasteQueue(item)
                                         }
                                     }
+                                )
+                                .opacity(shouldStagger ? (cardsRevealed ? 1.0 : 0.0) : 1.0)
+                                .offset(y: shouldStagger ? (cardsRevealed ? 0 : 8) : 0)
+                                .scaleEffect(shouldStagger ? (cardsRevealed ? 1.0 : 0.94) : 1.0)
+                                .animation(
+                                    shouldStagger
+                                        ? motionAnim.delay(Double(index) * 0.018)
+                                        : .none,
+                                    value: cardsRevealed
                                 )
                                 .id(item.id)
                             }
                         }
                         .padding(.vertical, 6)
                         .padding(.horizontal, 8)
+                        .offset(x: notchModel.carouselEdgeBounceX)
                     }
                     .mask(
                         HStack(spacing: 0) {
@@ -1851,7 +2471,12 @@ struct NotchShelfView: View {
                         }
                     )
                     .id(notchModel.activeTab)
-                    .transition(.opacity.combined(with: .offset(y: 3)))
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: CGFloat(notchModel.tabTransitionDirection) * 18)),
+                            removal: .opacity.combined(with: .offset(x: CGFloat(-notchModel.tabTransitionDirection) * 14))
+                        )
+                    )
                     .onChange(of: notchModel.selectedItemID) { _, newID in
                         if let newID {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
@@ -2004,6 +2629,9 @@ struct NotchShelfView: View {
                     .padding(.vertical, 2)
                     .background((Color(hex: "#F59E0B") ?? .orange).opacity(0.18), in: Capsule())
                     .transition(.scale.combined(with: .opacity))
+                } else if let item = selectedItem, shellWidth >= 740 {
+                    contextSmartActionPill(for: item)
+                        .transition(.opacity)
                 }
 
                 HStack(spacing: 7) {
@@ -2018,17 +2646,19 @@ struct NotchShelfView: View {
                         }
                     }
                     if shellWidth >= 700 {
-                        shortcutHintBadge(key: "Space", label: store.t(.notchFooterPreview)) {
-                            if let item = selectedItem {
-                                store.selectedClipID = item.id
-                                store.previewClipID = item.id
-                                onOpenTimeline()
+                        shortcutHintBadge(key: "Space", label: store.t(.notchInlineInspectTitle)) {
+                            if selectedItem != nil {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                withAnimation(motionAnim) {
+                                    notchModel.showInlineInspector.toggle()
+                                }
                             }
                         }
                     }
                     shortcutHintBadge(key: "Tab", label: store.t(.notchFooterTab)) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                        notchModel.tabTransitionDirection = 1
+                        withAnimation(motionAnim) {
                             notchModel.activeTab = notchModel.activeTab.next
                         }
                     }
@@ -2037,6 +2667,71 @@ struct NotchShelfView: View {
             .animation(.easeOut(duration: 0.16), value: selectedItem?.id)
             .animation(.spring(response: 0.24, dampingFraction: 0.78), value: notchModel.isPinnedOpen)
         }
+    }
+
+    @ViewBuilder
+    private func contextSmartActionPill(for item: ClipItem) -> some View {
+        switch item.type {
+        case .link:
+            if let raw = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let url = URL(string: raw) {
+                footerSmartButton(icon: "safari.fill", title: store.t(.notchSmartOpenURL)) {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        case .image, .screenshot:
+            if let ocr = item.ocrText, !ocr.isEmpty {
+                footerSmartButton(icon: "doc.text.viewfinder", title: store.t(.notchSmartCopyOCR)) {
+                    copyInspectorText(ocr)
+                }
+            }
+        case .color:
+            if let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
+                footerSmartButton(icon: "eyedropper", title: store.t(.notchSmartCopyRGB)) {
+                    copyInspectorText(parsed.rgbString)
+                }
+            }
+        case .file:
+            if let path = item.filePaths?.first {
+                footerSmartButton(icon: "folder.fill", title: store.t(.notchSmartRevealFinder)) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+            }
+        case .code:
+            if let raw = item.textContent,
+               let pretty = TextTransformer.transform(raw, kind: .prettyJSON) {
+                footerSmartButton(icon: "curlybraces", title: store.t(.notchSmartPrettyJSON)) {
+                    copyInspectorText(pretty)
+                }
+            }
+        case .text:
+            footerSmartButton(icon: "doc.plaintext", title: store.t(.notchSmartPlainPaste)) {
+                notchModel.triggerPastedFeedback(for: item.id)
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                store.pasteClip(item, asPlainText: true)
+            }
+        case .svg:
+            EmptyView()
+        }
+    }
+
+    private func footerSmartButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 8.2, weight: .bold))
+                Text(title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(.white.opacity(0.90))
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 2.5)
+            .background(ambientAccent.opacity(0.24), in: Capsule())
+            .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.50), lineWidth: 0.7))
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.94))
     }
 
     private func shortcutHintBadge(key: String, label: String, action: @escaping () -> Void) -> some View {
@@ -2420,10 +3115,13 @@ private struct NotchClipTile: View {
     let item: ClipItem
     let tileWidth: CGFloat
     let tileHeight: CGFloat
+    let cardStyle: NotchCardStyle
     let cardBaseFill: Color
+    let accentOverride: Color?
     let searchHighlightQuery: String
     let isSelected: Bool
     let isRecentlyPasted: Bool
+    let isPinSparkling: Bool
     let queuePosition: Int?
     let quickSlotNumber: Int?
     let onSelect: () -> Void
@@ -2434,9 +3132,14 @@ private struct NotchClipTile: View {
     let onToggleQueue: () -> Void
 
     @State private var isHovered = false
+    @State private var rippleExpand = false
 
     private var previewHeight: CGFloat {
-        max(68, tileHeight - 32)
+        max(66, tileHeight - (cardStyle == .compactList ? 28 : 32))
+    }
+
+    private var footerHeight: CGFloat {
+        cardStyle == .compactList ? 28 : 32
     }
 
     private var supportsPlainTextPaste: Bool {
@@ -2450,7 +3153,7 @@ private struct NotchClipTile: View {
            let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
             return parsed.swiftUIColor
         }
-        return item.type.accentColor
+        return accentOverride ?? item.type.accentColor
     }
 
     private var isSensitiveSecret: Bool {
@@ -2464,25 +3167,43 @@ private struct NotchClipTile: View {
 
     private var borderStrokeColor: Color {
         if isRecentlyPasted { return Color(hex: "#34D399") ?? .green }
+        if isPinSparkling { return Color(hex: "#FBBF24") ?? .orange }
         if isSelected { return tileAccent.opacity(0.95) }
+        if cardStyle == .glassMinimal {
+            return Color.white.opacity(isHovered ? 0.30 : 0.08)
+        }
         return Color.white.opacity(isHovered ? 0.38 : 0.11)
     }
 
     private var tileShadowColor: Color {
         if isRecentlyPasted { return (Color(hex: "#10B981") ?? .green).opacity(0.45) }
+        if isPinSparkling { return (Color(hex: "#F59E0B") ?? .orange).opacity(0.48) }
         if isSelected { return tileAccent.opacity(0.38) }
+        if isHovered { return Color.black.opacity(0.32) }
         return .clear
     }
 
     private var tileScale: CGFloat {
         if isRecentlyPasted { return 0.96 }
-        return (isHovered || isSelected) ? 1.03 : 1.0
+        if isSelected { return 1.032 }
+        if isHovered { return 1.02 }
+        return 1.0
+    }
+
+    private var tileBackgroundFill: Color {
+        if cardStyle == .glassMinimal {
+            return Color.white.opacity(isSelected ? 0.10 : (isHovered ? 0.08 : 0.04))
+        }
+        return cardBaseFill
     }
 
     private var footerGradient: LinearGradient {
         if isSelected {
             let secondary = (Color(hex: "#6366F1") ?? .indigo).opacity(0.24)
             return LinearGradient(colors: [tileAccent.opacity(0.32), secondary], startPoint: .leading, endPoint: .trailing)
+        }
+        if cardStyle == .glassMinimal {
+            return LinearGradient(colors: [Color.white.opacity(0.04), Color.white.opacity(0.02)], startPoint: .leading, endPoint: .trailing)
         }
         return LinearGradient(colors: [Color.white.opacity(0.08), Color.white.opacity(0.06)], startPoint: .leading, endPoint: .trailing)
     }
@@ -2496,28 +3217,32 @@ private struct NotchClipTile: View {
                 }
             }
             .frame(width: tileWidth, height: tileHeight)
-            .background(cardBaseFill)
+            .background(tileBackgroundFill)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            // Subtle top specular glass reflection
+            // Type-tinted specular top glass catch
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.22), .clear, .clear],
+                            colors: [
+                                (isSelected ? tileAccent.opacity(0.55) : Color.white.opacity(0.24)),
+                                .clear,
+                                .clear
+                            ],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
-                        lineWidth: 0.7
+                        lineWidth: 0.75
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(borderStrokeColor, lineWidth: isSelected || isRecentlyPasted ? 1.8 : 0.9)
+                    .strokeBorder(borderStrokeColor, lineWidth: (isSelected || isRecentlyPasted || isPinSparkling) ? 1.8 : 0.9)
             )
             .shadow(
                 color: tileShadowColor,
-                radius: isSelected || isRecentlyPasted ? 9 : 0,
-                y: 3
+                radius: (isSelected || isRecentlyPasted || isPinSparkling) ? 10 : (isHovered ? 5 : 0),
+                y: isSelected ? 4 : 2
             )
 
             // Crisp active focus anchor bar at the bottom of the selected tile
@@ -2531,10 +3256,15 @@ private struct NotchClipTile: View {
             }
         }
         .scaleEffect(tileScale)
-        .offset(y: isSelected ? -2 : 0)
+        .offset(y: isSelected ? -3 : (isHovered ? -1.5 : 0))
         .animation(.spring(response: 0.24, dampingFraction: 0.76), value: isHovered)
         .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isSelected)
         .animation(.spring(response: 0.22, dampingFraction: 0.70), value: isRecentlyPasted)
+        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isPinSparkling)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.type.localizedName(in: store.settings.language)): \(item.displayTitle)")
+        .accessibilityHint(store.t(.notchModifierClickHint))
+        .help("\(item.displayTitle)\n\(store.t(.notchModifierClickHint))")
         .onHover { hovering in
             isHovered = hovering
             if hovering {
@@ -2605,8 +3335,8 @@ private struct NotchClipTile: View {
                         )
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(width: tileWidth, height: 32, alignment: .leading)
+            .padding(.horizontal, cardStyle == .compactList ? 6.5 : 8)
+            .frame(width: tileWidth, height: footerHeight, alignment: .leading)
             .background(footerGradient)
         }
     }
@@ -2689,15 +3419,30 @@ private struct NotchClipTile: View {
 
     private var pastedOverlay: some View {
         ZStack {
-            Color.black.opacity(0.60)
+            Color.black.opacity(0.62)
+            Circle()
+                .strokeBorder((Color(hex: "#34D399") ?? .green).opacity(rippleExpand ? 0.0 : 0.75), lineWidth: 2)
+                .frame(width: rippleExpand ? 78 : 26, height: rippleExpand ? 78 : 26)
+                .animation(.easeOut(duration: 0.52), value: rippleExpand)
             VStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(Color(hex: "#34D399") ?? .green)
+                    .scaleEffect(rippleExpand ? 1.0 : 0.65)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.56), value: rippleExpand)
                 Text(store.t(.notchPastedBadge))
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
             }
+        }
+        .onAppear {
+            rippleExpand = false
+            DispatchQueue.main.async {
+                rippleExpand = true
+            }
+        }
+        .onDisappear {
+            rippleExpand = false
         }
         .transition(.opacity.combined(with: .scale(scale: 0.9)))
     }
@@ -2708,15 +3453,25 @@ private struct NotchClipTile: View {
         case .color:
             let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "#6366F1")
                 ?? ParsedColor(red: 0.39, green: 0.4, blue: 0.95, alpha: 1)
+            let lighterTone = Color(
+                red: min(1, parsed.red + 0.18),
+                green: min(1, parsed.green + 0.18),
+                blue: min(1, parsed.blue + 0.18)
+            )
+            let darkerTone = Color(
+                red: max(0, parsed.red - 0.18),
+                green: max(0, parsed.green - 0.18),
+                blue: max(0, parsed.blue - 0.18)
+            )
             ZStack {
                 parsed.swiftUIColor
                 LinearGradient(
-                    colors: [.white.opacity(0.20), .clear, .black.opacity(0.20)],
+                    colors: [.white.opacity(0.22), .clear, .black.opacity(0.22)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
                 Text(parsed.hexString)
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: cardStyle == .compactList ? 10 : 11.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(parsed.isLight ? .black.opacity(0.84) : .white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
@@ -2724,6 +3479,21 @@ private struct NotchClipTile: View {
                         (parsed.isLight ? Color.white.opacity(0.48) : Color.black.opacity(0.30)),
                         in: Capsule()
                     )
+
+                // 3-dot tonal harmony strip in bottom-right corner
+                VStack {
+                    Spacer()
+                    HStack(spacing: 3) {
+                        Spacer()
+                        Circle().fill(lighterTone).frame(width: 6, height: 6)
+                            .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.5))
+                        Circle().fill(parsed.swiftUIColor).frame(width: 6, height: 6)
+                            .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 0.5))
+                        Circle().fill(darkerTone).frame(width: 6, height: 6)
+                            .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.5))
+                    }
+                    .padding(5)
+                }
             }
 
         case .image, .screenshot:
@@ -2804,10 +3574,24 @@ private struct NotchClipTile: View {
                     }
                 } else {
                     VStack(spacing: 4) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 38, height: 38)
+                        ZStack {
+                            if extraCount > 0 {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.white.opacity(0.10))
+                                    .frame(width: 30, height: 34)
+                                    .rotationEffect(.degrees(-8))
+                                    .offset(x: -5, y: 1)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.white.opacity(0.14))
+                                    .frame(width: 30, height: 34)
+                                    .rotationEffect(.degrees(7))
+                                    .offset(x: 5, y: 1)
+                            }
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 38, height: 38)
+                        }
                         HStack(spacing: 4) {
                             if !ext.isEmpty {
                                 Text(ext)
@@ -2880,6 +3664,10 @@ private struct NotchClipTile: View {
                 }
                 if isSensitiveSecret {
                     secretPlaceholder
+                } else if searchHighlightQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(SyntaxHighlighter.highlight(codeRaw, maxLines: 5))
+                        .font(.system(size: 8.4, design: .monospaced))
+                        .lineLimit(4)
                 } else {
                     Text(highlightedPreviewText(codeRaw))
                         .font(.system(size: 8.5, design: .monospaced))

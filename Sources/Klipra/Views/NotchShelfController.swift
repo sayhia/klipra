@@ -15,6 +15,7 @@ final class NotchPanel: NSPanel {
 final class HoverTrackingHostingView<Content: View>: NSHostingView<Content> {
     var onHoverChanged: ((Bool) -> Void)?
     var onScrollWheel: ((NSEvent) -> Bool)?
+    var onMiddleClick: (() -> Void)?
     /// Active interactive region in view coordinates (flipped = false, origin bottom-left).
     /// Transparent shadow padding outside this rect passes mouse hits through cleanly.
     var activeHeightFromTop: CGFloat = 40 {
@@ -76,6 +77,14 @@ final class HoverTrackingHostingView<Content: View>: NSHostingView<Content> {
         }
         super.scrollWheel(with: event)
     }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2, let onMiddleClick {
+            onMiddleClick()
+            return
+        }
+        super.otherMouseDown(with: event)
+    }
 }
 
 @MainActor
@@ -101,6 +110,7 @@ final class NotchShelfController: NSObject {
     private var collapsedPeekIndex: Int = 0
     private var forceShowInFullScreen: Bool = false
     private var lastHotZoneEntryTime: Date = .distantPast
+    private var lastDisplaySwitchAt: Date = .distantPast
     private var cancellables: Set<AnyCancellable> = []
 
     init(store: ClipboardStore, onOpenTimeline: @escaping () -> Void) {
@@ -128,6 +138,17 @@ final class NotchShelfController: NSObject {
                     NSApp.activate(ignoringOtherApps: true)
                     self.panel?.makeKeyAndOrderFront(nil)
                 }
+            }
+            .store(in: &cancellables)
+
+        // Resize expanded panel smoothly when inline Style Ribbon or Quick Inspector opens/closes
+        notchModel.$showStyleDrawer
+            .combineLatest(notchModel.$showInlineInspector)
+            .removeDuplicates { $0 == $1 }
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.notchModel.isExpanded else { return }
+                self.updatePanelFrame(expanded: true, pulsing: false)
             }
             .store(in: &cancellables)
 
@@ -225,7 +246,8 @@ final class NotchShelfController: NSObject {
                     $0.notchVisualStyle,
                     $0.notchTriggerMode,
                     $0.notchShelfSize,
-                    $0.notchHideInFullScreen
+                    $0.notchHideInFullScreen,
+                    $0.notchWhisperStyle
                 )
             }
             .removeDuplicates { $0 == $1 }
@@ -301,16 +323,16 @@ final class NotchShelfController: NSObject {
         shrinkPanelWorkItem?.cancel()
         pulseDismissWorkItem?.cancel()
         suppressAutoExpandUntil = .distantPast
+        if let peekClip = notchModel.capturePulseClip, notchModel.collapsedPeekLabel != nil {
+            notchModel.selectedItemID = peekClip.id
+        }
         notchModel.capturePulseClip = nil
         notchModel.collapsedPeekLabel = nil
         updatePanelFrame(expanded: true, pulsing: false, followCursorScreen: true)
         performHaptic(.generic)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(
-            reduceMotion
-                ? .easeOut(duration: 0.16)
-                : .interpolatingSpring(mass: 0.88, stiffness: 265, damping: 23)
-        ) {
+        let expandAnim = store.settings.notchAnimationStyle.expandAnimation(reduceMotion: reduceMotion)
+        withAnimation(expandAnim) {
             notchModel.isExpanded = true
         }
         lastCursorInsideHotZone = isCursorInsideCurrentHotZone()
@@ -329,12 +351,11 @@ final class NotchShelfController: NSObject {
         forceShowInFullScreen = false
         notchModel.isPinnedOpen = false
         notchModel.isHoveringPill = false
+        notchModel.showStyleDrawer = false
+        notchModel.showInlineInspector = false
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(
-            reduceMotion
-                ? .easeInOut(duration: 0.14)
-                : .spring(response: 0.27, dampingFraction: 0.88, blendDuration: 0.05)
-        ) {
+        let collapseAnim = store.settings.notchAnimationStyle.collapseAnimation(reduceMotion: reduceMotion)
+        withAnimation(collapseAnim) {
             notchModel.isExpanded = false
         }
     }
@@ -470,6 +491,23 @@ final class NotchShelfController: NSObject {
             guard let self else { return false }
             return self.handleScrollWheelEvent(event)
         }
+        hosting.onMiddleClick = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !self.notchModel.isExpanded {
+                    let target = self.notchModel.capturePulseClip ?? self.store.clips.first
+                    if let target {
+                        self.performHaptic(.levelChange)
+                        self.store.pasteClip(target)
+                        self.notchModel.triggerPillPastedFeedback()
+                    } else {
+                        self.expandAnimated()
+                    }
+                } else {
+                    self.collapse(force: true)
+                }
+            }
+        }
 
         let newPanel = NotchPanel(
             contentRect: NSRect(x: 0, y: 0, width: 356, height: 48),
@@ -514,6 +552,8 @@ final class NotchShelfController: NSObject {
             isExpanded: expanded,
             isPulsing: pulsing,
             showSearchField: notchModel.showSearchField,
+            showStyleDrawer: notchModel.showStyleDrawer,
+            showInlineInspector: notchModel.showInlineInspector,
             hasInlineQueueBar: !store.pasteQueueIDs.isEmpty,
             isHoveringPill: notchModel.isHoveringPill,
             externalDisplayMode: store.settings.notchExternalDisplayMode,
@@ -653,6 +693,15 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
+        // Cmd+Z -> Undo last delete right inside expanded Notch Shelf
+        if !isEditingText, modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z" {
+            if store.undoLastDelete() {
+                performHaptic(.levelChange)
+                notchModel.ensureValidSelection(from: store)
+                return nil
+            }
+        }
+
         // Cmd+C -> Copy selected item without closing shelf
         if !isEditingText, modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
            let selected = notchModel.selectedItem(in: store) {
@@ -662,15 +711,26 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
+
         switch event.keyCode {
-        case 53: // Escape -> Clear Notch search or collapse shelf
-            if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
+        case 53: // Layered Escape: Inline Inspector -> Style Drawer -> Search -> Collapse Shelf
+            if notchModel.showInlineInspector {
+                withAnimation(selAnim) {
+                    notchModel.showInlineInspector = false
+                }
+            } else if notchModel.showStyleDrawer {
+                withAnimation(selAnim) {
+                    notchModel.showStyleDrawer = false
+                }
+            } else if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
                 withAnimation(.easeOut(duration: 0.16)) {
                     notchModel.searchQuery = ""
                     notchModel.quickTypeFilter = nil
                 }
             } else if notchModel.showSearchField {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                withAnimation(selAnim) {
                     notchModel.showSearchField = false
                 }
                 panel?.makeFirstResponder(nil)
@@ -682,7 +742,7 @@ final class NotchShelfController: NSObject {
         case 123: // Left arrow (Cmd+Left -> first)
             if !isEditingText {
                 let prev = notchModel.selectedItemID
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                withAnimation(selAnim) {
                     if modifiers == .command {
                         notchModel.selectedItemID = notchModel.items(from: store).first?.id
                     } else {
@@ -691,6 +751,9 @@ final class NotchShelfController: NSObject {
                 }
                 if notchModel.selectedItemID != prev {
                     performHaptic(.alignment)
+                } else {
+                    performHaptic(.alignment)
+                    notchModel.triggerEdgeBounce(direction: 1)
                 }
                 return nil
             }
@@ -698,7 +761,7 @@ final class NotchShelfController: NSObject {
         case 124: // Right arrow (Cmd+Right -> last)
             if !isEditingText {
                 let prev = notchModel.selectedItemID
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                withAnimation(selAnim) {
                     if modifiers == .command {
                         notchModel.selectedItemID = notchModel.items(from: store).last?.id
                     } else {
@@ -707,6 +770,9 @@ final class NotchShelfController: NSObject {
                 }
                 if notchModel.selectedItemID != prev {
                     performHaptic(.alignment)
+                } else {
+                    performHaptic(.alignment)
+                    notchModel.triggerEdgeBounce(direction: -1)
                 }
                 return nil
             }
@@ -769,24 +835,33 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 48: // Tab / Shift+Tab -> Cycle Notch tabs forward/backward
+        case 48: // Tab / Shift+Tab -> Cycle Notch tabs with directional slide
             if !isEditingText {
                 performHaptic(.alignment)
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
-                    notchModel.activeTab = modifiers.contains(.shift)
+                let backward = modifiers.contains(.shift)
+                notchModel.tabTransitionDirection = backward ? -1 : 1
+                withAnimation(selAnim) {
+                    notchModel.activeTab = backward
                         ? notchModel.activeTab.previous
                         : notchModel.activeTab.next
                 }
                 return nil
             }
 
-        case 49: // Space -> Open in Timeline & Quick Preview
+        case 49: // Space -> Toggle In-Notch Quick Inspector; Shift+Space -> Open full Timeline Preview
             if !isEditingText, let selected = notchModel.selectedItem(in: store) {
-                suppressFocusRestoreOnNextCollapse = true
-                collapse(force: true)
-                store.selectedClipID = selected.id
-                store.previewClipID = selected.id
-                onOpenTimeline()
+                if modifiers.contains(.shift) {
+                    suppressFocusRestoreOnNextCollapse = true
+                    collapse(force: true)
+                    store.selectedClipID = selected.id
+                    store.previewClipID = selected.id
+                    onOpenTimeline()
+                } else {
+                    performHaptic(.alignment)
+                    withAnimation(selAnim) {
+                        notchModel.showInlineInspector.toggle()
+                    }
+                }
                 return nil
             }
 
@@ -858,6 +933,22 @@ final class NotchShelfController: NSObject {
 
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
+
+        // Allow native scrolling inside Inline Quick Inspector when open
+        if notchModel.showInlineInspector && abs(dy) > abs(dx) {
+            return false
+        }
+
+        // Decisive upward two-finger trackpad flick collapses expanded shelf smoothly (mirrors pull-down to open!)
+        if event.hasPreciseScrollingDeltas,
+           event.momentumPhase.isEmpty,
+           dy > 14,
+           abs(dy) > abs(dx) * 2.2,
+           !notchModel.isPinnedOpen {
+            collapse(force: true)
+            return true
+        }
+
         let dominantDelta = abs(dx) > abs(dy) ? dx : dy
 
         if event.phase == .ended || event.phase == .cancelled {
@@ -975,7 +1066,11 @@ final class NotchShelfController: NSObject {
                 return !sol.isSuppressedForFullScreen && sol.hotZoneRect.contains(mouseLoc)
             }) {
                 if panel.screen !== matchedScreen || !panel.isVisible {
-                    updatePanelFrame(expanded: false, pulsing: notchModel.capturePulseClip != nil, followCursorScreen: true)
+                    let now = Date()
+                    if now.timeIntervalSince(lastDisplaySwitchAt) >= 0.12 {
+                        lastDisplaySwitchAt = now
+                        updatePanelFrame(expanded: false, pulsing: notchModel.capturePulseClip != nil, followCursorScreen: true)
+                    }
                 }
                 return true
             }

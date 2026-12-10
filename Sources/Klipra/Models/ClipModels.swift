@@ -474,6 +474,8 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
     case minimal
     case titanium
     case cyberNeon
+    case sunsetGlow
+    case emeraldGlass
 
     var id: String { rawValue }
 
@@ -485,6 +487,8 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
         case .minimal: return .notchStyleMinimal
         case .titanium: return .notchStyleTitanium
         case .cyberNeon: return .notchStyleCyberNeon
+        case .sunsetGlow: return .notchStyleSunsetGlow
+        case .emeraldGlass: return .notchStyleEmeraldGlass
         }
     }
 
@@ -496,6 +500,8 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
         case .minimal: return "circle.lefthalf.filled"
         case .titanium: return "shield.lefthalf.filled"
         case .cyberNeon: return "bolt.horizontal.fill"
+        case .sunsetGlow: return "sun.horizon.fill"
+        case .emeraldGlass: return "leaf.fill"
         }
     }
 
@@ -503,6 +509,148 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
         let all = Self.allCases
         guard let idx = all.firstIndex(of: self) else { return .obsidian }
         return all[(idx + 1) % all.count]
+    }
+}
+
+enum NotchAccentTint: String, Codable, CaseIterable, Identifiable {
+    case dynamic
+    case indigo
+    case rose
+    case emerald
+    case amber
+    case cyan
+    case monochrome
+
+    var id: String { rawValue }
+
+    var fixedColor: Color? {
+        switch self {
+        case .dynamic: return nil
+        case .indigo: return Color(hex: "#818CF8") ?? .indigo
+        case .rose: return Color(hex: "#F472B6") ?? .pink
+        case .emerald: return Color(hex: "#34D399") ?? .green
+        case .amber: return Color(hex: "#FBBF24") ?? .orange
+        case .cyan: return Color(hex: "#22D3EE") ?? .cyan
+        case .monochrome: return Color.white.opacity(0.86)
+        }
+    }
+
+    var swatchColor: Color {
+        fixedColor ?? (Color(hex: "#818CF8") ?? .indigo)
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .dynamic: return .notchAccentDynamic
+        case .indigo: return .notchAccentIndigo
+        case .rose: return .notchAccentRose
+        case .emerald: return .notchAccentEmerald
+        case .amber: return .notchAccentAmber
+        case .cyan: return .notchAccentCyan
+        case .monochrome: return .notchAccentMonochrome
+        }
+    }
+}
+
+enum NotchCardStyle: String, Codable, CaseIterable, Identifiable {
+    case richVisual
+    case glassMinimal
+    case compactList
+
+    var id: String { rawValue }
+
+    var widthMultiplier: CGFloat {
+        switch self {
+        case .richVisual: return 1.0
+        case .glassMinimal: return 1.0
+        case .compactList: return 0.82
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .richVisual: return "rectangle.grid.2x2.fill"
+        case .glassMinimal: return "sparkles.square.filled.on.square"
+        case .compactList: return "rectangle.split.3x1.fill"
+        }
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .richVisual: return .notchCardRichVisual
+        case .glassMinimal: return .notchCardGlassMinimal
+        case .compactList: return .notchCardCompactList
+        }
+    }
+}
+
+enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
+    case silky
+    case snappy
+    case bouncy
+    case minimal
+
+    var id: String { rawValue }
+
+    func expandAnimation(reduceMotion: Bool) -> Animation {
+        if reduceMotion || self == .minimal {
+            return .easeOut(duration: 0.14)
+        }
+        switch self {
+        case .silky: return .interpolatingSpring(mass: 0.88, stiffness: 265, damping: 23)
+        case .snappy: return .spring(response: 0.22, dampingFraction: 0.90)
+        case .bouncy: return .interpolatingSpring(mass: 0.80, stiffness: 290, damping: 16.5)
+        case .minimal: return .easeOut(duration: 0.14)
+        }
+    }
+
+    func collapseAnimation(reduceMotion: Bool) -> Animation {
+        if reduceMotion || self == .minimal {
+            return .easeInOut(duration: 0.12)
+        }
+        switch self {
+        case .silky: return .spring(response: 0.27, dampingFraction: 0.88, blendDuration: 0.05)
+        case .snappy: return .spring(response: 0.20, dampingFraction: 0.94)
+        case .bouncy: return .spring(response: 0.30, dampingFraction: 0.78)
+        case .minimal: return .easeInOut(duration: 0.12)
+        }
+    }
+
+    func selectionAnimation(reduceMotion: Bool) -> Animation {
+        if reduceMotion || self == .minimal {
+            return .easeOut(duration: 0.12)
+        }
+        switch self {
+        case .silky: return .spring(response: 0.24, dampingFraction: 0.82)
+        case .snappy: return .spring(response: 0.17, dampingFraction: 0.90)
+        case .bouncy: return .spring(response: 0.28, dampingFraction: 0.68)
+        case .minimal: return .easeOut(duration: 0.12)
+        }
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .silky: return .notchAnimSilky
+        case .snappy: return .notchAnimSnappy
+        case .bouncy: return .notchAnimBouncy
+        case .minimal: return .notchAnimMinimal
+        }
+    }
+}
+
+enum NotchWhisperStyle: String, Codable, CaseIterable, Identifiable {
+    case subtleGlow
+    case minimalLine
+    case pillDot
+
+    var id: String { rawValue }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .subtleGlow: return .notchWhisperSubtleGlow
+        case .minimalLine: return .notchWhisperMinimalLine
+        case .pillDot: return .notchWhisperPillDot
+        }
     }
 }
 
@@ -649,6 +797,10 @@ struct AppSettings: Codable, Equatable {
     var notchShelfEnabled: Bool = true
     var notchHoverToOpen: Bool = true
     var notchVisualStyle: NotchVisualStyle = .obsidian
+    var notchAccentTint: NotchAccentTint = .dynamic
+    var notchCardStyle: NotchCardStyle = .richVisual
+    var notchAnimationStyle: NotchAnimationStyle = .silky
+    var notchWhisperStyle: NotchWhisperStyle = .subtleGlow
     var notchExternalDisplayMode: NotchExternalDisplayMode = .autoHideEdge
     var notchTriggerMode: NotchTriggerMode = .hoverAndClick
     var notchShelfSize: NotchShelfSize = .standard
@@ -690,6 +842,10 @@ struct AppSettings: Codable, Equatable {
         notchShelfEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchShelfEnabled) ?? defaults.notchShelfEnabled
         notchHoverToOpen = try container.decodeIfPresent(Bool.self, forKey: .notchHoverToOpen) ?? defaults.notchHoverToOpen
         notchVisualStyle = try container.decodeIfPresent(NotchVisualStyle.self, forKey: .notchVisualStyle) ?? defaults.notchVisualStyle
+        notchAccentTint = try container.decodeIfPresent(NotchAccentTint.self, forKey: .notchAccentTint) ?? defaults.notchAccentTint
+        notchCardStyle = try container.decodeIfPresent(NotchCardStyle.self, forKey: .notchCardStyle) ?? defaults.notchCardStyle
+        notchAnimationStyle = try container.decodeIfPresent(NotchAnimationStyle.self, forKey: .notchAnimationStyle) ?? defaults.notchAnimationStyle
+        notchWhisperStyle = try container.decodeIfPresent(NotchWhisperStyle.self, forKey: .notchWhisperStyle) ?? defaults.notchWhisperStyle
         notchExternalDisplayMode = try container.decodeIfPresent(NotchExternalDisplayMode.self, forKey: .notchExternalDisplayMode) ?? defaults.notchExternalDisplayMode
         if let decodedTrigger = try container.decodeIfPresent(NotchTriggerMode.self, forKey: .notchTriggerMode) {
             notchTriggerMode = decodedTrigger

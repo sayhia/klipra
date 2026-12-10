@@ -1083,7 +1083,11 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(roundTrip.notchDoubleClickPastesLatest, false)
         XCTAssertEqual(roundTrip.notchShowCapturePulse, false)
         XCTAssertEqual(roundTrip.notchHideInFullScreen, false)
-        XCTAssertEqual(NotchVisualStyle.allCases.count, 6)
+        XCTAssertEqual(NotchVisualStyle.allCases.count, 8)
+        XCTAssertEqual(NotchAccentTint.allCases.count, 7)
+        XCTAssertEqual(NotchCardStyle.allCases.count, 3)
+        XCTAssertEqual(NotchAnimationStyle.allCases.count, 4)
+        XCTAssertEqual(NotchWhisperStyle.allCases.count, 3)
         XCTAssertEqual(NotchExternalDisplayMode.allCases.count, 4)
         XCTAssertEqual(NotchTriggerMode.allCases.count, 3)
         XCTAssertEqual(NotchShelfSize.allCases.count, 3)
@@ -1274,5 +1278,84 @@ final class KlipraTests: XCTestCase {
             XCTAssertGreaterThan(palette.rimLineWidth, 0.9)
             XCTAssertGreaterThan(palette.specularTopOpacity, 0.0)
         }
+        XCTAssertTrue(NotchStylePalette(style: .sunsetGlow).supportsAnimatedRim)
+        XCTAssertTrue(NotchStylePalette(style: .emeraldGlass).supportsAnimatedRim)
+        XCTAssertFalse(NotchStylePalette(style: .minimal).supportsAnimatedRim)
+    }
+
+    func testNotchPhase2SettingsGeometryDrawersAndMotionPresets() throws {
+        // Backwards compatibility when decoding v1.2 JSON missing v1.3 fields
+        let v12JSON = #"{"notchVisualStyle":"titanium","notchShelfSize":"spacious"}"#
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(v12JSON.utf8))
+        XCTAssertEqual(decoded.notchVisualStyle, .titanium)
+        XCTAssertEqual(decoded.notchShelfSize, .spacious)
+        XCTAssertEqual(decoded.notchAccentTint, .dynamic)
+        XCTAssertEqual(decoded.notchCardStyle, .richVisual)
+        XCTAssertEqual(decoded.notchAnimationStyle, .silky)
+        XCTAssertEqual(decoded.notchWhisperStyle, .subtleGlow)
+
+        // Round-trip all v1.3 visual/interaction/motion fields
+        var v13 = AppSettings()
+        v13.notchVisualStyle = .emeraldGlass
+        v13.notchAccentTint = .cyan
+        v13.notchCardStyle = .compactList
+        v13.notchAnimationStyle = .bouncy
+        v13.notchWhisperStyle = .pillDot
+        let roundTrip = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(v13))
+        XCTAssertEqual(roundTrip.notchVisualStyle, .emeraldGlass)
+        XCTAssertEqual(roundTrip.notchAccentTint, .cyan)
+        XCTAssertEqual(roundTrip.notchCardStyle, .compactList)
+        XCTAssertEqual(roundTrip.notchAnimationStyle, .bouncy)
+        XCTAssertEqual(roundTrip.notchWhisperStyle, .pillDot)
+
+        // Geometry engine height accounting for Style Ribbon (+42) and Inline Quick Inspector (+124)
+        let screen = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
+            safeAreaTop: 37,
+            hardwareNotchWidth: 196
+        )
+        let baseExpanded = NotchGeometryEngine.solve(
+            screen: screen,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: false,
+                showStyleDrawer: false,
+                showInlineInspector: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        let withDrawers = NotchGeometryEngine.solve(
+            screen: screen,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: true,
+                showStyleDrawer: true,
+                showInlineInspector: true,
+                hasInlineQueueBar: true,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertEqual(withDrawers.shellHeight - baseExpanded.shellHeight, 38 + 42 + 124 + 32, accuracy: 0.5)
+        XCTAssertGreaterThan(withDrawers.hotZoneRect.height, withDrawers.shellHeight)
+
+        // Verify accent tint swatch & card width multiplier invariants
+        XCTAssertNil(NotchAccentTint.dynamic.fixedColor)
+        XCTAssertNotNil(NotchAccentTint.rose.fixedColor)
+        XCTAssertLessThan(NotchCardStyle.compactList.widthMultiplier, NotchCardStyle.richVisual.widthMultiplier)
+        XCTAssertEqual(NotchTab.recent.orderIndex, 0)
+        XCTAssertEqual(NotchTab.visuals.orderIndex, 1)
+        XCTAssertEqual(NotchTab.pinned.orderIndex, 2)
     }
 }
