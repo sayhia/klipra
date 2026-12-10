@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct QuickPasteTimelineView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @ObservedObject private var updater = UpdateService.shared
     let onToggleNotch: () -> Void
     let onOpenSettings: () -> Void
     let onDismiss: () -> Void
@@ -17,6 +18,9 @@ struct QuickPasteTimelineView: View {
     @State private var showPasteQueuePopover: Bool = false
     @State private var showCheatSheetPopover: Bool = false
     @State private var isHoveringCarousel: Bool = false
+    @State private var isHoveringAddCollection: Bool = false
+    @State private var isHoveringSourceFilter: Bool = false
+    @State private var isHoveringQueueToggle: Bool = false
     @State private var clockTick: Date = Date()
     @State private var isTimelineVisible: Bool = false
 
@@ -110,7 +114,7 @@ struct QuickPasteTimelineView: View {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isSearchFocused ? Color.accentColor : .secondary)
 
                 TextField(store.t(.searchPlaceholder), text: $store.searchQuery)
                     .textFieldStyle(.plain)
@@ -198,7 +202,7 @@ struct QuickPasteTimelineView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6.5)
-            .frame(width: 236)
+            .frame(width: (isSearchFocused || !store.searchQuery.isEmpty) ? 256 : 234)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.primary.opacity(isSearchFocused ? 0.095 : 0.07))
@@ -208,7 +212,8 @@ struct QuickPasteTimelineView: View {
                     .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.80) : Color.primary.opacity(0.09), lineWidth: isSearchFocused ? 1.2 : 1)
             )
             .shadow(color: isSearchFocused ? Color.accentColor.opacity(0.18) : .clear, radius: 6, y: 1)
-            .animation(.easeOut(duration: 0.16), value: isSearchFocused)
+            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: isSearchFocused)
+            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: store.searchQuery.isEmpty)
 
             // Filter pills + Collections
             ScrollView(.horizontal, showsIndicators: false) {
@@ -286,15 +291,20 @@ struct QuickPasteTimelineView: View {
                     }
 
                     Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         showNewCollectionPopover = true
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(isHoveringAddCollection ? .primary : .secondary)
                             .frame(width: 24, height: 24)
-                            .background(Color.primary.opacity(0.06), in: Circle())
+                            .background(Color.primary.opacity(isHoveringAddCollection ? 0.13 : 0.06), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.primary.opacity(isHoveringAddCollection ? 0.16 : 0), lineWidth: 0.7))
+                            .scaleEffect(isHoveringAddCollection ? 1.08 : 1.0)
+                            .animation(.spring(response: 0.2, dampingFraction: 0.75), value: isHoveringAddCollection)
                     }
                     .buttonStyle(.plain)
+                    .onHover { isHoveringAddCollection = $0 }
                     .help(store.t(.newCollection))
                     .popover(isPresented: $showNewCollectionPopover) {
                         NewCollectionSheet()
@@ -364,17 +374,32 @@ struct QuickPasteTimelineView: View {
                     .padding(.horizontal, store.selectedSourceApp != nil ? 8 : 0)
                     .frame(minWidth: 28, minHeight: 28)
                     .background(
-                        (store.selectedSourceApp != nil ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)),
-                        in: RoundedRectangle(cornerRadius: 8)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(store.selectedSourceApp != nil
+                                  ? Color.accentColor.opacity(isHoveringSourceFilter ? 0.22 : 0.14)
+                                  : Color.primary.opacity(isHoveringSourceFilter ? 0.13 : 0.06))
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                store.selectedSourceApp != nil
+                                    ? Color.accentColor.opacity(0.32)
+                                    : Color.primary.opacity(isHoveringSourceFilter ? 0.16 : 0),
+                                lineWidth: 0.8
+                            )
+                    )
+                    .scaleEffect(isHoveringSourceFilter ? 1.04 : 1.0)
+                    .animation(.spring(response: 0.2, dampingFraction: 0.76), value: isHoveringSourceFilter)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .onHover { isHoveringSourceFilter = $0 }
                 .help(store.t(.filterByApp))
 
                 // Paste Queue Recording Mode Toggle
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.toggleQueueRecording()
                 } label: {
                     HStack(spacing: 4) {
@@ -391,6 +416,7 @@ struct QuickPasteTimelineView: View {
                                  ? (store.pasteQueueIDs.isEmpty ? store.t(.queueRecordingBadge) : "\(store.pasteQueueIDs.count)")
                                  : "\(store.pasteQueueIDs.count)")
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .contentTransition(.numericText())
                         }
                     }
                     .foregroundStyle(
@@ -401,13 +427,29 @@ struct QuickPasteTimelineView: View {
                     .padding(.horizontal, (store.isQueueRecording || !store.pasteQueueIDs.isEmpty) ? 8 : 0)
                     .frame(minWidth: 28, minHeight: 28)
                     .background(
-                        (store.isQueueRecording
-                            ? Color.red.opacity(0.14)
-                            : (!store.pasteQueueIDs.isEmpty ? (Color(hex: "#10B981") ?? .green).opacity(0.16) : Color.primary.opacity(0.06))),
-                        in: RoundedRectangle(cornerRadius: 8)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(store.isQueueRecording
+                                ? Color.red.opacity(isHoveringQueueToggle ? 0.22 : 0.14)
+                                : (!store.pasteQueueIDs.isEmpty
+                                    ? (Color(hex: "#10B981") ?? .green).opacity(isHoveringQueueToggle ? 0.24 : 0.16)
+                                    : Color.primary.opacity(isHoveringQueueToggle ? 0.13 : 0.06)))
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                store.isQueueRecording
+                                    ? Color.red.opacity(0.35)
+                                    : (!store.pasteQueueIDs.isEmpty
+                                        ? (Color(hex: "#10B981") ?? .green).opacity(0.32)
+                                        : Color.primary.opacity(isHoveringQueueToggle ? 0.16 : 0)),
+                                lineWidth: 0.8
+                            )
+                    )
+                    .scaleEffect(isHoveringQueueToggle ? 1.05 : 1.0)
+                    .animation(.spring(response: 0.2, dampingFraction: 0.76), value: isHoveringQueueToggle)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringQueueToggle = $0 }
                 .help(store.t(.queueRecordTooltip))
 
                 // New Snippet Button (⌘N)
@@ -492,9 +534,18 @@ struct QuickPasteTimelineView: View {
                 Button {
                     onOpenSettings()
                 } label: {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 12.5))
-                        .modifier(TimelineIconHoverStyle())
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 12.5))
+                            .modifier(TimelineIconHoverStyle())
+                        if updater.status.hasUpdateAvailable {
+                            Circle()
+                                .fill(Color(hex: "#10B981") ?? .green)
+                                .frame(width: 6.5, height: 6.5)
+                                .overlay(Circle().strokeBorder(Color.black.opacity(0.35), lineWidth: 0.8))
+                                .offset(x: 1, y: -1)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .help(store.t(.settings))
@@ -546,47 +597,19 @@ struct QuickPasteTimelineView: View {
         count: Int,
         filter: TimelineFilter
     ) -> some View {
-        let isActive = store.activeFilter == filter
-        return Button {
+        TimelineFilterPillButton(
+            title: title,
+            icon: icon,
+            tint: tint,
+            count: count,
+            isActive: store.activeFilter == filter,
+            namespace: filterPillNamespace
+        ) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
                 store.activeFilter = filter
             }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
-                    .lineLimit(1)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .contentTransition(.numericText())
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(isActive ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
-                        )
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
-            .background {
-                if isActive {
-                    Capsule()
-                        .fill(tint)
-                        .shadow(color: tint.opacity(0.28), radius: 5, y: 1.5)
-                        .matchedGeometryEffect(id: "timelineActiveFilter", in: filterPillNamespace)
-                } else {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.06))
-                }
-            }
-            .foregroundStyle(isActive ? .white : .primary.opacity(0.85))
-            .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Visual Card Carousel
@@ -597,21 +620,30 @@ struct QuickPasteTimelineView: View {
         return Group {
             if items.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.secondary.opacity(0.6))
+                    ZStack {
+                        Circle()
+                            .fill(Color.accentColor.opacity(0.10))
+                            .frame(width: 58, height: 58)
+                            .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.9))
+                        Image(systemName: store.searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(Color.accentColor.opacity(0.82))
+                    }
                     Text(store.searchQuery.isEmpty
                          ? store.t(.emptyTimelineTitle)
                          : store.tf(.emptySearchTitle, store.searchQuery))
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.85))
                     Text(store.t(.emptyTimelineSubtitle))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary.opacity(0.8))
+                        .foregroundStyle(.secondary.opacity(0.82))
                         .multilineTextAlignment(.center)
                     if !store.searchQuery.isEmpty || store.activeFilter != .all || store.selectedSourceApp != nil {
                         Button(store.t(.resetFilters)) {
-                            store.resetAllFilters()
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                store.resetAllFilters()
+                            }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -620,6 +652,7 @@ struct QuickPasteTimelineView: View {
                 }
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 let selectedIndex = items.firstIndex(where: { $0.id == store.selectedClipID }) ?? 0
                 let canStepLeft = items.count > 1 && selectedIndex > 0
@@ -724,16 +757,7 @@ struct QuickPasteTimelineView: View {
     }
 
     private func timelineNavButton(systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.primary)
-                .frame(width: 28, height: 28)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
+        TimelineCarouselNavButton(systemName: systemName, accent: timelineAmbientColor, action: action)
     }
 
     // MARK: - Bottom Keyboard Hint Bar
@@ -746,51 +770,44 @@ struct QuickPasteTimelineView: View {
                 HStack(spacing: 7) {
                     Text(store.tf(.selectedCountFormat, store.multiSelectedClipIDs.count))
                         .font(.system(size: 10.5, weight: .bold))
+                        .contentTransition(.numericText())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Color.accentColor, in: Capsule())
 
-                    Button {
+                    BatchActionCapsuleButton(
+                        title: store.t(.mergeAndPaste),
+                        systemImage: "doc.on.doc.fill",
+                        tint: .accentColor
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.mergeAndPasteMultiSelected()
-                    } label: {
-                        Label(store.t(.mergeAndPaste), systemImage: "doc.on.doc.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.accentColor.opacity(0.16), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
                     }
-                    .buttonStyle(.plain)
 
-                    Button {
+                    BatchActionCapsuleButton(
+                        title: store.t(.addAllToQueue),
+                        systemImage: "list.number",
+                        tint: Color(hex: "#10B981") ?? .green
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.addMultiSelectedToQueue()
-                    } label: {
-                        Label(store.t(.addAllToQueue), systemImage: "list.number")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background((Color(hex: "#10B981") ?? .green).opacity(0.15), in: Capsule())
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
                     }
-                    .buttonStyle(.plain)
 
-                    Button {
+                    BatchActionCapsuleButton(
+                        title: store.t(.pinAll),
+                        systemImage: "pin.fill",
+                        tint: .orange
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.pinAllMultiSelected()
-                    } label: {
-                        Label(store.t(.pinAll), systemImage: "pin.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.orange.opacity(0.15), in: Capsule())
-                            .foregroundStyle(.orange)
                     }
-                    .buttonStyle(.plain)
 
                     if !store.collections.isEmpty {
                         Menu {
                             ForEach(store.collections) { col in
                                 Button {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                     store.addMultiSelected(toCollection: col.id)
                                 } label: {
                                     Label(col.name, systemImage: col.icon)
@@ -807,19 +824,17 @@ struct QuickPasteTimelineView: View {
                         .fixedSize()
                     }
 
-                    Button {
+                    BatchActionCapsuleButton(
+                        title: store.t(.deleteSelected),
+                        systemImage: "trash",
+                        tint: .red
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                         store.deleteMultiSelected()
-                    } label: {
-                        Label(store.t(.deleteSelected), systemImage: "trash")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.red.opacity(0.14), in: Capsule())
-                            .foregroundStyle(.red)
                     }
-                    .buttonStyle(.plain)
 
                     Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.clearMultiSelection()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -926,6 +941,7 @@ struct QuickPasteTimelineView: View {
                 if !items.isEmpty, let selID = store.selectedClipID, let idx = items.firstIndex(where: { $0.id == selID }) {
                     Text("\(idx + 1)/\(items.count)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6.5)
@@ -947,9 +963,14 @@ struct QuickPasteTimelineView: View {
                         .environmentObject(store)
                 }
 
-                Circle()
-                    .fill(store.isPaused ? Color.orange : Color.green)
-                    .frame(width: 7, height: 7)
+                ZStack {
+                    Circle()
+                        .fill((store.isPaused ? Color.orange : Color.green).opacity(0.24))
+                        .frame(width: 11, height: 11)
+                    Circle()
+                        .fill(store.isPaused ? Color.orange : Color.green)
+                        .frame(width: 6.5, height: 6.5)
+                }
                 Text(store.isPaused
                      ? store.t(.paused)
                      : store.tf(.localFirstStatus, store.clips.count))
@@ -971,11 +992,127 @@ struct QuickPasteTimelineView: View {
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1.5)
-                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+                )
             Text(label)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct TimelineFilterPillButton: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let count: Int
+    let isActive: Bool
+    let namespace: Namespace.ID
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                    .lineLimit(1)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule().fill(isActive ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
+                        )
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background {
+                if isActive {
+                    Capsule()
+                        .fill(tint)
+                        .shadow(color: tint.opacity(0.28), radius: 5, y: 1.5)
+                        .matchedGeometryEffect(id: "timelineActiveFilter", in: namespace)
+                } else {
+                    Capsule()
+                        .fill(Color.primary.opacity(isHovering ? 0.11 : 0.06))
+                }
+            }
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isActive ? Color.white.opacity(0.22) : (isHovering ? tint.opacity(0.32) : Color.clear),
+                        lineWidth: 0.75
+                    )
+            )
+            .foregroundStyle(isActive ? .white : Color.primary.opacity(isHovering ? 0.96 : 0.84))
+            .fixedSize(horizontal: true, vertical: false)
+            .animation(.easeOut(duration: 0.13), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct TimelineCarouselNavButton: View {
+    let systemName: String
+    let accent: Color
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(isHovering ? accent : .primary)
+                .frame(width: 28, height: 28)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(isHovering ? accent.opacity(0.45) : Color.primary.opacity(0.14), lineWidth: isHovering ? 1.1 : 0.8)
+                )
+                .shadow(color: .black.opacity(isHovering ? 0.30 : 0.20), radius: isHovering ? 8 : 5, y: 2)
+                .scaleEffect(isHovering ? 1.10 : 1.0)
+                .animation(.spring(response: 0.2, dampingFraction: 0.72), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct BatchActionCapsuleButton: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 8.5)
+                .padding(.vertical, 3)
+                .background(tint.opacity(isHovering ? 0.24 : 0.15), in: Capsule())
+                .overlay(Capsule().strokeBorder(tint.opacity(isHovering ? 0.45 : 0.22), lineWidth: 0.75))
+                .foregroundStyle(tint)
+                .scaleEffect(isHovering ? 1.03 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
     }
 }
 

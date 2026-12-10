@@ -769,6 +769,28 @@ struct ClipPreviewOverlay: View {
                             .help(store.t(.svgDimensionsLabel))
                     }
                     Spacer()
+                    if let svgText = item.textContent, !svgText.isEmpty {
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyRawValue(svgText, label: "SVG")
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                                copiedCodeFeedback = true
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    copiedCodeFeedback = false
+                                }
+                            }
+                        } label: {
+                            Label(
+                                copiedCodeFeedback ? store.t(.copied) : store.t(.copy),
+                                systemImage: copiedCodeFeedback ? "checkmark.circle.fill" : "doc.on.doc"
+                            )
+                            .foregroundStyle(copiedCodeFeedback ? .green : .primary)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                     Button {
                         showDataURIPopover = true
                     } label: {
@@ -997,13 +1019,25 @@ struct ClipPreviewOverlay: View {
         case .file:
             List(item.filePaths ?? [], id: \.self) { path in
                 let url = URL(fileURLWithPath: path)
+                let sizeLabel = MediaUtilities.formattedFileSize(at: url)
                 HStack(spacing: 10) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                         .resizable()
                         .frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(url.lastPathComponent)
-                            .font(.system(size: 13, weight: .semibold))
+                        HStack(spacing: 6) {
+                            Text(url.lastPathComponent)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                            if let sizeLabel {
+                                Text(sizeLabel)
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                        }
                         Text(path)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1011,6 +1045,17 @@ struct ClipPreviewOverlay: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
+                    Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                        store.copyRawValue(path, label: store.t(.copied))
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 10.5))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(store.t(.copy))
+
                     Button(store.t(.reveal)) {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     }
@@ -1221,6 +1266,7 @@ struct ClipPreviewOverlay: View {
                                 }
                                 .padding(12)
                                 .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20), lineWidth: 0.7))
                             }
 
                             if let math = mathResult {
@@ -1241,6 +1287,7 @@ struct ClipPreviewOverlay: View {
                                 }
                                 .padding(11)
                                 .background((Color(hex: "#10B981") ?? .green).opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.22), lineWidth: 0.7))
                             }
 
                             if let curl = parsedCurl {
@@ -1381,6 +1428,7 @@ struct ClipPreviewOverlay: View {
                                 }
                                 .padding(12)
                                 .background((Color(hex: "#7C3AED") ?? .purple).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder((Color(hex: "#7C3AED") ?? .purple).opacity(0.20), lineWidth: 0.7))
                             }
 
                             if let decoded = decodedBase64 {
@@ -1391,6 +1439,7 @@ struct ClipPreviewOverlay: View {
                                             .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
                                         Spacer()
                                         Button(store.t(.copy)) {
+                                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                             store.copyRawValue(decoded, label: "Base64")
                                         }
                                         .buttonStyle(.bordered)
@@ -1405,6 +1454,7 @@ struct ClipPreviewOverlay: View {
                                 }
                                 .padding(12)
                                 .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder((Color(hex: "#06B6D4") ?? .cyan).opacity(0.20), lineWidth: 0.7))
                             }
 
                             if hasTemplate {
@@ -1416,6 +1466,7 @@ struct ClipPreviewOverlay: View {
                                             .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
                                         Spacer()
                                         Button(store.t(.copy)) {
+                                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                             store.copyRawValue(expanded, label: store.t(.templateBadge))
                                         }
                                         .buttonStyle(.bordered)
@@ -1430,6 +1481,7 @@ struct ClipPreviewOverlay: View {
                                 }
                                 .padding(12)
                                 .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder((Color(hex: "#8B5CF6") ?? .purple).opacity(0.20), lineWidth: 0.7))
                             }
 
                             if !queryParams.isEmpty {

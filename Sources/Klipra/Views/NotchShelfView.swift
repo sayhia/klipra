@@ -3561,18 +3561,26 @@ struct NotchShelfView: View {
     // MARK: - Shelf Carousel & Empty State
 
     private var emptyShelfPlaceholder: some View {
-        VStack(spacing: 6) {
-            Image(systemName: notchModel.activeTab.systemImage)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.32))
+        let isFiltered = !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil
+        return VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(ambientAccent.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                    .overlay(Circle().strokeBorder(ambientAccent.opacity(0.28), lineWidth: 0.75))
+                Image(systemName: isFiltered ? "magnifyingglass" : notchModel.activeTab.systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
             Text(store.tf(.notchEmptyTitle, store.t(notchModel.activeTab.l10nKey)))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.68))
+                .foregroundStyle(.white.opacity(0.76))
             Text(store.t(.notchEmptySubtitle))
                 .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.40))
-                if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
+                .foregroundStyle(.white.opacity(0.44))
+            if isFiltered {
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     withAnimation(motionAnim) {
                         notchModel.searchQuery = ""
                         notchModel.quickTypeFilter = nil

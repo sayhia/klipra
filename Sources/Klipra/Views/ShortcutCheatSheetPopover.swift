@@ -65,6 +65,7 @@ struct ShortcutCheatSheetPopover: View {
                     row(store.t(.shortcutPinSelected), "⌘P")
                     row(store.t(.shortcutDeleteSelected), "⌘⌫")
                     row(store.t(.shortcutUndoDelete), "⌘Z")
+                    row(store.t(.settings), "⌘,")
                 }
                 .frame(width: 245, alignment: .leading)
             }

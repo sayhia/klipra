@@ -306,26 +306,10 @@ struct ClipCardView: View {
     }
 
     private func colorCopyChip(label: String, value: String, fg: Color) -> some View {
-        Button {
+        ColorCardCopyChip(label: label, value: value, fg: fg, copyHelpPrefix: store.t(.copy)) {
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
             store.copyRawValue(value, label: label)
-        } label: {
-            Text(label)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(fg)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule()
-                        .fill(fg.opacity(0.16))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(fg.opacity(0.22), lineWidth: 0.6)
-                )
         }
-        .buttonStyle(.plain)
-        .help("\(store.t(.copy)) \(value)")
     }
 
     private var imageCardBody: some View {
@@ -340,6 +324,8 @@ struct ClipCardView: View {
                         width: store.settings.cardDensity.cardWidth,
                         height: store.settings.cardDensity.cardHeight - 70
                     )
+                    .scaleEffect(isHovered ? 1.032 : 1.0)
+                    .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isHovered)
                     .clipped()
             } else {
                 VStack(spacing: 6) {
@@ -352,6 +338,15 @@ struct ClipCardView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+
+            // Subtle bottom scrim so resolution & OCR pills remain high-contrast over light screenshots
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.42)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 44)
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 5) {
                 if let ocr = item.ocrText,
@@ -404,11 +399,21 @@ struct ClipCardView: View {
     }
 
     private var svgCardBody: some View {
-        ZStack {
+        let dims = MediaUtilities.extractSVGDimensions(from: item.textContent ?? "")
+        return ZStack(alignment: .bottomLeading) {
             CheckerboardBackground(squareSize: 10)
             if let svg = item.textContent {
                 SVGPreviewView(svgMarkup: svg)
                     .padding(10)
+            }
+            if let dims {
+                Text(dims)
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.62), in: Capsule())
+                    .padding(8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -464,7 +469,10 @@ struct ClipCardView: View {
                     .lineLimit(1)
                 Spacer()
                 Button(store.t(.revealSecret)) {
-                    revealSecretInline = true
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        revealSecretInline = true
+                    }
                 }
                 .font(.system(size: 10, weight: .semibold))
                 .buttonStyle(.bordered)
@@ -500,11 +508,13 @@ struct ClipCardView: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [brandColor.opacity(0.9), brandColor.opacity(0.65)],
+                                colors: [brandColor.opacity(0.95), brandColor.opacity(0.68)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
                     if monogram.isEmpty {
                         Image(systemName: "globe")
                             .font(.system(size: 15, weight: .semibold))
@@ -516,6 +526,7 @@ struct ClipCardView: View {
                     }
                 }
                 .frame(width: 34, height: 34)
+                .shadow(color: brandColor.opacity(0.32), radius: 5, y: 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(query.isEmpty ? AttributedString(host) : SyntaxHighlighter.highlightSearchMatches(in: host, query: query))
@@ -523,6 +534,11 @@ struct ClipCardView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     HStack(spacing: 4) {
+                        if parsed?.scheme?.lowercased() == "https" {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                        }
                         Text(parsed?.scheme?.uppercased() ?? "URL")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundStyle(brandColor)
@@ -557,8 +573,10 @@ struct ClipCardView: View {
         let firstURL = URL(fileURLWithPath: firstPath)
         let icon = NSWorkspace.shared.icon(forFile: firstPath)
         let ext = firstURL.pathExtension.uppercased()
+        let fileExists = !firstPath.isEmpty && FileManager.default.fileExists(atPath: firstPath)
         let fileSizeText: String? = {
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: firstPath),
+            guard fileExists,
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: firstPath),
                   let size = attrs[.size] as? Int64, size > 0 else { return nil }
             return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
         }()
@@ -569,6 +587,8 @@ struct ClipCardView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 48, height: 48)
+                .opacity(fileExists ? 1.0 : 0.55)
+                .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
 
             Text(firstURL.lastPathComponent)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -603,12 +623,12 @@ struct ClipCardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    @ViewBuilder
     private var textCardBody: some View {
         if isSensitiveSecret && !revealSecretInline {
-            return AnyView(maskedSecretBody)
-        }
-        let query = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return AnyView(
+            maskedSecretBody
+        } else {
+            let query = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             VStack(alignment: .leading, spacing: 4) {
                 if let customTitle = item.title, !customTitle.isEmpty {
                     Text(query.isEmpty ? AttributedString(customTitle) : SyntaxHighlighter.highlightSearchMatches(in: customTitle, query: query))
@@ -659,17 +679,25 @@ struct ClipCardView: View {
                 }
 
                 if let ts = detectedTimestamp {
-                    HStack(spacing: 4) {
-                        Image(systemName: "clock.badge.checkmark")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                        Text(ts.localFormatted)
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.primary.opacity(0.85))
+                    Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                        store.copyRawValue(ts.localFormatted, label: store.t(.localTimeLabel))
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock.badge.checkmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text(ts.localFormatted)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.primary.opacity(0.85))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.13), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.6))
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    .buttonStyle(.plain)
+                    .help("\(store.t(.copy)) \(ts.localFormatted)")
                 } else if hasTemplate {
                     HStack(spacing: 4) {
                         Image(systemName: "wand.and.stars")
@@ -720,18 +748,26 @@ struct ClipCardView: View {
                     .padding(.vertical, 2.5)
                     .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.14), in: Capsule())
                 } else if let math = detectedMath {
-                    HStack(spacing: 4) {
-                        Image(systemName: "equal.circle.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
-                        Text("= \(math.formatted)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
-                            .lineLimit(1)
+                    Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                        store.copyRawValue(math.formatted, label: "=")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "equal.circle.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                            Text("= \(math.formatted)")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background((Color(hex: "#10B981") ?? .green).opacity(0.15), in: Capsule())
+                        .overlay(Capsule().strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.28), lineWidth: 0.6))
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background((Color(hex: "#10B981") ?? .green).opacity(0.14), in: Capsule())
+                    .buttonStyle(.plain)
+                    .help("\(store.t(.copy)) \(math.formatted)")
                 } else if let curl = detectedCurl {
                     HStack(spacing: 4) {
                         Image(systemName: "terminal.fill")
@@ -749,7 +785,7 @@ struct ClipCardView: View {
             }
             .padding(11)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        )
+        }
     }
 
     // MARK: - Footer
@@ -1078,5 +1114,55 @@ private struct CardFooterIconButton: View {
             isHovering = hovering
         }
         .help(tooltip)
+    }
+}
+
+private struct ColorCardCopyChip: View {
+    let label: String
+    let value: String
+    let fg: Color
+    let copyHelpPrefix: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+    @State private var didCopy = false
+
+    var body: some View {
+        Button {
+            action()
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.78)) {
+                didCopy = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            HStack(spacing: 2.5) {
+                if didCopy {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                Text(label)
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3)
+            .background(
+                Capsule()
+                    .fill(fg.opacity(didCopy ? 0.30 : (isHovering ? 0.25 : 0.16)))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(fg.opacity(isHovering || didCopy ? 0.40 : 0.22), lineWidth: 0.65)
+            )
+            .scaleEffect(isHovering ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("\(copyHelpPrefix) \(value)")
     }
 }

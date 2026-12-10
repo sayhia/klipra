@@ -12,6 +12,7 @@ final class QuickPreviewPanelController: NSObject {
     private let store: ClipboardStore
     private var panel: QuickPreviewPanel?
     nonisolated(unsafe) private var keyMonitor: Any?
+    nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
     private var visibilityToken: Int = 0
     private var cancellables: Set<AnyCancellable> = []
 
@@ -22,6 +23,18 @@ final class QuickPreviewPanelController: NSObject {
     init(store: ClipboardStore) {
         self.store = store
         super.init()
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                let target = self.computeTargetFrame()
+                panel.setFrame(target, display: true, animate: true)
+            }
+        }
 
         store.$previewClipID
             .removeDuplicates()
@@ -37,6 +50,9 @@ final class QuickPreviewPanelController: NSObject {
     }
 
     deinit {
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
         }
@@ -77,10 +93,13 @@ final class QuickPreviewPanelController: NSObject {
         let expectedToken = visibilityToken
         removeKeyMonitor()
         guard let panel, panel.isVisible else { return }
+        var endFrame = panel.frame
+        endFrame.origin.y -= 8
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.13
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0.0
+            panel.animator().setFrame(endFrame, display: true)
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.visibilityToken == expectedToken, self.store.previewClipID == nil else { return }
@@ -183,6 +202,12 @@ final class QuickPreviewPanelController: NSObject {
             store.previewClipID = nil
             return nil
 
+        case 13: // Cmd+W -> Close preview panel
+            if modifiers == .command {
+                store.previewClipID = nil
+                return nil
+            }
+
         case 49: // Spacebar -> Toggle preview closed (unless typing title/text)
             if !isEditingText {
                 store.previewClipID = nil
@@ -191,17 +216,45 @@ final class QuickPreviewPanelController: NSObject {
 
         case 123: // Left arrow -> Quick Look previous clip
             if !isEditingText {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                let prev = store.selectedClipID
                 store.moveSelection(by: -1)
-                store.previewClipID = store.selectedClipID
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    store.previewClipID = store.selectedClipID
+                }
                 return nil
             }
 
         case 124: // Right arrow -> Quick Look next clip
             if !isEditingText {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                let prev = store.selectedClipID
                 store.moveSelection(by: 1)
-                store.previewClipID = store.selectedClipID
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    store.previewClipID = store.selectedClipID
+                }
+                return nil
+            }
+
+        case 115: // Home -> Jump to first clip in preview
+            if !isEditingText {
+                let prev = store.selectedClipID
+                store.jumpToEdge(first: true)
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    store.previewClipID = store.selectedClipID
+                }
+                return nil
+            }
+
+        case 119: // End -> Jump to last clip in preview
+            if !isEditingText {
+                let prev = store.selectedClipID
+                store.jumpToEdge(first: false)
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    store.previewClipID = store.selectedClipID
+                }
                 return nil
             }
 

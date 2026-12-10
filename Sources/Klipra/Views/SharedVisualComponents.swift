@@ -28,6 +28,7 @@ struct SVGPreviewView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NonInteractiveWebView {
         let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = NonInteractiveWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
         loadSVG(in: webView)
@@ -84,20 +85,20 @@ struct CheckerboardBackground: View {
         Canvas { context, size in
             let cols = Int(ceil(size.width / squareSize))
             let rows = Int(ceil(size.height / squareSize))
+            var path = Path()
             for r in 0..<rows {
-                for c in 0..<cols {
-                    if (r + c).isMultiple(of: 2) {
-                        let rect = CGRect(
-                            x: CGFloat(c) * squareSize,
-                            y: CGFloat(r) * squareSize,
-                            width: squareSize,
-                            height: squareSize
-                        )
-                        context.fill(Path(rect), with: .color(Color.primary.opacity(0.055)))
-                    }
+                for c in 0..<cols where (r + c).isMultiple(of: 2) {
+                    path.addRect(CGRect(
+                        x: CGFloat(c) * squareSize,
+                        y: CGFloat(r) * squareSize,
+                        width: squareSize,
+                        height: squareSize
+                    ))
                 }
             }
+            context.fill(path, with: .color(Color.primary.opacity(0.055)))
         }
+        .allowsHitTesting(false)
     }
 }
 

@@ -54,7 +54,7 @@ final class QuickPastePanelController: NSObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, let panel = self.panel, panel.isVisible else { return }
-                self.positionOnActiveScreen(panel)
+                self.positionOnActiveScreen(panel, animated: true)
             }
             .store(in: &cancellables)
     }
@@ -166,7 +166,7 @@ final class QuickPastePanelController: NSObject {
         return newPanel
     }
 
-    private func positionOnActiveScreen(_ panel: NSPanel) {
+    private func positionOnActiveScreen(_ panel: NSPanel, animated: Bool = false) {
         let mouseLocation = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
             ?? NSScreen.main
@@ -181,7 +181,7 @@ final class QuickPastePanelController: NSObject {
 
         let x = visibleFrame.midX - width / 2
         let y = visibleFrame.minY + bottomMargin
-        panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true, animate: animated)
     }
 
     // MARK: - Event Monitors (Keyboard, Scroll Wheel & Click-Outside)
@@ -314,6 +314,7 @@ final class QuickPastePanelController: NSObject {
         case 48: // Tab / Shift+Tab -> Cycle filter tabs
             if !isEditingTextField {
                 let isReverse = modifiers.contains(.shift)
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.cycleFilter(forward: !isReverse)
                 return nil
             }
@@ -348,25 +349,41 @@ final class QuickPastePanelController: NSObject {
 
         case 115: // Home -> first card
             if !isEditingTextField {
+                let prev = store.selectedClipID
                 store.jumpToEdge(first: true)
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
                 return nil
             }
 
         case 119: // End -> last card
             if !isEditingTextField {
+                let prev = store.selectedClipID
                 store.jumpToEdge(first: false)
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
                 return nil
             }
 
         case 116: // PageUp -> Jump 4 cards left
             if !isEditingTextField {
+                let prev = store.selectedClipID
                 store.moveSelection(by: -4)
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
                 return nil
             }
 
         case 121: // PageDown -> Jump 4 cards right
             if !isEditingTextField {
+                let prev = store.selectedClipID
                 store.moveSelection(by: 4)
+                if store.selectedClipID != prev {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
                 return nil
             }
 
@@ -406,6 +423,14 @@ final class QuickPastePanelController: NSObject {
         case 2: // Cmd+D -> Duplicate selected clip
             if modifiers == .command && !isEditingTextField, let selected = store.selectedClip {
                 store.duplicateClip(selected)
+                return nil
+            }
+
+        case 43: // Cmd+, -> Open Settings
+            if modifiers == .command {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                hide()
+                onOpenSettings()
                 return nil
             }
 
@@ -470,6 +495,7 @@ final class QuickPastePanelController: NSObject {
 
         case 35: // Cmd+P -> Pin/Unpin
             if modifiers == .command, let selected = store.selectedClip {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.togglePin(selected)
                 return nil
             }

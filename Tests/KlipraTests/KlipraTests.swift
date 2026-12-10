@@ -1825,4 +1825,59 @@ final class KlipraTests: XCTestCase {
         let legacySettings = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"notchShelfMode":"miniStrip"}"#.utf8))
         XCTAssertEqual(legacySettings.notchShelfMode, .carousel)
     }
+
+    // MARK: - Holistic Polish Phase 2 Regression Tests (v1.8.0)
+
+    func testSVGDimensionsExtractionAcrossViewBoxAndExplicitAttributes() {
+        let explicitSVG = #"<svg width="128" height="64" xmlns="http://www.w3.org/2000/svg"></svg>"#
+        XCTAssertEqual(MediaUtilities.extractSVGDimensions(from: explicitSVG), "128 × 64")
+
+        let viewBoxSVG = #"<svg viewBox="0 0 240 120"><rect width="240" height="120"/></svg>"#
+        XCTAssertEqual(MediaUtilities.extractSVGDimensions(from: viewBoxSVG), "240 × 120")
+
+        XCTAssertNil(MediaUtilities.extractSVGDimensions(from: "not an svg"))
+    }
+
+    func testCardDensityDimensionsMonotonicAndSettingsDeepLinkNotification() {
+        XCTAssertLessThan(CardDensity.compact.cardWidth, CardDensity.comfortable.cardWidth)
+        XCTAssertLessThan(CardDensity.comfortable.cardWidth, CardDensity.spacious.cardWidth)
+        XCTAssertLessThan(CardDensity.compact.cardHeight, CardDensity.comfortable.cardHeight)
+        XCTAssertLessThan(CardDensity.comfortable.cardHeight, CardDensity.spacious.cardHeight)
+        XCTAssertEqual(AppCoordinator.selectSettingsSectionNotification.rawValue, "klipra.selectSettingsSection")
+    }
+
+    @MainActor
+    func testTimelineFilterCyclingEdgeJumpsAndResetAllFilters() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraV180Timeline_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let a = store.addTextClip("Alpha note", sourceAppName: "Notes")
+        let b = store.addTextClip("https://klipra.app", sourceAppName: "Safari")
+        let c = store.addTextClip("#6366F1", sourceAppName: "Figma", isPinned: true)
+
+        store.ensureValidSelection()
+        store.jumpToEdge(first: true)
+        XCTAssertEqual(store.selectedClipID, store.filteredClips.first?.id)
+        store.jumpToEdge(first: false)
+        XCTAssertEqual(store.selectedClipID, store.filteredClips.last?.id)
+
+        // Cycle filters forward & backward
+        XCTAssertEqual(store.activeFilter, .all)
+        store.cycleFilter(forward: true)
+        XCTAssertNotEqual(store.activeFilter, .all)
+        store.cycleFilter(forward: false)
+        XCTAssertEqual(store.activeFilter, .all)
+
+        // Apply compound filters then reset cleanly
+        store.searchQuery = "Figma"
+        store.selectedSourceApp = "Figma"
+        store.activeFilter = .pinned
+        store.resetAllFilters()
+        XCTAssertEqual(store.searchQuery, "")
+        XCTAssertNil(store.selectedSourceApp)
+        XCTAssertEqual(store.activeFilter, .all)
+        XCTAssertEqual(Set(store.filteredClips.map(\.id)), Set([a.id, b.id, c.id]))
+    }
 }

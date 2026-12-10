@@ -53,7 +53,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: ClipboardStore
     @ObservedObject private var updater = UpdateService.shared
     @Namespace private var sidebarNamespace
-    @State private var selectedSection: SettingsSection = .general
+    @State private var selectedSection: SettingsSection
     @State private var hoveredSection: SettingsSection? = nil
     @State private var newIgnoredBundleID: String = ""
     @State private var accessibilityGranted: Bool = PasteService.hasAccessibilityPermission
@@ -61,6 +61,11 @@ struct SettingsView: View {
     @State private var diskUsageText: String = "—"
     @State private var copiedBrewCommand: Bool = false
     @State private var updateDotPulse: Bool = false
+
+    init(initialSectionRawValue: String? = nil) {
+        let initial = initialSectionRawValue.flatMap(SettingsSection.init(rawValue:)) ?? .general
+        _selectedSection = State(initialValue: initial)
+    }
 
     private var appVersionLabel: String {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -103,6 +108,14 @@ struct SettingsView: View {
             accessibilityGranted = PasteService.hasAccessibilityPermission
             launchAtLogin = LaunchAtLoginService.isEnabled
             refreshDiskUsage()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AppCoordinator.selectSettingsSectionNotification)) { note in
+            if let raw = note.object as? String,
+               let target = SettingsSection(rawValue: raw) {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                    selectedSection = target
+                }
+            }
         }
     }
 
@@ -331,6 +344,15 @@ struct SettingsView: View {
                     .animation(.easeInOut(duration: 0.22), value: style)
                     .animation(.spring(response: 0.26, dampingFraction: 0.82), value: displayMode)
                     .animation(.easeOut(duration: 0.18), value: enabled)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .onTapGesture {
+                        guard enabled else { return }
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        let all = NotchShelfMode.allCases
+                        if let idx = all.firstIndex(of: store.settings.notchShelfMode) {
+                            store.settings.notchShelfMode = all[(idx + 1) % all.count]
+                        }
+                    }
 
                     HStack {
                         Text(store.t(displayMode.descriptionL10nKey))
@@ -364,39 +386,15 @@ struct SettingsView: View {
                     LazyVGrid(columns: modeColumns, spacing: 8) {
                         ForEach(NotchShelfMode.allCases) { item in
                             let selected = store.settings.notchShelfMode == item
-                            Button {
+                            NotchModeOptionCard(
+                                title: store.t(item.l10nKey),
+                                subtitle: store.t(item.subtitleL10nKey),
+                                selected: selected,
+                                wireframe: notchModeMiniWireframe(for: item, selected: selected)
+                            ) {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 store.settings.notchShelfMode = item
-                            } label: {
-                                VStack(spacing: 6) {
-                                    notchModeMiniWireframe(for: item, selected: selected)
-                                        .frame(width: 52, height: 32)
-                                    VStack(spacing: 2) {
-                                        Text(store.t(item.l10nKey))
-                                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                            .foregroundStyle(selected ? Color.accentColor : .primary)
-                                            .lineLimit(1)
-                                        Text(store.t(item.subtitleL10nKey))
-                                            .font(.system(size: 9.2))
-                                            .foregroundStyle(.secondary)
-                                            .multilineTextAlignment(.center)
-                                            .lineLimit(2)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 9)
-                                .frame(maxWidth: .infinity, minHeight: 84)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: selected ? 1.4 : 0.7)
-                                )
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -412,38 +410,16 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         ForEach(NotchVisualStyle.curatedPrimary) { item in
                             let selected = store.settings.notchVisualStyle == item
-                            Button {
+                            NotchMaterialOptionCard(
+                                title: store.t(item.l10nKey),
+                                selected: selected,
+                                fill: notchPreviewBackground(for: item, enabled: true),
+                                border: notchPreviewBorder(for: item, enabled: true),
+                                borderWidth: item == .aurora ? 1.4 : 0.9
+                            ) {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 store.settings.notchVisualStyle = item
-                            } label: {
-                                VStack(spacing: 4) {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(notchPreviewBackground(for: item, enabled: true))
-                                        .frame(height: 20)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .strokeBorder(
-                                                    notchPreviewBorder(for: item, enabled: true),
-                                                    lineWidth: item == .aurora ? 1.4 : 0.9
-                                                )
-                                        )
-                                    Text(store.t(item.l10nKey))
-                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                                        .foregroundStyle(selected ? Color.accentColor : .primary)
-                                        .lineLimit(1)
-                                }
-                                .padding(6)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: selected ? 1.4 : 0.7)
-                                )
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -794,6 +770,7 @@ struct SettingsView: View {
                 shortcutRow(store.t(.shortcutDeleteSelected), keys: "⌘ ⌫")
                 shortcutRow(store.t(.shortcutUndoDelete), keys: "⌘ Z")
                 shortcutRow(store.t(.shortcutSelectAll), keys: "⌘ A / ⌘Click / ⇧Click")
+                shortcutRow(store.t(.settings), keys: "⌘ ,")
             }
 
             Section(store.t(.tabNotchShelf)) {
@@ -821,7 +798,14 @@ struct SettingsView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.24), Color.primary.opacity(0.14)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
                 )
                 .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
         }
@@ -951,10 +935,12 @@ struct SettingsView: View {
                         }
                         .disabled(store.clips.isEmpty)
                         Button(store.t(.cleanOrphanCache)) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             store.pruneOrphanedMediaFiles()
                             refreshDiskUsage()
                         }
                         Button(store.t(.removeDuplicateClips)) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             store.removeDuplicateClips()
                             refreshDiskUsage()
                         }
@@ -1065,35 +1051,17 @@ struct SettingsView: View {
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(.secondary)
 
-                        VStack(spacing: 7) {
+                        VStack(spacing: 5) {
+                            let totalClips = max(1, store.clips.count)
                             ForEach(Array(topApps.enumerated()), id: \.element.app) { idx, entry in
-                                HStack(spacing: 9) {
-                                    Text("\(idx + 1)")
-                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(idx == 0 ? Color.accentColor : .secondary)
-                                        .frame(width: 16, height: 16)
-                                        .background(
-                                            Circle()
-                                                .fill(idx == 0 ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
-                                        )
-                                    if let icon = store.sourceAppIcon(for: entry.bundleID) {
-                                        Image(nsImage: icon)
-                                            .resizable()
-                                            .frame(width: 20, height: 20)
-                                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                                    } else {
-                                        Image(systemName: "app.fill")
-                                            .font(.system(size: 14))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 20, height: 20)
-                                    }
-                                    Text(entry.app)
-                                        .font(.system(size: 12, weight: .medium))
-                                    Spacer()
-                                    Text(store.tf(.clipsCountFormat, entry.count))
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                }
+                                let pct = Int(round(Double(entry.count) / Double(totalClips) * 100))
+                                InsightsSourceAppRow(
+                                    rank: idx + 1,
+                                    appName: entry.app,
+                                    icon: store.sourceAppIcon(for: entry.bundleID),
+                                    countText: store.tf(.clipsCountFormat, entry.count),
+                                    sharePercent: pct
+                                )
                             }
                         }
                         .padding(12)
@@ -1124,12 +1092,20 @@ struct SettingsView: View {
                             Text(store.t(.appName))
                                 .font(.system(size: 19, weight: .bold, design: .rounded))
 
-                            Text(appVersionLabel)
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                store.copyRawValue("\(store.t(.appName)) \(appVersionLabel) (\(updater.architectureLabel))", label: appVersionLabel)
+                            } label: {
+                                Text(appVersionLabel)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.6))
+                            }
+                            .buttonStyle(.plain)
+                            .help(store.t(.copy))
 
                             Text(updater.architectureLabel)
                                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
@@ -1468,6 +1444,156 @@ private struct InsightsActivityBar: View {
         }
         .frame(maxWidth: .infinity)
         .animation(.easeOut(duration: 0.14), value: isHovering)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct InsightsSourceAppRow: View {
+    let rank: Int
+    let appName: String
+    let icon: NSImage?
+    let countText: String
+    let sharePercent: Int
+
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text("\(rank)")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(rank == 1 ? Color.accentColor : .secondary)
+                .frame(width: 16, height: 16)
+                .background(
+                    Circle()
+                        .fill(rank == 1 ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                )
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            } else {
+                Image(systemName: "app.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+            }
+            Text(appName)
+                .font(.system(size: 12, weight: .medium))
+            Spacer()
+            Text("\(sharePercent)%")
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(rank == 1 ? Color.accentColor : .secondary)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background((rank == 1 ? Color.accentColor : Color.primary).opacity(0.08), in: Capsule())
+            Text(countText)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 52, alignment: .trailing)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovering ? Color.primary.opacity(0.055) : Color.clear)
+        )
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct NotchModeOptionCard<Wireframe: View>: View {
+    let title: String
+    let subtitle: String
+    let selected: Bool
+    let wireframe: Wireframe
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                wireframe
+                    .frame(width: 52, height: 32)
+                VStack(spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.accentColor : .primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 9.2))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 84)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovering ? 0.075 : 0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
+                        lineWidth: selected ? 1.4 : 0.8
+                    )
+            )
+            .scaleEffect(isHovering ? 1.018 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct NotchMaterialOptionCard: View {
+    let title: String
+    let selected: Bool
+    let fill: AnyShapeStyle
+    let border: AnyShapeStyle
+    let borderWidth: CGFloat
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(fill)
+                    .frame(height: 20)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(border, lineWidth: borderWidth)
+                    )
+                Text(title)
+                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.accentColor : .primary)
+                    .lineLimit(1)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovering ? 0.075 : 0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
+                        lineWidth: selected ? 1.4 : 0.8
+                    )
+            )
+            .scaleEffect(isHovering ? 1.02 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovering)
+        }
+        .buttonStyle(.plain)
         .onHover { isHovering = $0 }
     }
 }

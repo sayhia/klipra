@@ -182,11 +182,19 @@ final class AppCoordinator: ObservableObject {
         notchShelfController?.toggleExpanded()
     }
 
-    func openSettingsWindow() {
+    nonisolated static let selectSettingsSectionNotification = Notification.Name("klipra.selectSettingsSection")
+
+    func openSettingsWindow(selecting sectionRawValue: String? = nil) {
         if let existing = settingsWindow {
             existing.title = "\(store.t(.appName)) — \(store.t(.settings))"
             if !existing.isVisible {
                 centerWindowOnActiveScreen(existing)
+            }
+            if let sectionRawValue {
+                NotificationCenter.default.post(
+                    name: Self.selectSettingsSectionNotification,
+                    object: sectionRawValue
+                )
             }
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
@@ -204,7 +212,7 @@ final class AppCoordinator: ObservableObject {
         centerWindowOnActiveScreen(window)
         window.isReleasedWhenClosed = false
         window.contentView = makeIsolatedHostingContainer(
-            rootView: SettingsView().environmentObject(store),
+            rootView: SettingsView(initialSectionRawValue: sectionRawValue).environmentObject(store),
             frame: initialRect
         )
         self.settingsWindow = window
@@ -264,7 +272,7 @@ struct KlipraApp: App {
             MenuBarPopoverView(
                 onOpenTimeline: { coordinator.showQuickPaste() },
                 onToggleNotch: { coordinator.toggleNotchShelf() },
-                onOpenSettings: { coordinator.openSettingsWindow() }
+                onOpenSettings: { section in coordinator.openSettingsWindow(selecting: section) }
             )
             .environmentObject(coordinator.store)
         } label: {
@@ -284,6 +292,7 @@ private struct MenuBarStatusLabel: View {
                 if !store.pasteQueueIDs.isEmpty {
                     Text("\(store.pasteQueueIDs.count)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                 }
             }
         } else if !store.pasteQueueIDs.isEmpty {
@@ -291,6 +300,7 @@ private struct MenuBarStatusLabel: View {
                 Image(systemName: "list.number")
                 Text("\(store.pasteQueueIDs.count)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
             }
         } else if store.isPaused {
             Image(systemName: "pause.circle")

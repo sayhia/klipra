@@ -31,9 +31,10 @@ struct MenuBarPopoverView: View {
     @Environment(\.dismiss) private var dismiss
     let onOpenTimeline: () -> Void
     let onToggleNotch: () -> Void
-    let onOpenSettings: () -> Void
+    let onOpenSettings: (String?) -> Void
 
     @Namespace private var tabNamespace
+    @FocusState private var isSearchFocused: Bool
     @State private var quickSearch: String = ""
     @State private var activeTab: MenuBarTab = .recent
     @State private var confirmingClearUnpinned: Bool = false
@@ -124,7 +125,8 @@ struct MenuBarPopoverView: View {
             if let release = updater.status.availableRelease {
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    onOpenSettings()
+                    dismiss()
+                    onOpenSettings("about")
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "arrow.down.circle.fill")
@@ -163,13 +165,23 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isSearchFocused ? Color.accentColor : .secondary)
                     TextField(store.t(.quickFilterPlaceholder), text: $quickSearch)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
+                        .focused($isSearchFocused)
+                        .onSubmit {
+                            if let top = recentItems.first {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                dismiss()
+                                store.pasteClip(top)
+                            }
+                        }
                     if !quickSearch.isEmpty {
                         Button {
-                            quickSearch = ""
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                quickSearch = ""
+                            }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 11))
@@ -180,13 +192,19 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5.5)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.primary.opacity(isSearchFocused ? 0.09 : 0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.06), lineWidth: isSearchFocused ? 1.0 : 0.6)
+                )
+                .animation(.easeOut(duration: 0.14), value: isSearchFocused)
 
                 HStack(spacing: 3) {
                     ForEach(MenuBarTab.allCases) { tab in
                         let selected = activeTab == tab
                         let count = tabCount(for: tab)
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
                                 activeTab = tab
                             }
@@ -381,28 +399,32 @@ struct MenuBarPopoverView: View {
 
             // Footer controls
             HStack {
-                Button {
-                    onOpenSettings()
-                } label: {
-                    HStack(spacing: 5) {
-                        Label(store.t(.settingsEllipsis), systemImage: "gearshape")
-                            .font(.system(size: 11.5, weight: .medium))
-                        if updater.status.hasUpdateAvailable {
-                            Circle()
-                                .fill(Color(hex: "#10B981") ?? .green)
-                                .frame(width: 6, height: 6)
-                        }
-                    }
+                MenuBarFooterButton(
+                    title: store.t(.settingsEllipsis),
+                    systemImage: "gearshape",
+                    tint: .primary,
+                    showUpdateDot: updater.status.hasUpdateAvailable
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    dismiss()
+                    onOpenSettings(nil)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
-                Button {
+                MenuBarFooterButton(
+                    title: confirmingClearUnpinned ? "\(store.t(.clearUnpinned))?" : store.t(.clearUnpinned),
+                    systemImage: confirmingClearUnpinned ? "exclamationmark.triangle.fill" : "trash",
+                    tint: confirmingClearUnpinned ? .orange : .secondary,
+                    isEmphasized: confirmingClearUnpinned,
+                    disabled: store.clips.allSatisfy(\.isPinned)
+                ) {
                     if confirmingClearUnpinned {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                         confirmingClearUnpinned = false
                         store.clearHistory(keepPinned: true)
                     } else {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         withAnimation(.easeOut(duration: 0.16)) {
                             confirmingClearUnpinned = true
                         }
@@ -412,30 +434,20 @@ struct MenuBarPopoverView: View {
                             }
                         }
                     }
-                } label: {
-                    Label(
-                        confirmingClearUnpinned ? "\(store.t(.clearUnpinned))?" : store.t(.clearUnpinned),
-                        systemImage: confirmingClearUnpinned ? "exclamationmark.triangle.fill" : "trash"
-                    )
-                    .font(.system(size: 11.5, weight: confirmingClearUnpinned ? .semibold : .regular))
-                    .foregroundStyle(confirmingClearUnpinned ? .orange : .secondary)
                 }
-                .buttonStyle(.plain)
-                .disabled(store.clips.allSatisfy(\.isPinned))
 
                 Spacer()
 
-                Button {
+                MenuBarFooterButton(
+                    title: store.t(.quit),
+                    systemImage: "power",
+                    tint: .red
+                ) {
                     NSApp.terminate(nil)
-                } label: {
-                    Label(store.t(.quit), systemImage: "power")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.red)
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
         }
         .frame(width: 364)
     }
@@ -667,5 +679,43 @@ private struct MenuBarToolbarIconButton: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .help(tooltip)
+    }
+}
+
+private struct MenuBarFooterButton: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+    var isEmphasized: Bool = false
+    var showUpdateDot: Bool = false
+    var disabled: Bool = false
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                Label(title, systemImage: systemImage)
+                    .font(.system(size: 11.5, weight: isEmphasized ? .semibold : .medium))
+                    .foregroundStyle(tint)
+                if showUpdateDot {
+                    Circle()
+                        .fill(Color(hex: "#10B981") ?? .green)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .fill(isHovering && !disabled ? tint.opacity(0.11) : Color.clear)
+            )
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.42 : 1.0)
+        .onHover { isHovering = $0 }
     }
 }
