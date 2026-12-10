@@ -115,12 +115,7 @@ enum NotchGeometryEngine {
         mode: NotchShelfMode
     ) -> CGFloat {
         guard hasHardwareNotch else { return 0 }
-        switch mode {
-        case .miniStrip:
-            return notchBaseHeight
-        case .carousel, .commandList, .bentoGrid:
-            return notchBaseHeight + 4
-        }
+        return notchBaseHeight + 4
     }
 
     /// Extra expanded shell height needed to accommodate `expandedTopNotchClearance`
@@ -132,9 +127,6 @@ enum NotchGeometryEngine {
     ) -> CGFloat {
         guard hasHardwareNotch else { return 0 }
         switch mode {
-        case .miniStrip:
-            // Split-wing header inside top `notchBaseHeight` + sleek 66pt full-width dock ribbon below (base is 74pt)
-            return max(20, notchBaseHeight - 8)
         case .commandList, .bentoGrid:
             // Split-wing header lives inside top `notchBaseHeight` (replaces 32pt non-notch header cleanly)
             return max(8, notchBaseHeight - 24)
@@ -172,7 +164,7 @@ enum NotchGeometryEngine {
         let desiredExpandedWidth: CGFloat = {
             switch request.shelfMode {
             case .carousel: return request.shelfSize.preferredShellWidth
-            case .commandList, .miniStrip, .bentoGrid: return request.shelfMode.preferredWidth
+            case .commandList, .bentoGrid: return request.shelfMode.preferredWidth
             }
         }()
         let preferredExpandedShellWidth = min(desiredExpandedWidth, maxSafeShellWidth)
@@ -192,8 +184,6 @@ enum NotchGeometryEngine {
                 return request.shelfSize.expandedBaseHeight + notchHeightDelta + searchExtra + styleExtra + inspectorExtra + queueExtra
             case .commandList:
                 return request.shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
-            case .miniStrip:
-                return request.shelfMode.baseExpandedHeight + notchHeightDelta
             case .bentoGrid:
                 let searchExtra: CGFloat = request.showSearchField ? 36 : 0
                 return request.shelfMode.baseExpandedHeight + notchHeightDelta + searchExtra + queueExtra

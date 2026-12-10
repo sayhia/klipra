@@ -700,10 +700,7 @@ final class NotchShelfController: NSObject {
         if (modifiers == .command && event.charactersIgnoringModifiers?.lowercased() == "f")
             || (!isEditingText && modifiers.isEmpty && event.charactersIgnoringModifiers == "/") {
             withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                if store.settings.notchShelfMode == .miniStrip {
-                    // Mini Strip has no search drawer: smoothly morph into Command Pod & focus search!
-                    store.settings.notchShelfMode = .commandList
-                } else if store.settings.notchShelfMode != .commandList {
+                if store.settings.notchShelfMode != .commandList {
                     notchModel.showSearchField = true
                 }
                 notchModel.searchFocusTick += 1
@@ -711,7 +708,7 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
-        // Cmd+M -> Cycle Notch Form & Interaction Mode live (Carousel / Command Pod / Mini Strip / Bento Grid)
+        // Cmd+M -> Cycle Notch Form & Interaction Mode live (Carousel / Command Pod / Bento Grid)
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "m" {
             let nextMode = store.settings.notchShelfMode.next
             performHaptic(.alignment)

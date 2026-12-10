@@ -1377,11 +1377,17 @@ final class KlipraTests: XCTestCase {
             modeCursor = modeCursor.next
         }
         XCTAssertEqual(Set(seen), Set(NotchShelfMode.allCases))
+        // Legacy "miniStrip" settings JSON gracefully falls back to .carousel without failing decode!
+        let legacyMiniStripJSON = #"{"notchShelfMode":"miniStrip","notchShelfEnabled":true}"#
+        let migrated = try JSONDecoder().decode(AppSettings.self, from: Data(legacyMiniStripJSON.utf8))
+        XCTAssertEqual(migrated.notchShelfMode, .carousel)
+        XCTAssertTrue(migrated.notchShelfEnabled)
+
         XCTAssertEqual(modeCursor, .carousel)
-        XCTAssertEqual(NotchShelfMode.allCases.count, 4)
+        XCTAssertEqual(NotchShelfMode.allCases.count, 3)
         XCTAssertEqual(NotchVisualStyle.curatedPrimary.count, 4)
 
-        // Verify all 4 modes produce genuinely distinct physical silhouettes & proportions!
+        // Verify all 3 modes produce genuinely distinct physical silhouettes & proportions!
         let screen = NotchScreenMetrics(
             frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
             visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
@@ -1408,43 +1414,7 @@ final class KlipraTests: XCTestCase {
 
         let carousel = solve(.carousel)
         let commandPod = solve(.commandList)
-        let miniStrip = solve(.miniStrip)
         let bentoGrid = solve(.bentoGrid)
-
-        // On a hardware-notch MacBook (safeAreaTop == 37), Mini Strip reserves the full 37pt
-        // split-wing notch header above its sleek 66pt floating Dock ribbon so pills are NEVER occluded!
-        let miniClearance = NotchGeometryEngine.expandedTopNotchClearance(
-            hasHardwareNotch: true,
-            notchBaseHeight: 37,
-            mode: .miniStrip
-        )
-        XCTAssertGreaterThanOrEqual(miniClearance, 37)
-        XCTAssertGreaterThanOrEqual(miniStrip.shellHeight - miniClearance, 60)
-        XCTAssertLessThanOrEqual(miniStrip.shellHeight, 110)
-
-        // On an external non-notched monitor (safeAreaTop == 0), Mini Strip stays ultra-slim (< 80pt)
-        let externalDisplay = NotchScreenMetrics(
-            frame: NSRect(x: 0, y: 0, width: 2560, height: 1440),
-            visibleFrame: NSRect(x: 0, y: 0, width: 2560, height: 1415),
-            safeAreaTop: 0,
-            hardwareNotchWidth: 0
-        )
-        let externalMini = NotchGeometryEngine.solve(
-            screen: externalDisplay,
-            request: NotchLayoutRequest(
-                isExpanded: true,
-                isPulsing: false,
-                showSearchField: false,
-                hasInlineQueueBar: false,
-                isHoveringPill: false,
-                shelfMode: .miniStrip,
-                externalDisplayMode: .autoHideEdge,
-                shelfSize: .standard,
-                hideInFullScreen: true,
-                forceShowInFullScreen: false
-            )
-        )
-        XCTAssertLessThan(externalMini.shellHeight, 80)
 
         // Every mode on a notched MacBook reserves >= safeAreaTop clearance above its interactive UI
         for mode in NotchShelfMode.allCases {
@@ -1474,14 +1444,13 @@ final class KlipraTests: XCTestCase {
         XCTAssertGreaterThan(bentoGrid.shellWidth, commandPod.shellWidth)
         XCTAssertLessThan(bentoGrid.shellWidth, carousel.shellWidth)
         XCTAssertGreaterThan(bentoGrid.shellHeight, carousel.shellHeight)
-        // All 4 modes have distinct (width, height) silhouettes
+        // All 3 modes have distinct (width, height) silhouettes
         let silhouettes = Set([
             "\(Int(carousel.shellWidth))x\(Int(carousel.shellHeight))",
             "\(Int(commandPod.shellWidth))x\(Int(commandPod.shellHeight))",
-            "\(Int(miniStrip.shellWidth))x\(Int(miniStrip.shellHeight))",
             "\(Int(bentoGrid.shellWidth))x\(Int(bentoGrid.shellHeight))"
         ])
-        XCTAssertEqual(silhouettes.count, 4)
+        XCTAssertEqual(silhouettes.count, 3)
     }
 
     func testScreenshotDetectionFilenamesTempPathsAndSourceKeywords() {

@@ -284,6 +284,7 @@ struct SettingsView: View {
         let enabled = store.settings.notchShelfEnabled
         let modeColumns = [
             GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
             GridItem(.flexible(), spacing: 8)
         ]
 
@@ -357,7 +358,7 @@ struct SettingsView: View {
             Section(store.t(.sectionMacBookNotch)) {
                 Toggle(store.t(.enableNotchToggle), isOn: $store.settings.notchShelfEnabled)
 
-                // Choice 1: 4 Differentiated Form & Interaction Modes (2x2 wireframe cards)
+                // Choice 1: 3 Differentiated Form & Interaction Modes (crisp 3-column cards)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(store.t(.notchModeSectionLabel))
                         .font(.system(size: 12, weight: .medium))
@@ -370,24 +371,25 @@ struct SettingsView: View {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 store.settings.notchShelfMode = item
                             } label: {
-                                HStack(spacing: 9) {
+                                VStack(spacing: 6) {
                                     notchModeMiniWireframe(for: item, selected: selected)
-                                        .frame(width: 44, height: 32)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                        .frame(width: 52, height: 32)
+                                    VStack(spacing: 2) {
                                         Text(store.t(item.l10nKey))
                                             .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                                             .foregroundStyle(selected ? Color.accentColor : .primary)
                                             .lineLimit(1)
                                         Text(store.t(item.subtitleL10nKey))
-                                            .font(.system(size: 9.5))
+                                            .font(.system(size: 9.2))
                                             .foregroundStyle(.secondary)
+                                            .multilineTextAlignment(.center)
                                             .lineLimit(2)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
-                                    Spacer(minLength: 0)
                                 }
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 9)
+                                .frame(maxWidth: .infinity, minHeight: 84)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
@@ -541,36 +543,6 @@ struct SettingsView: View {
                 .padding(.vertical, 9)
                 .frame(width: 174, height: 86)
 
-            case .miniStrip:
-                VStack(spacing: 5) {
-                    HStack(spacing: 5) {
-                        ForEach(0..<4, id: \.self) { i in
-                            HStack(spacing: 3.5) {
-                                RoundedRectangle(cornerRadius: 2.5)
-                                    .fill(i == 0 ? Color.indigo : Color.white.opacity(0.28))
-                                    .frame(width: 10, height: 10)
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(i == 0 ? 0.85 : 0.38)).frame(width: 22, height: 2.5)
-                                    RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.24)).frame(width: 14, height: 1.8)
-                                }
-                            }
-                            .padding(.horizontal, 5)
-                            .frame(height: 18)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(i == 0 ? Color.indigo.opacity(0.36) : Color.white.opacity(0.12))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(i == 0 ? Color.indigo.opacity(0.80) : Color.white.opacity(0.14), lineWidth: 0.7)
-                            )
-                        }
-                    }
-                    Capsule().fill(Color.indigo.opacity(0.65)).frame(width: 44, height: 1.8)
-                }
-                .padding(.horizontal, 14)
-                .frame(width: 244, height: 38)
-
             case .bentoGrid:
                 VStack(spacing: 4) {
                     ForEach(0..<2, id: \.self) { row in
@@ -620,13 +592,6 @@ struct SettingsView: View {
                     Capsule().fill(tint.opacity(0.55)).frame(width: 24, height: 3)
                     Capsule().fill(tint.opacity(0.38)).frame(width: 24, height: 3)
                     Capsule().fill(tint.opacity(0.24)).frame(width: 24, height: 3)
-                }
-
-            case .miniStrip:
-                HStack(spacing: 2) {
-                    Capsule().fill(tint).frame(width: 11, height: 6)
-                    Capsule().fill(tint.opacity(0.5)).frame(width: 11, height: 6)
-                    Capsule().fill(tint.opacity(0.32)).frame(width: 11, height: 6)
                 }
 
             case .bentoGrid:

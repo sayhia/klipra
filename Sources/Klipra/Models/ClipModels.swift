@@ -470,7 +470,6 @@ enum CardDensity: String, Codable, CaseIterable, Identifiable {
 enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
     case carousel
     case commandList
-    case miniStrip
     case bentoGrid
 
     var id: String { rawValue }
@@ -479,7 +478,6 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .carousel: return 788
         case .commandList: return 520
-        case .miniStrip: return 700
         case .bentoGrid: return 588
         }
     }
@@ -488,7 +486,6 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .carousel: return 220
         case .commandList: return 358
-        case .miniStrip: return 74
         case .bentoGrid: return 288
         }
     }
@@ -497,7 +494,6 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .carousel: return "rectangle.split.3x1.fill"
         case .commandList: return "list.bullet.rectangle.portrait.fill"
-        case .miniStrip: return "capsule.portrait.tophalf.filled"
         case .bentoGrid: return "square.grid.3x2.fill"
         }
     }
@@ -512,7 +508,6 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .carousel: return .notchModeCarousel
         case .commandList: return .notchModeCommandList
-        case .miniStrip: return .notchModeMiniStrip
         case .bentoGrid: return .notchModeBentoGrid
         }
     }
@@ -521,7 +516,6 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .carousel: return .notchModeCarouselDesc
         case .commandList: return .notchModeCommandListDesc
-        case .miniStrip: return .notchModeMiniStripDesc
         case .bentoGrid: return .notchModeBentoGridDesc
         }
     }
@@ -905,7 +899,7 @@ struct AppSettings: Codable, Equatable {
         pasteAsPlainTextByDefault = try container.decodeIfPresent(Bool.self, forKey: .pasteAsPlainTextByDefault) ?? defaults.pasteAsPlainTextByDefault
         notchShelfEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchShelfEnabled) ?? defaults.notchShelfEnabled
         notchHoverToOpen = try container.decodeIfPresent(Bool.self, forKey: .notchHoverToOpen) ?? defaults.notchHoverToOpen
-        notchShelfMode = try container.decodeIfPresent(NotchShelfMode.self, forKey: .notchShelfMode) ?? defaults.notchShelfMode
+        notchShelfMode = (try? container.decodeIfPresent(NotchShelfMode.self, forKey: .notchShelfMode)) ?? defaults.notchShelfMode
         notchVisualStyle = try container.decodeIfPresent(NotchVisualStyle.self, forKey: .notchVisualStyle) ?? defaults.notchVisualStyle
         notchAccentTint = try container.decodeIfPresent(NotchAccentTint.self, forKey: .notchAccentTint) ?? defaults.notchAccentTint
         notchCardStyle = try container.decodeIfPresent(NotchCardStyle.self, forKey: .notchCardStyle) ?? defaults.notchCardStyle
