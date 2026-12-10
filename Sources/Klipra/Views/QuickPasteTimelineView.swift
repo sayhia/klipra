@@ -21,17 +21,9 @@ struct QuickPasteTimelineView: View {
     @State private var isHoveringAddCollection: Bool = false
     @State private var isHoveringSourceFilter: Bool = false
     @State private var isHoveringQueueToggle: Bool = false
+    @State private var isHoveringCheatSheet: Bool = false
     @State private var clockTick: Date = Date()
     @State private var isTimelineVisible: Bool = false
-
-    private var timelineAmbientColor: Color {
-        guard let item = store.selectedClip else { return .accentColor }
-        if item.type == .color,
-           let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
-            return parsed.swiftUIColor
-        }
-        return item.type.accentColor
-    }
 
     var body: some View {
         ZStack {
@@ -484,7 +476,7 @@ struct QuickPasteTimelineView: View {
     private var queueRecordingToolbarButton: some View {
         let isRecording = store.isQueueRecording
         let hasItems = !store.pasteQueueIDs.isEmpty
-        let emerald = Color(hex: "#10B981") ?? .green
+        let emerald = Color(nsColor: .systemGreen)
         let fgColor: Color = isRecording ? .red : (hasItems ? emerald : .primary)
         let fillColor: Color = {
             if isRecording {
@@ -624,7 +616,7 @@ struct QuickPasteTimelineView: View {
                 ZStack {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 14) {
+                            LazyHStack(spacing: 12) {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     let slot = index < 9 ? (index + 1) : nil
                                     ClipCardView(
@@ -659,10 +651,10 @@ struct QuickPasteTimelineView: View {
                         .mask(
                             HStack(spacing: 0) {
                                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 14)
+                                    .frame(width: 10)
                                 Color.black
                                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 14)
+                                    .frame(width: 10)
                             }
                         )
                     }
@@ -720,7 +712,7 @@ struct QuickPasteTimelineView: View {
     }
 
     private func timelineNavButton(systemName: String, action: @escaping () -> Void) -> some View {
-        TimelineCarouselNavButton(systemName: systemName, accent: timelineAmbientColor, action: action)
+        TimelineCarouselNavButton(systemName: systemName, action: action)
     }
 
     // MARK: - Bottom Keyboard Hint Bar
@@ -751,7 +743,7 @@ struct QuickPasteTimelineView: View {
                     BatchActionCapsuleButton(
                         title: store.t(.addAllToQueue),
                         systemImage: "list.number",
-                        tint: Color(hex: "#10B981") ?? .green
+                        tint: Color(nsColor: .systemGreen)
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.addMultiSelectedToQueue()
@@ -883,18 +875,18 @@ struct QuickPasteTimelineView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 9.5, weight: .semibold))
                         Text("\(store.t(.undoDelete)) (⌘Z)")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10, weight: .medium))
                     }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.primary.opacity(0.88))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2.5)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 0.7))
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
-                .transition(.scale(scale: 0.88).combined(with: .opacity))
+                .transition(.opacity)
             }
 
             Spacer()
@@ -917,9 +909,15 @@ struct QuickPasteTimelineView: View {
                 } label: {
                     Image(systemName: "questionmark.circle")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isHoveringCheatSheet ? .primary : .secondary)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isHoveringCheatSheet ? Color.primary.opacity(0.09) : Color.clear)
+                        )
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringCheatSheet = $0 }
                 .help("\(store.t(.shortcutCheatSheet)) (⌘/)")
                 .popover(isPresented: $showCheatSheetPopover) {
                     ShortcutCheatSheetPopover()
@@ -1020,7 +1018,6 @@ private struct TimelineFilterPillButton: View {
 
 private struct TimelineCarouselNavButton: View {
     let systemName: String
-    let accent: Color
     let action: () -> Void
 
     @State private var isHovering = false

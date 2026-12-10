@@ -13,11 +13,11 @@ struct PasteQueuePopoverView: View {
             // Header
             HStack(spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color(hex: "#10B981") ?? .green)
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
                     Image(systemName: "list.number")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.85))
                 }
                 .frame(width: 24, height: 24)
 
@@ -78,12 +78,13 @@ struct PasteQueuePopoverView: View {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, clip in
                             HStack(spacing: 8) {
                                 Text("#\(index + 1)")
-                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(index == 0 ? .white : .secondary)
                                     .frame(width: 26, height: 20)
                                     .background(
-                                        (index == 0 ? (Color(hex: "#10B981") ?? .green) : Color.secondary.opacity(0.65)),
-                                        in: Capsule()
+                                        (index == 0 ? Color(nsColor: .systemGreen) : Color.primary.opacity(0.08)),
+                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                                     )
 
                                 Image(systemName: clip.type.systemImage)
@@ -135,13 +136,13 @@ struct PasteQueuePopoverView: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(index == 0 ? (Color(hex: "#10B981") ?? .green).opacity(0.12) : Color.primary.opacity(0.05))
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(index == 0 ? Color.primary.opacity(0.08) : Color.primary.opacity(0.035))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(
-                                        index == 0 ? (Color(hex: "#10B981") ?? .green).opacity(0.32) : Color.primary.opacity(0.06),
+                                        index == 0 ? Color.primary.opacity(0.14) : Color.primary.opacity(0.06),
                                         lineWidth: 0.75
                                     )
                             )
@@ -155,8 +156,8 @@ struct PasteQueuePopoverView: View {
             if store.isQueueCommandVMonitorActive || items.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "command")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
                     Text(store.t(.queueCommandVHint))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -164,7 +165,7 @@ struct PasteQueuePopoverView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background((Color(hex: "#10B981") ?? .green).opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             } else {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -209,13 +210,12 @@ struct PasteQueuePopoverView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(items.isEmpty ? Color.secondary.opacity(0.35) : (Color(hex: "#10B981") ?? .green))
-                            .brightness(isHoveringPasteNext && !items.isEmpty ? 0.06 : 0)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(items.isEmpty ? Color.secondary.opacity(0.35) : Color.accentColor)
+                            .brightness(isHoveringPasteNext && !items.isEmpty ? 0.04 : 0)
                     )
                     .foregroundStyle(.white)
-                    .scaleEffect(isHoveringPasteNext && !items.isEmpty ? 1.015 : 1.0)
-                    .animation(.easeOut(duration: 0.13), value: isHoveringPasteNext)
+                    .animation(.easeOut(duration: 0.12), value: isHoveringPasteNext)
                 }
                 .buttonStyle(.plain)
                 .onHover { isHoveringPasteNext = $0 }

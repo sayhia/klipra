@@ -64,13 +64,12 @@ struct ClipCardView: View {
 
                 if showPasteFlash {
                     ZStack {
-                        Color.black.opacity(0.42)
+                        Color.black.opacity(0.45)
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 32, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#34D399") ?? .green)
-                            .shadow(color: (Color(hex: "#10B981") ?? .green).opacity(0.6), radius: 10)
+                            .font(.system(size: 30, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .systemGreen))
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                    .transition(.opacity)
                 }
             }
             .frame(
@@ -186,29 +185,31 @@ struct ClipCardView: View {
 
             if let queuePos = store.queuePosition(for: item.id) {
                 Text("#\(queuePos)")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 2)
-                    .background(Color(hex: "#10B981") ?? .green, in: Capsule())
+                    .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
 
             if item.isPinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(headerTextColor.opacity(0.9))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(headerTextColor.opacity(0.82))
                     .rotationEffect(.degrees(30))
             }
 
             if let slot = quickSlotNumber {
                 Text("⌘\(slot)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(headerTextColor.opacity(0.88))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(headerTextColor.opacity(0.75))
                     .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 1.5)
                     .background(
-                        Capsule()
-                            .fill(headerTextColor.opacity(0.14))
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(headerTextColor.opacity(0.10))
                     )
             }
         }
@@ -356,14 +357,14 @@ struct ClipCardView: View {
                     if let ocr = item.ocrText, !ocr.isEmpty {
                         HStack(spacing: 3) {
                             Image(systemName: "text.viewfinder")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 8.5, weight: .semibold))
                             Text("OCR")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(0.94))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
-                        .background(Color.accentColor.opacity(0.88), in: Capsule())
+                        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .help(ocr)
                     }
                     Spacer()
@@ -567,11 +568,11 @@ struct ClipCardView: View {
             HStack(spacing: 5) {
                 if !ext.isEmpty {
                     Text(ext)
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#4F46E5") ?? .indigo)
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
-                        .background((Color(hex: "#4F46E5") ?? .indigo).opacity(0.12), in: Capsule())
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                 }
                 if let fileSizeText {
                     Text(fileSizeText)
@@ -775,7 +776,8 @@ struct ClipCardView: View {
                     .foregroundStyle(.secondary)
             } else if item.copyCount > 1 {
                 Text("×\(item.copyCount)")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
 
@@ -816,7 +818,7 @@ struct ClipCardView: View {
                     let inQueue = store.queuePosition(for: item.id) != nil
                     CardFooterIconButton(
                         systemName: inQueue ? "list.number" : "text.badge.plus",
-                        tint: inQueue ? (Color(hex: "#10B981") ?? .green) : .secondary,
+                        tint: inQueue ? Color(nsColor: .systemGreen) : .secondary,
                         tooltip: "\(store.t(inQueue ? .removeFromQueue : .addToQueue)) (⌘E / ⌥Click)"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -858,7 +860,12 @@ struct ClipCardView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.03))
+        .background(Color.primary.opacity(0.025))
+        .overlay(alignment: .top) {
+            if item.type != .color {
+                Divider().opacity(0.38)
+            }
+        }
     }
 
     // MARK: - Drag & Context Menu

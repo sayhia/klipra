@@ -2139,23 +2139,16 @@ struct NotchShelfView: View {
         let hasOCR = (item.type == .image || item.type == .screenshot) && !(item.ocrText ?? "").isEmpty
 
         return HStack(spacing: 10) {
-            // Gliding Raycast-style active accent indicator bar
+            // Crisp monochrome active indicator bar
             ZStack {
                 if isSelected {
                     Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [rowAccent, rowAccent.opacity(0.65)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .frame(width: 3, height: 22)
-                        .shadow(color: rowAccent.opacity(0.75), radius: 4)
+                        .fill(Color.white.opacity(0.78))
+                        .frame(width: 2.5, height: 20)
                         .matchedGeometryEffect(id: "commandActiveBar", in: tabNamespace)
                 }
             }
-            .frame(width: 3, height: 22)
+            .frame(width: 2.5, height: 20)
 
             // Leading 32×32 Crisp Squircle Preview Tile
             notchSquircleIconTile(item: item, size: 32, cornerRadius: 8, isSecret: isSecret, isPasted: isPasted, accent: rowAccent)
@@ -2187,11 +2180,11 @@ struct NotchShelfView: View {
 
                     if hasOCR {
                         Text("OCR")
-                            .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.92))
+                            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.86))
                             .padding(.horizontal, 4.5)
                             .padding(.vertical, 1)
-                            .background(Color(hex: "#8B5CF6")?.opacity(0.55) ?? Color.purple.opacity(0.55), in: Capsule())
+                            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     } else if item.type == .color,
                               let hex = item.colorHex ?? ParsedColor.parse(item.textContent ?? "")?.hexString {
                         Text(hex.uppercased())
@@ -3507,20 +3500,20 @@ struct NotchShelfView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .foregroundStyle(selected ? .white : .white.opacity(0.62))
+            .foregroundStyle(selected ? .white : .white.opacity(0.60))
             .padding(.horizontal, 8)
-            .padding(.vertical, 4.5)
+            .padding(.vertical, 4)
             .background(
-                Capsule()
-                    .fill(selected ? ambientAccent.opacity(0.32) : Color.white.opacity(0.07))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
             )
             .overlay(
-                Capsule()
-                    .strokeBorder(selected ? ambientAccent.opacity(0.65) : Color.white.opacity(0.09), lineWidth: 0.7)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(selected ? Color.white.opacity(0.28) : Color.white.opacity(0.08), lineWidth: 0.7)
             )
             .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.94))
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.96))
     }
 
     // MARK: - Shelf Carousel & Empty State
@@ -3528,21 +3521,15 @@ struct NotchShelfView: View {
     private var emptyShelfPlaceholder: some View {
         let isFiltered = !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil
         return VStack(spacing: 6) {
-            ZStack {
-                Circle()
-                    .fill(ambientAccent.opacity(0.14))
-                    .frame(width: 34, height: 34)
-                    .overlay(Circle().strokeBorder(ambientAccent.opacity(0.28), lineWidth: 0.75))
-                Image(systemName: isFiltered ? "magnifyingglass" : notchModel.activeTab.systemImage)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.75))
-            }
+            Image(systemName: isFiltered ? "magnifyingglass" : notchModel.activeTab.systemImage)
+                .font(.system(size: 18, weight: .light))
+                .foregroundStyle(.white.opacity(0.45))
             Text(store.tf(.notchEmptyTitle, store.t(notchModel.activeTab.l10nKey)))
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.76))
             Text(store.t(.notchEmptySubtitle))
                 .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.44))
+                .foregroundStyle(.white.opacity(0.42))
             if isFiltered {
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -3552,12 +3539,12 @@ struct NotchShelfView: View {
                     }
                 } label: {
                     Text(store.t(.notchResetFilters))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(ambientAccent.opacity(0.38), in: Capsule())
-                        .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.65), lineWidth: 0.8))
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .padding(.top, 2)
@@ -4122,40 +4109,30 @@ private struct NotchDropZoneTile: View {
     @State private var isHovered: Bool = false
     @State private var dashPhase: CGFloat = 0
 
-    private var greenAccent: Color { Color(hex: "#10B981") ?? .green }
-    private var greenBright: Color { Color(hex: "#34D399") ?? .green }
-    private var indigoAccent: Color { Color(hex: "#818CF8") ?? .indigo }
-    private var indigoSoft: Color { Color(hex: "#A5B4FC") ?? .indigo }
-    private var indigoDeep: Color { Color(hex: "#6366F1") ?? .indigo }
-
-    private var accent: Color {
-        if dropSucceeded { return greenAccent }
-        if isTargeted { return indigoAccent }
-        return .white
-    }
+    private var greenAccent: Color { Color(nsColor: .systemGreen) }
 
     private var circleFillColor: Color {
-        if dropSucceeded { return greenAccent.opacity(0.24) }
-        if isTargeted { return indigoAccent.opacity(0.28) }
+        if dropSucceeded { return greenAccent.opacity(0.22) }
+        if isTargeted { return Color.white.opacity(0.22) }
         return Color.white.opacity(0.08)
     }
 
     private var iconForegroundColor: Color {
-        if dropSucceeded { return greenBright }
-        if isTargeted { return indigoSoft }
-        return .white.opacity(0.80)
+        if dropSucceeded { return greenAccent }
+        if isTargeted { return .white }
+        return .white.opacity(0.78)
     }
 
     private var cardFillColor: Color {
-        if dropSucceeded { return greenAccent.opacity(0.16) }
-        if isTargeted { return indigoDeep.opacity(0.24) }
-        return Color.white.opacity(isHovered ? 0.09 : 0.055)
+        if dropSucceeded { return greenAccent.opacity(0.14) }
+        if isTargeted { return Color.white.opacity(0.13) }
+        return Color.white.opacity(isHovered ? 0.085 : 0.045)
     }
 
     private var borderStrokeColor: Color {
-        if dropSucceeded { return greenBright.opacity(0.85) }
-        if isTargeted { return indigoAccent }
-        return Color.white.opacity(isHovered ? 0.34 : 0.20)
+        if dropSucceeded { return greenAccent.opacity(0.75) }
+        if isTargeted { return Color.white.opacity(0.60) }
+        return Color.white.opacity(isHovered ? 0.30 : 0.18)
     }
 
     private var statusIconName: String {
@@ -4175,26 +4152,24 @@ private struct NotchDropZoneTile: View {
             ZStack {
                 Circle()
                     .fill(circleFillColor)
-                    .frame(width: 38, height: 38)
-                    .scaleEffect(isTargeted || dropSucceeded ? 1.12 : 1.0)
+                    .frame(width: 36, height: 36)
 
                 Image(systemName: statusIconName)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(iconForegroundColor)
-                    .offset(y: isTargeted ? 2.5 : 0)
             }
 
             VStack(spacing: 2) {
                 Text(store.t(statusTitleKey))
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(dropSucceeded ? greenBright : .white.opacity(0.88))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(dropSucceeded ? greenAccent : .white.opacity(0.86))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
 
                 if !isTargeted && !dropSucceeded {
                     Text(store.t(.notchClickToStashHint))
-                        .font(.system(size: 8.2))
-                        .foregroundStyle(.white.opacity(isHovered ? 0.68 : 0.42))
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.white.opacity(isHovered ? 0.64 : 0.40))
                         .lineLimit(1)
                 }
             }
@@ -4202,30 +4177,24 @@ private struct NotchDropZoneTile: View {
         }
         .frame(width: width, height: height)
         .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(cardFillColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(
                     style: StrokeStyle(
-                        lineWidth: isTargeted || dropSucceeded ? 1.6 : 1.1,
-                        dash: dropSucceeded ? [] : [5, 4],
+                        lineWidth: isTargeted || dropSucceeded ? 1.4 : 1.0,
+                        dash: dropSucceeded ? [] : [4, 3.5],
                         dashPhase: isTargeted ? dashPhase : 0
                     )
                 )
                 .foregroundStyle(borderStrokeColor)
         )
-        .shadow(
-            color: (isTargeted || dropSucceeded) ? accent.opacity(0.32) : .clear,
-            radius: 10,
-            y: 2
-        )
-        .scaleEffect(isTargeted ? 1.04 : (dropSucceeded ? 1.03 : 1.0))
-        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isTargeted)
-        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: dropSucceeded)
-        .animation(.easeOut(duration: 0.16), value: isHovered)
-        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .animation(.easeOut(duration: 0.15), value: isTargeted)
+        .animation(.easeOut(duration: 0.15), value: dropSucceeded)
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             onClickToPickFiles()
@@ -4276,16 +4245,15 @@ private struct NotchToolbarIconButton: View {
                 .overlay {
                     if isCircular {
                         Circle()
-                            .strokeBorder(isActive ? activeTint.opacity(0.45) : Color.white.opacity(isHovered ? 0.24 : 0.08), lineWidth: 0.7)
+                            .strokeBorder(isActive ? activeTint.opacity(0.42) : Color.white.opacity(isHovered ? 0.20 : 0.08), lineWidth: 0.7)
                     } else {
                         Capsule()
-                            .strokeBorder(isActive ? activeTint.opacity(0.45) : Color.white.opacity(isHovered ? 0.24 : 0.08), lineWidth: 0.7)
+                            .strokeBorder(isActive ? activeTint.opacity(0.42) : Color.white.opacity(isHovered ? 0.20 : 0.08), lineWidth: 0.7)
                     }
                 }
-                .scaleEffect(isHovered ? 1.07 : 1.0)
-                .animation(.spring(response: 0.20, dampingFraction: 0.74), value: isHovered)
+                .animation(.easeOut(duration: 0.12), value: isHovered)
         }
-        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.92))
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
         .help(tooltip)
         .accessibilityLabel(tooltip)
         .onHover { isHovered = $0 }
@@ -4301,32 +4269,28 @@ private struct NotchTimelineActionButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: "rectangle.stack.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
+                Image(systemName: "rectangle.stack")
+                    .font(.system(size: 9.5, weight: .medium))
                 Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.92))
-            .padding(.horizontal, 9.5)
+            .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.90))
+            .padding(.horizontal, 9)
             .frame(height: 24)
             .background(
                 Capsule()
-                    .fill(isHovered ? accent.opacity(0.36) : Color.white.opacity(0.13))
+                    .fill(Color.white.opacity(isHovered ? 0.20 : 0.12))
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(
-                        isHovered ? accent.opacity(0.65) : Color.white.opacity(0.14),
-                        lineWidth: 0.8
-                    )
+                    .strokeBorder(Color.white.opacity(isHovered ? 0.24 : 0.12), lineWidth: 0.75)
             )
             .fixedSize(horizontal: true, vertical: false)
-            .scaleEffect(isHovered ? 1.04 : 1.0)
-            .animation(.spring(response: 0.20, dampingFraction: 0.76), value: isHovered)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
-        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.96))
         .onHover { isHovered = $0 }
     }
 }
@@ -4341,15 +4305,14 @@ private struct NotchTileMiniActionButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(tint.opacity(isHovered ? 1.0 : 0.86))
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(tint.opacity(isHovered ? 1.0 : 0.84))
                 .frame(width: 19, height: 19)
                 .background(
                     Circle()
-                        .fill(isHovered ? Color.white.opacity(0.20) : Color.clear)
+                        .fill(isHovered ? Color.white.opacity(0.18) : Color.clear)
                 )
-                .scaleEffect(isHovered ? 1.12 : 1.0)
-                .animation(.spring(response: 0.18, dampingFraction: 0.72), value: isHovered)
+                .animation(.easeOut(duration: 0.11), value: isHovered)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -4638,32 +4601,17 @@ private struct NotchClipTile: View {
 
     private var pastedOverlay: some View {
         ZStack {
-            Color.black.opacity(0.62)
-            Circle()
-                .strokeBorder((Color(hex: "#34D399") ?? .green).opacity(rippleExpand ? 0.0 : 0.75), lineWidth: 2)
-                .frame(width: rippleExpand ? 78 : 26, height: rippleExpand ? 78 : 26)
-                .animation(.easeOut(duration: 0.52), value: rippleExpand)
+            Color.black.opacity(0.58)
             VStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
-                    .scaleEffect(rippleExpand ? 1.0 : 0.65)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.56), value: rippleExpand)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(Color(nsColor: .systemGreen))
                 Text(store.t(.notchPastedBadge))
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
             }
         }
-        .onAppear {
-            rippleExpand = false
-            DispatchQueue.main.async {
-                rippleExpand = true
-            }
-        }
-        .onDisappear {
-            rippleExpand = false
-        }
-        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        .transition(.opacity)
     }
 
     @ViewBuilder

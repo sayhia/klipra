@@ -8,7 +8,7 @@ struct NewCollectionSheet: View {
 
     @State private var name: String = ""
     @State private var selectedIcon: String = "folder.fill"
-    @State private var selectedHex: String = "#6366F1"
+    @State private var selectedHex: String = "#52525B"
     @FocusState private var isNameFocused: Bool
 
     private let icons = [
@@ -18,8 +18,8 @@ struct NewCollectionSheet: View {
     ]
 
     private let colors = [
-        "#6366F1", "#EC4899", "#F59E0B", "#10B981",
-        "#3B82F6", "#8B5CF6", "#EF4444", "#06B6D4"
+        "#52525B", "#2563EB", "#059669", "#D97706",
+        "#DC2626", "#0891B2", "#6D28D9", "#BE185D"
     ]
 
     private var previewColor: Color {
@@ -77,10 +77,9 @@ struct NewCollectionSheet: View {
                                         .fill(selectedIcon == icon ? previewColor.opacity(0.22) : Color.primary.opacity(0.06))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(selectedIcon == icon ? previewColor : .clear, lineWidth: 1.5)
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(selectedIcon == icon ? previewColor : .clear, lineWidth: 1.4)
                                 )
-                                .scaleEffect(selectedIcon == icon ? 1.06 : 1.0)
                         }
                         .buttonStyle(.plain)
                     }
@@ -104,10 +103,9 @@ struct NewCollectionSheet: View {
                                 .frame(width: 22, height: 22)
                                 .overlay(
                                     Circle()
-                                        .strokeBorder(Color.white, lineWidth: selectedHex == hex ? 2.5 : 0)
+                                        .strokeBorder(Color.white, lineWidth: selectedHex == hex ? 2.2 : 0)
                                         .padding(2)
                                 )
-                                .scaleEffect(selectedHex == hex ? 1.12 : 1.0)
                         }
                         .buttonStyle(.plain)
                     }

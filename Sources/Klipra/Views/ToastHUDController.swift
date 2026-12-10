@@ -130,27 +130,27 @@ private struct ToastHUDView: View {
 
     private func toastStyle(for message: String) -> (icon: String, tint: Color) {
         if store.isPaused && message == store.t(.toastPaused) {
-            return ("pause.circle.fill", Color(hex: "#F59E0B") ?? .orange)
+            return ("pause.circle.fill", Color(nsColor: .systemOrange))
         }
         if message == store.t(.toastQueueRecordingOn) {
-            return ("record.circle.fill", Color(hex: "#EF4444") ?? .red)
+            return ("record.circle.fill", Color(nsColor: .systemRed))
         }
         if message == store.t(.toastTransformFailed) || message == store.t(.toastBackupFailed) || message == store.t(.toastInvalidJSON) {
-            return ("exclamationmark.triangle.fill", Color(hex: "#F43F5E") ?? .red)
+            return ("exclamationmark.triangle.fill", Color(nsColor: .systemRed))
         }
         if message == store.t(.toastQueueCleared) || message == store.t(.toastRemovedFromQueue) || message == store.t(.toastOCRNoText) {
-            return ("minus.circle.fill", Color(hex: "#F59E0B") ?? .orange)
+            return ("minus.circle.fill", Color(nsColor: .systemOrange))
         }
         if message == store.t(.toastClipDeletedUndoHint) || message == store.t(.toastClearedUnpinned) || message == store.t(.toastClearedAll) {
-            return ("trash.circle.fill", Color(hex: "#FB7185") ?? .red)
+            return ("trash.circle.fill", Color(nsColor: .systemRed))
         }
         if message == store.t(.toastUndoRestored) {
-            return ("arrow.uturn.backward.circle.fill", Color(hex: "#6366F1") ?? .indigo)
+            return ("arrow.uturn.backward.circle.fill", Color(nsColor: .systemBlue))
         }
         if message == store.t(.toastFiltersReset) || message == store.t(.toastShortcutsReset) {
-            return ("arrow.counterclockwise.circle.fill", Color(hex: "#0EA5E9") ?? .cyan)
+            return ("arrow.counterclockwise.circle.fill", Color(nsColor: .systemBlue))
         }
-        return ("checkmark.circle.fill", Color(hex: "#34D399") ?? .green)
+        return ("checkmark.circle.fill", Color(nsColor: .systemGreen))
     }
 
     var body: some View {

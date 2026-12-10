@@ -74,12 +74,12 @@ struct NewSnippetSheet: View {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 content += token
                             }
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2.5)
-                            .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder((Color(hex: "#8B5CF6") ?? .purple).opacity(0.24), lineWidth: 0.6))
-                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                            .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                            .foregroundStyle(.primary.opacity(0.85))
                             .buttonStyle(.plain)
                         }
                     }
@@ -89,9 +89,9 @@ struct NewSnippetSheet: View {
             // Live dynamic template preview when content contains {{...}} tokens
             if SnippetTemplateEngine.containsTemplate(content) {
                 HStack(spacing: 6) {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                    Image(systemName: "curlybraces")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
                     Text(SnippetTemplateEngine.expand(content))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -100,12 +100,12 @@ struct NewSnippetSheet: View {
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
-                .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder((Color(hex: "#8B5CF6") ?? .purple).opacity(0.24), lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
                 )
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
 
             if !store.collections.isEmpty {

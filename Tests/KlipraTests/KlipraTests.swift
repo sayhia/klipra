@@ -1880,4 +1880,54 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(store.activeFilter, .all)
         XCTAssertEqual(Set(store.filteredClips.map(\.id)), Set([a.id, b.id, c.id]))
     }
+
+    // MARK: - Native macOS Aesthetic & Holistic Polish Tests (v2.0.0)
+
+    func testDefaultCollectionsAndClipTypeMetadataAcrossAllLanguages() {
+        XCTAssertEqual(ClipCollection.defaults.count, 3)
+        for col in ClipCollection.defaults {
+            XCTAssertFalse(col.name.isEmpty)
+            XCTAssertFalse(col.icon.isEmpty)
+            XCTAssertNotNil(ParsedColor.parse(col.accentHex), "Collection \(col.name) must have valid hex \(col.accentHex)")
+        }
+
+        for type in ClipType.allCases {
+            XCTAssertFalse(type.systemImage.isEmpty)
+            for lang in AppLanguage.allCases {
+                XCTAssertFalse(type.localizedName(in: lang).isEmpty)
+            }
+        }
+    }
+
+    func testNotchExternalDisplayModesAndThreeCuratedModesStayBounded() {
+        let externalScreen = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: NSRect(x: 0, y: 0, width: 2560, height: 1415),
+            safeAreaTop: 0,
+            hardwareNotchWidth: 0
+        )
+
+        for mode in NotchShelfMode.allCases {
+            for extMode in NotchExternalDisplayMode.allCases {
+                let sol = NotchGeometryEngine.solve(
+                    screen: externalScreen,
+                    request: NotchLayoutRequest(
+                        isExpanded: true,
+                        isPulsing: false,
+                        showSearchField: false,
+                        hasInlineQueueBar: false,
+                        isHoveringPill: false,
+                        shelfMode: mode,
+                        externalDisplayMode: extMode,
+                        shelfSize: .standard,
+                        hideInFullScreen: true,
+                        forceShowInFullScreen: false
+                    )
+                )
+                XCTAssertFalse(sol.hasHardwareNotch)
+                XCTAssertLessThanOrEqual(sol.panelFrame.width, externalScreen.frame.width)
+                XCTAssertGreaterThan(sol.shellHeight, 80)
+            }
+        }
+    }
 }

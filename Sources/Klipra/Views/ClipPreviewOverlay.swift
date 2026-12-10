@@ -940,15 +940,15 @@ struct ClipPreviewOverlay: View {
 
                 if let curl = codeCurl {
                     HStack(spacing: 8) {
-                        Label(store.t(.curlRequestTitle), systemImage: "terminal.fill")
+                        Label(store.t(.curlRequestTitle), systemImage: "terminal")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#6366F1") ?? .indigo)
+                            .foregroundStyle(.secondary)
                         Text(curl.method)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color(hex: "#6366F1") ?? .indigo, in: Capsule())
+                            .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                         Text(curl.url)
                             .font(.system(size: 11, design: .monospaced))
                             .lineLimit(1)
@@ -960,6 +960,7 @@ struct ClipPreviewOverlay: View {
                         }
                         Spacer()
                         Button(store.t(.copy)) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                             store.copyRawValue(curl.url, label: "URL")
                         }
                         .buttonStyle(.bordered)
@@ -967,7 +968,7 @@ struct ClipPreviewOverlay: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background((Color(hex: "#6366F1") ?? .indigo).opacity(0.08))
+                    .background(Color.primary.opacity(0.035))
                     Divider().opacity(0.35)
                 }
 
@@ -1275,15 +1276,15 @@ struct ClipPreviewOverlay: View {
 
                             if let curl = parsedCurl {
                                 HStack(spacing: 8) {
-                                    Label(store.t(.curlRequestTitle), systemImage: "terminal.fill")
+                                    Label(store.t(.curlRequestTitle), systemImage: "terminal")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#6366F1") ?? .indigo)
+                                        .foregroundStyle(.secondary)
                                     Text(curl.method)
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(.white)
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.primary)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(Color(hex: "#6366F1") ?? .indigo, in: Capsule())
+                                        .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                                     Text(curl.url)
                                         .font(.system(size: 11.5, design: .monospaced))
                                         .lineLimit(1)
@@ -1295,39 +1296,43 @@ struct ClipPreviewOverlay: View {
                                     }
                                     Spacer()
                                     Button(store.t(.copy)) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.copyRawValue(curl.url, label: "URL")
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                 }
                                 .padding(11)
-                                .background((Color(hex: "#6366F1") ?? .indigo).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let cronDesc = decodedCron {
                                 HStack(spacing: 8) {
                                     Label(store.t(.cronScheduleTitle), systemImage: "calendar.badge.clock")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#0EA5E9") ?? .blue)
+                                        .foregroundStyle(.secondary)
                                     Text(cronDesc)
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     Button(store.t(.copy)) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.copyRawValue(cronDesc, label: "Cron")
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                 }
                                 .padding(11)
-                                .background((Color(hex: "#0EA5E9") ?? .blue).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let ip = detectedIP {
                                 HStack(spacing: 8) {
                                     Label(store.t(.ipAddressBadge), systemImage: "network")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                        .foregroundStyle(.secondary)
                                     Text(ip)
                                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     Spacer()
@@ -1339,29 +1344,28 @@ struct ClipPreviewOverlay: View {
                                     .controlSize(.mini)
                                 }
                                 .padding(10)
-                                .background((Color(hex: "#10B981") ?? .green).opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.2), lineWidth: 0.7)
-                                )
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let uuid = detectedUUID {
                                 HStack(spacing: 8) {
                                     Label(store.t(.uuidBadge), systemImage: "number.square")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                                        .foregroundStyle(.secondary)
                                     Text(uuid.uppercased())
                                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                     Spacer()
                                     Button(store.t(.copy)) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.copyRawValue(uuid.uppercased(), label: "UUID")
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                 }
                                 .padding(10)
-                                .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let jwt = decodedJWT {
@@ -1369,7 +1373,7 @@ struct ClipPreviewOverlay: View {
                                     HStack(spacing: 8) {
                                         Label(store.t(.jwtInspectorTitle), systemImage: "key.viewfinder")
                                             .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(Color(hex: "#7C3AED") ?? .purple)
+                                            .foregroundStyle(.secondary)
                                         if let alg = jwt.algorithm {
                                             Text(alg)
                                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -1668,9 +1672,8 @@ private struct HoverSwatchCircle: View {
                 .fill(color)
                 .frame(width: size, height: size)
                 .overlay(Circle().strokeBorder(borderColor, lineWidth: isHovering ? 1.5 : 0.9))
-                .scaleEffect(isHovering ? 1.18 : 1.0)
-                .shadow(color: isHovering ? color.opacity(0.45) : .clear, radius: 4, y: 1)
-                .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHovering)
+                .scaleEffect(isHovering ? 1.08 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
@@ -1692,14 +1695,13 @@ private struct HoverShadeTile: View {
                 .fill(color)
                 .frame(height: 30)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(
-                            isCenter ? Color.primary : (isHovering ? Color.primary.opacity(0.55) : Color.primary.opacity(0.15)),
-                            lineWidth: isCenter ? 1.8 : (isHovering ? 1.2 : 0.8)
+                            isCenter ? Color.primary : (isHovering ? Color.primary.opacity(0.45) : Color.primary.opacity(0.14)),
+                            lineWidth: isCenter ? 1.6 : (isHovering ? 1.1 : 0.7)
                         )
                 )
-                .scaleEffect(isHovering ? 1.06 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.75), value: isHovering)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

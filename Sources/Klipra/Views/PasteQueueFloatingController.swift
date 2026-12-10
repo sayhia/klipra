@@ -320,10 +320,10 @@ struct PasteQueueFloatingView: View {
             HStack(spacing: 7) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(hex: "#10B981") ?? .green)
+                        .fill(Color.primary.opacity(0.08))
                     Image(systemName: "list.number")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.85))
                 }
                 .frame(width: 22, height: 22)
 
@@ -481,12 +481,12 @@ struct PasteQueueFloatingView: View {
                 }
                 .padding(10)
                 .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill((Color(hex: "#10B981") ?? .green).opacity(0.11))
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.35), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
                 )
                 .padding(.horizontal, 10)
                 .padding(.top, 9)

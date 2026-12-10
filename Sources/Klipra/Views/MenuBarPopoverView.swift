@@ -124,29 +124,29 @@ struct MenuBarPopoverView: View {
                     onOpenSettings("about")
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                        Circle()
+                            .fill(Color(nsColor: .systemGreen))
+                            .frame(width: 6.5, height: 6.5)
                         Text(store.tf(.updateAvailableFormat, release.version))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill((Color(hex: "#10B981") ?? .green).opacity(isHoveringUpdateBanner ? 0.18 : 0.12))
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(isHoveringUpdateBanner ? 0.095 : 0.055))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.32), lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
                     )
-                    .animation(.easeOut(duration: 0.14), value: isHoveringUpdateBanner)
+                    .animation(.easeOut(duration: 0.12), value: isHoveringUpdateBanner)
                 }
                 .buttonStyle(.plain)
                 .onHover { isHoveringUpdateBanner = $0 }

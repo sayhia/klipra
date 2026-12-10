@@ -35,18 +35,6 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .about: return "info.circle.fill"
         }
     }
-
-    var iconColor: Color {
-        switch self {
-        case .general: return Color(hex: "#6366F1") ?? .indigo
-        case .notch: return Color(hex: "#8B5CF6") ?? .purple
-        case .shortcuts: return Color(hex: "#3B82F6") ?? .blue
-        case .privacy: return Color(hex: "#F59E0B") ?? .orange
-        case .ocrStorage: return Color(hex: "#10B981") ?? .green
-        case .insights: return Color(hex: "#EC4899") ?? .pink
-        case .about: return Color(hex: "#0EA5E9") ?? .cyan
-        }
-    }
 }
 
 struct SettingsView: View {
@@ -173,7 +161,7 @@ struct SettingsView: View {
 
             HStack(spacing: 5) {
                 Circle()
-                    .fill(store.isPaused ? Color.orange : (Color(hex: "#10B981") ?? .green))
+                    .fill(store.isPaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen))
                     .frame(width: 6, height: 6)
                 Text(store.tf(.clipsCountFormat, store.clips.count))
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -455,12 +443,12 @@ struct SettingsView: View {
             switch mode {
             case .carousel:
                 HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.30), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2]))
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2]))
                         .frame(width: 28, height: 34)
                     ForEach(0..<4, id: \.self) { i in
                         RoundedRectangle(cornerRadius: 5)
-                            .fill(Color.white.opacity(i == 0 ? 0.24 : 0.12))
-                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(i == 0 ? Color.indigo.opacity(0.85) : Color.clear, lineWidth: 1))
+                            .fill(Color.white.opacity(i == 0 ? 0.22 : 0.10))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(i == 0 ? Color.white.opacity(0.65) : Color.clear, lineWidth: 1))
                             .frame(width: 42, height: 34)
                     }
                 }
@@ -471,24 +459,24 @@ struct SettingsView: View {
             case .commandList:
                 VStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 4.5)
-                        .fill(Color.white.opacity(0.14))
-                        .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(Color.indigo.opacity(0.55), lineWidth: 0.7))
+                        .fill(Color.white.opacity(0.12))
+                        .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
                         .frame(height: 12)
                     ForEach(0..<4, id: \.self) { i in
                         HStack(spacing: 4) {
                             Capsule()
-                                .fill(i == 0 ? Color.indigo : Color.clear)
+                                .fill(i == 0 ? Color.white.opacity(0.80) : Color.clear)
                                 .frame(width: 2, height: 8)
-                            RoundedRectangle(cornerRadius: 3).fill(i == 0 ? Color.indigo : Color.white.opacity(0.28)).frame(width: 10, height: 10)
+                            RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(i == 0 ? 0.55 : 0.22)).frame(width: 10, height: 10)
                             VStack(alignment: .leading, spacing: 1.5) {
-                                RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(i == 0 ? 0.78 : 0.30)).frame(width: i == 0 ? 78 : 62, height: 3.5)
+                                RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(i == 0 ? 0.82 : 0.30)).frame(width: i == 0 ? 78 : 62, height: 3.5)
                                 RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.20)).frame(width: 42, height: 2)
                             }
                             Spacer()
                         }
                         .padding(.horizontal, 4)
                         .padding(.vertical, 2)
-                        .background(i == 0 ? Color.indigo.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        .background(i == 0 ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
                 .padding(.horizontal, 14)
@@ -502,8 +490,8 @@ struct SettingsView: View {
                             ForEach(0..<3, id: \.self) { col in
                                 let active = row == 0 && col == 0
                                 RoundedRectangle(cornerRadius: 4.5)
-                                    .fill(Color.white.opacity(active ? 0.24 : 0.12))
-                                    .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(active ? Color.indigo.opacity(0.85) : Color.clear, lineWidth: 1))
+                                    .fill(Color.white.opacity(active ? 0.22 : 0.10))
+                                    .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(active ? Color.white.opacity(0.65) : Color.clear, lineWidth: 1))
                                     .frame(width: 50, height: 24)
                             }
                         }
@@ -951,10 +939,10 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 // 4 KPI Cards
                 HStack(spacing: 10) {
-                    kpiCard(title: store.t(.insightsTotalClips), value: "\(store.clips.count)", icon: "tray.full.fill", tint: .accentColor)
-                    kpiCard(title: store.t(.insightsTotalReuses), value: "\(store.totalCopyInteractions)", icon: "arrow.triangle.2.circlepath", tint: Color(hex: "#10B981") ?? .green)
-                    kpiCard(title: store.t(.insightsPinnedCount), value: "\(store.count(for: .pinned))", icon: "pin.fill", tint: .orange)
-                    kpiCard(title: store.t(.insightsOCRIndexed), value: "\(store.ocrIndexedCount)", icon: "text.viewfinder", tint: Color(hex: "#8B5CF6") ?? .purple)
+                    kpiCard(title: store.t(.insightsTotalClips), value: "\(store.clips.count)", icon: "tray.full", tint: .secondary)
+                    kpiCard(title: store.t(.insightsTotalReuses), value: "\(store.totalCopyInteractions)", icon: "arrow.triangle.2.circlepath", tint: .secondary)
+                    kpiCard(title: store.t(.insightsPinnedCount), value: "\(store.count(for: .pinned))", icon: "pin", tint: .secondary)
+                    kpiCard(title: store.t(.insightsOCRIndexed), value: "\(store.ocrIndexedCount)", icon: "text.viewfinder", tint: .secondary)
                 }
 
                 // Last 7 Days Activity Bar Chart
@@ -998,20 +986,15 @@ struct SettingsView: View {
                                         ZStack(alignment: .leading) {
                                             Capsule().fill(Color.primary.opacity(0.06))
                                             Capsule()
-                                                .fill(
-                                                    LinearGradient(
-                                                        colors: [type.accentColor.opacity(0.85), type.accentColor],
-                                                        startPoint: .leading,
-                                                        endPoint: .trailing
-                                                    )
-                                                )
-                                                .frame(width: max(8, geo.size.width * CGFloat(c) / CGFloat(total)))
-                                                .animation(.spring(response: 0.45, dampingFraction: 0.82), value: c)
+                                                .fill(type.accentColor.opacity(0.82))
+                                                .frame(width: max(6, geo.size.width * CGFloat(c) / CGFloat(total)))
+                                                .animation(.easeOut(duration: 0.28), value: c)
                                         }
                                     }
-                                    .frame(height: 8)
+                                    .frame(height: 6.5)
                                     Text("\(c)")
-                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                         .frame(width: 30, alignment: .trailing)
                                 }
@@ -1077,11 +1060,11 @@ struct SettingsView: View {
                             } label: {
                                 Text(appVersionLabel)
                                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(.primary.opacity(0.85))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.6))
+                                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.6))
                             }
                             .buttonStyle(.plain)
                             .help(store.t(.copy))
@@ -1171,7 +1154,7 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: copiedBrewCommand ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 10.5, weight: copiedBrewCommand ? .bold : .regular))
-                            .foregroundStyle(copiedBrewCommand ? (Color(hex: "#10B981") ?? .green) : .primary)
+                            .foregroundStyle(copiedBrewCommand ? Color(nsColor: .systemGreen) : .primary)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
@@ -1259,14 +1242,14 @@ struct SettingsView: View {
         case .upToDate:
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                    .foregroundStyle(Color(nsColor: .systemGreen))
                 Text("\(store.t(.updateUpToDateStatus)) (\(appVersionLabel))")
                     .font(.system(size: 12, weight: .medium))
             }
         case .available(let release):
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                    .foregroundStyle(Color(nsColor: .systemGreen))
                 Text(store.tf(.updateAvailableFormat, release.version))
                     .font(.system(size: 12.5, weight: .semibold))
             }

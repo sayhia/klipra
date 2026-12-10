@@ -6,16 +6,11 @@ struct ShortcutCheatSheetPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(Color.accentColor.opacity(0.16))
-                        .frame(width: 24, height: 24)
-                    Image(systemName: "keyboard.fill")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                }
+                Image(systemName: "keyboard")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
                 Text(store.t(.cheatSheetTitle))
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
                 keycap("⌘ /")
             }
@@ -75,15 +70,10 @@ struct ShortcutCheatSheetPopover: View {
     }
 
     private func sectionHeader(_ text: String) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(Color.accentColor.opacity(0.75))
-                .frame(width: 4.5, height: 4.5)
-            Text(text.uppercased())
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.45)
-                .foregroundStyle(.secondary)
-        }
+        Text(text.uppercased())
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(.secondary)
     }
 
     private func row(_ title: String, _ keys: String) -> some View {
