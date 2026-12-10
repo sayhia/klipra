@@ -12,11 +12,17 @@ final class NotchPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-final class HoverTrackingHostingView<Content: View>: NSHostingView<Content> {
+/// Plain `NSView` container that handles top-bezel hit-testing, hover tracking, scroll wheel,
+/// and middle-click while isolating the embedded `NSHostingView` from becoming `panel.contentView`.
+/// This prevents macOS 27+ `NSHostingView.windowDidLayout() -> updateAnimatedWindowSize(_:)`
+/// from resizing the borderless panel inside AppKit's `layoutIfNeeded()` display cycle.
+final class NotchHoverContainerView: NSView {
+    override var isFlipped: Bool { true }
+
     var onHoverChanged: ((Bool) -> Void)?
     var onScrollWheel: ((NSEvent) -> Bool)?
     var onMiddleClick: (() -> Void)?
-    /// Active interactive region in view coordinates (flipped = false, origin bottom-left).
+    /// Active interactive region measured from the top edge of the view.
     /// Transparent shadow padding outside this rect passes mouse hits through cleanly.
     var activeHeightFromTop: CGFloat = 40 {
         didSet {
@@ -30,9 +36,7 @@ final class HoverTrackingHostingView<Content: View>: NSHostingView<Content> {
     private var activeTrackingRect: NSRect {
         // Allow ultra-slim 8-9pt top-bezel whisper strips so menu bar icons below receive 100% of clicks.
         let clampedH = min(bounds.height, max(8, activeHeightFromTop))
-        // NSHostingView is flipped (origin at top-left), while standard NSView is bottom-left.
-        let yOrigin: CGFloat = isFlipped ? 0 : (bounds.height - clampedH)
-        return NSRect(x: 0, y: yOrigin, width: bounds.width, height: clampedH)
+        return NSRect(x: 0, y: 0, width: bounds.width, height: clampedH)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -481,28 +485,37 @@ final class NotchShelfController: NSObject {
                     self?.collapse(force: true)
                 },
                 onHoverChanged: { [weak self] _ in
-                    self?.evaluateCursorHoverState()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.evaluateCursorHoverState()
+                    }
                 }
             )
             .environmentObject(store)
         )
 
-        let hosting = HoverTrackingHostingView(rootView: rootView)
-        // Prevent NSHostingView from mutating window min/max constraints inside updateConstraints(),
-        // which triggers an infinite constraint-update exception on macOS 15+ when resizing custom panels.
+        let initialRect = NSRect(x: 0, y: 0, width: 356, height: 48)
+        let container = NotchHoverContainerView(frame: initialRect)
+        container.autoresizingMask = [.width, .height]
+
+        let hosting = NSHostingView(rootView: rootView)
+        // Isolate NSHostingView from window-level sizing and safe-area invalidation loops on macOS 15+/27.
         hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
         hosting.translatesAutoresizingMaskIntoConstraints = true
         hosting.autoresizingMask = [.width, .height]
-        hosting.onHoverChanged = { [weak self] _ in
+        hosting.frame = container.bounds
+        container.addSubview(hosting)
+
+        container.onHoverChanged = { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.evaluateCursorHoverState()
             }
         }
-        hosting.onScrollWheel = { [weak self] event in
+        container.onScrollWheel = { [weak self] event in
             guard let self else { return false }
             return self.handleScrollWheelEvent(event)
         }
-        hosting.onMiddleClick = { [weak self] in
+        container.onMiddleClick = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if !self.notchModel.isExpanded {
@@ -521,7 +534,7 @@ final class NotchShelfController: NSObject {
         }
 
         let newPanel = NotchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 356, height: 48),
+            contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -533,7 +546,7 @@ final class NotchShelfController: NSObject {
         newPanel.backgroundColor = .clear
         newPanel.hasShadow = false
         newPanel.hidesOnDeactivate = false
-        newPanel.contentView = hosting
+        newPanel.contentView = container
 
         self.panel = newPanel
         return newPanel
@@ -622,8 +635,8 @@ final class NotchShelfController: NSObject {
         if panel.frame != solution.panelFrame {
             panel.setFrame(solution.panelFrame, display: true)
         }
-        if let hosting = panel.contentView as? HoverTrackingHostingView<AnyView> {
-            hosting.activeHeightFromTop = solution.interactiveTopHeight
+        if let container = panel.contentView as? NotchHoverContainerView {
+            container.activeHeightFromTop = solution.interactiveTopHeight
         }
     }
 

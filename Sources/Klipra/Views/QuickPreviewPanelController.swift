@@ -93,10 +93,9 @@ final class QuickPreviewPanelController: NSObject {
         let rootView = QuickPreviewHostView()
             .environmentObject(store)
 
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = []
+        let initialRect = NSRect(x: 0, y: 0, width: 720, height: 480)
         let newPanel = QuickPreviewPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+            contentRect: initialRect,
             styleMask: [.borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -109,7 +108,7 @@ final class QuickPreviewPanelController: NSObject {
         newPanel.hasShadow = true
         newPanel.isMovableByWindowBackground = true
         newPanel.hidesOnDeactivate = false
-        newPanel.contentView = hosting
+        newPanel.contentView = makeIsolatedHostingContainer(rootView: rootView, frame: initialRect)
 
         self.panel = newPanel
         return newPanel

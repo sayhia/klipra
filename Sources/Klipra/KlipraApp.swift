@@ -149,13 +149,9 @@ final class AppCoordinator: ObservableObject {
             return
         }
 
-        let hosting = NSHostingView(
-            rootView: SettingsView()
-                .environmentObject(store)
-        )
-        hosting.sizingOptions = []
+        let initialRect = NSRect(x: 0, y: 0, width: 700, height: 520)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 520),
+            contentRect: initialRect,
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -163,7 +159,10 @@ final class AppCoordinator: ObservableObject {
         window.title = "\(store.t(.appName)) — \(store.t(.settings))"
         centerWindowOnActiveScreen(window)
         window.isReleasedWhenClosed = false
-        window.contentView = hosting
+        window.contentView = makeIsolatedHostingContainer(
+            rootView: SettingsView().environmentObject(store),
+            frame: initialRect
+        )
         self.settingsWindow = window
 
         NSApp.activate(ignoringOtherApps: true)

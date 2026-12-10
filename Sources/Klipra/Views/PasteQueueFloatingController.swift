@@ -114,10 +114,9 @@ final class PasteQueueFloatingController: NSObject {
         )
         .environmentObject(store)
 
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = []
+        let initialRect = NSRect(x: 0, y: 0, width: 312, height: 180)
         let newPanel = PasteQueueFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 312, height: 180),
+            contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -130,7 +129,7 @@ final class PasteQueueFloatingController: NSObject {
         newPanel.hasShadow = true
         newPanel.isMovableByWindowBackground = true
         newPanel.hidesOnDeactivate = false
-        newPanel.contentView = hosting
+        newPanel.contentView = makeIsolatedHostingContainer(rootView: rootView, frame: initialRect)
 
         self.panel = newPanel
         return newPanel

@@ -100,3 +100,31 @@ struct CheckerboardBackground: View {
         }
     }
 }
+
+/// Plain AppKit container view that isolates an embedded `NSHostingView` from being a window's
+/// direct `contentView`. On macOS 27+, setting `NSHostingView` directly as a borderless `NSPanel`'s
+/// `contentView` causes SwiftUI's `NSHostingView.windowDidLayout()` -> `updateAnimatedWindowSize(_:)`
+/// to resize the window inside AppKit's display-cycle `layoutIfNeeded()`, triggering a fatal
+/// `_postWindowNeedsUpdateConstraints` / `_postWindowNeedsLayout` NSInternalInconsistencyException.
+@MainActor
+final class IsolatedHostingContainerView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+@MainActor
+func makeIsolatedHostingContainer<Content: View>(
+    rootView: Content,
+    frame: NSRect
+) -> NSView {
+    let container = IsolatedHostingContainerView(frame: frame)
+    container.autoresizingMask = [.width, .height]
+
+    let hosting = NSHostingView(rootView: rootView)
+    hosting.sizingOptions = []
+    hosting.safeAreaRegions = []
+    hosting.translatesAutoresizingMaskIntoConstraints = true
+    hosting.autoresizingMask = [.width, .height]
+    hosting.frame = container.bounds
+    container.addSubview(hosting)
+    return container
+}

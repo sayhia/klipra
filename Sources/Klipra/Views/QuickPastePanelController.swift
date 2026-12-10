@@ -129,10 +129,9 @@ final class QuickPastePanelController: NSObject {
         )
         .environmentObject(store)
 
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = []
+        let initialRect = NSRect(x: 0, y: 0, width: 1180, height: 360)
         let newPanel = QuickPastePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 360),
+            contentRect: initialRect,
             styleMask: [.borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -145,7 +144,7 @@ final class QuickPastePanelController: NSObject {
         newPanel.hasShadow = true
         newPanel.isMovableByWindowBackground = false
         newPanel.hidesOnDeactivate = false
-        newPanel.contentView = hosting
+        newPanel.contentView = makeIsolatedHostingContainer(rootView: rootView, frame: initialRect)
 
         self.panel = newPanel
         return newPanel

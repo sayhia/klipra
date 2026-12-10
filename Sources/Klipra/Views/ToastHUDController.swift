@@ -74,13 +74,9 @@ final class ToastHUDController: NSObject {
     private func ensurePanel() -> ToastHUDPanel {
         if let panel { return panel }
 
-        let hosting = NSHostingView(
-            rootView: ToastHUDView()
-                .environmentObject(store)
-        )
-        hosting.sizingOptions = []
+        let initialRect = NSRect(x: 0, y: 0, width: 480, height: 68)
         let newPanel = ToastHUDPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 68),
+            contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -93,7 +89,10 @@ final class ToastHUDController: NSObject {
         newPanel.hasShadow = false
         newPanel.ignoresMouseEvents = true
         newPanel.hidesOnDeactivate = false
-        newPanel.contentView = hosting
+        newPanel.contentView = makeIsolatedHostingContainer(
+            rootView: ToastHUDView().environmentObject(store),
+            frame: initialRect
+        )
 
         self.panel = newPanel
         return newPanel
