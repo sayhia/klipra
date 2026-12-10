@@ -13,6 +13,9 @@ struct QRCodePopoverView: View {
     @State private var reticleGlow = false
     @State private var correctionLevel: String = "M"
     @State private var cachedQRImage: NSImage? = nil
+    @State private var isHoveringQR = false
+    @State private var isHoveringCopy = false
+    @State private var isHoveringSave = false
 
     private func refreshQRCode() {
         cachedQRImage = MediaUtilities.generateQRCode(
@@ -99,6 +102,9 @@ struct QRCodePopoverView: View {
                     .padding(7)
             }
             .frame(width: 224, height: 224)
+            .scaleEffect(isHoveringQR ? 1.018 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isHoveringQR)
+            .onHover { isHoveringQR = $0 }
             .onAppear {
                 refreshQRCode()
                 withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
@@ -106,6 +112,7 @@ struct QRCodePopoverView: View {
                 }
             }
             .onChange(of: correctionLevel) { _, _ in
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 refreshQRCode()
             }
             .onChange(of: content) { _, _ in
@@ -163,14 +170,19 @@ struct QRCodePopoverView: View {
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(copiedImageFeedback ? Color.green : Color.accentColor)
+                            .brightness(isHoveringCopy ? 0.06 : 0)
                     )
                     .foregroundStyle(.white)
+                    .scaleEffect(isHoveringCopy ? 1.015 : 1.0)
+                    .animation(.easeOut(duration: 0.13), value: isHoveringCopy)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringCopy = $0 }
                 .disabled(cachedQRImage == nil)
                 .opacity(cachedQRImage == nil ? 0.45 : 1.0)
 
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.saveQRCodeImage(from: content, suggestedName: item.displayTitle, correctionLevel: correctionLevel)
                 } label: {
                     HStack(spacing: 4) {
@@ -183,10 +195,13 @@ struct QRCodePopoverView: View {
                     .padding(.vertical, 7)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color.primary.opacity(0.08))
+                            .fill(Color.primary.opacity(isHoveringSave ? 0.13 : 0.08))
                     )
+                    .scaleEffect(isHoveringSave ? 1.015 : 1.0)
+                    .animation(.easeOut(duration: 0.13), value: isHoveringSave)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringSave = $0 }
                 .disabled(cachedQRImage == nil)
                 .opacity(cachedQRImage == nil ? 0.45 : 1.0)
             }
@@ -258,6 +273,7 @@ struct DataURIPopoverView: View {
     @State private var selectedFormat: DataURIFormat = .dataURI
     @State private var copiedFeedback = false
     @State private var cachedPayload: DataURIPayload? = nil
+    @State private var isHoveringCopy = false
 
     private var payload: DataURIPayload? {
         cachedPayload
@@ -339,6 +355,8 @@ struct DataURIPopoverView: View {
                 let outputCount = payload.formattedCharacterCount(for: selectedFormat, title: item.displayTitle)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(payload.previewSnippet(for: selectedFormat, title: item.displayTitle, maxLength: 195))
+                        .id(selectedFormat)
+                        .transition(.opacity)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.primary.opacity(0.88))
                         .lineSpacing(3)
@@ -386,10 +404,14 @@ struct DataURIPopoverView: View {
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(copiedFeedback ? Color.green : Color.accentColor)
+                        .brightness(isHoveringCopy ? 0.06 : 0)
                 )
                 .foregroundStyle(.white)
+                .scaleEffect(isHoveringCopy ? 1.012 : 1.0)
+                .animation(.easeOut(duration: 0.13), value: isHoveringCopy)
             }
             .buttonStyle(.plain)
+            .onHover { isHoveringCopy = $0 }
             .disabled(payload == nil)
         }
         .padding(16)

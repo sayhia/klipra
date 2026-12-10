@@ -9,6 +9,7 @@ struct NewCollectionSheet: View {
     @State private var name: String = ""
     @State private var selectedIcon: String = "folder.fill"
     @State private var selectedHex: String = "#6366F1"
+    @FocusState private var isNameFocused: Bool
 
     private let icons = [
         "folder.fill", "star.fill", "bookmark.fill", "terminal.fill",
@@ -50,6 +51,7 @@ struct NewCollectionSheet: View {
 
             TextField(store.t(.collectionNamePlaceholder), text: $name)
                 .textFieldStyle(.roundedBorder)
+                .focused($isNameFocused)
                 .onSubmit {
                     submitCollection()
                 }
@@ -61,6 +63,7 @@ struct NewCollectionSheet: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
                     ForEach(icons, id: \.self) { icon in
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
                                 selectedIcon = icon
                             }
@@ -91,6 +94,7 @@ struct NewCollectionSheet: View {
                 HStack(spacing: 8) {
                     ForEach(colors, id: \.self) { hex in
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
                                 selectedHex = hex
                             }
@@ -113,6 +117,7 @@ struct NewCollectionSheet: View {
             HStack {
                 Spacer()
                 Button(store.t(.cancel)) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(store.t(editingCollection == nil ? .create : .saveChanges)) {
                     submitCollection()
                 }
@@ -129,12 +134,16 @@ struct NewCollectionSheet: View {
                 selectedIcon = existing.icon
                 selectedHex = existing.accentHex
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                isNameFocused = true
+            }
         }
     }
 
     private func submitCollection() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         if let existing = editingCollection {
             store.updateCollection(id: existing.id, name: trimmed, icon: selectedIcon, accentHex: selectedHex)
         } else {

@@ -37,6 +37,7 @@ struct ShortcutCheatSheetPopover: View {
 
                     sectionHeader(store.t(.tabNotchShelf))
                         .padding(.top, 6)
+                    row(store.t(.notchModeSectionLabel), "⌘M")
                     row(store.t(.notchKeepOpenActive), "L")
                     row(store.t(.pinToTop), "P")
                     row(store.t(.shortcutFocusSearch), "⌘F")
@@ -73,23 +74,55 @@ struct ShortcutCheatSheetPopover: View {
     }
 
     private func sectionHeader(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.system(size: 10, weight: .bold))
-            .tracking(0.4)
-            .foregroundStyle(.secondary)
-    }
-
-    private func row(_ title: String, _ keys: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 11.5))
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            keycap(keys)
+        HStack(spacing: 5) {
+            Circle()
+                .fill(Color.accentColor.opacity(0.75))
+                .frame(width: 4.5, height: 4.5)
+            Text(text.uppercased())
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.45)
+                .foregroundStyle(.secondary)
         }
     }
 
+    private func row(_ title: String, _ keys: String) -> some View {
+        CheatSheetRowView(title: title, keys: keys)
+    }
+
     private func keycap(_ keys: String) -> some View {
+        CheatSheetKeycap(keys: keys)
+    }
+}
+
+private struct CheatSheetRowView: View {
+    let title: String
+    let keys: String
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.primary.opacity(isHovering ? 1.0 : 0.88))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            CheatSheetKeycap(keys: keys)
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isHovering ? Color.primary.opacity(0.055) : Color.clear)
+        )
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct CheatSheetKeycap: View {
+    let keys: String
+
+    var body: some View {
         Text(keys)
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .padding(.horizontal, 6.5)
@@ -100,8 +133,15 @@ struct ShortcutCheatSheetPopover: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), Color.primary.opacity(0.14)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
             )
-            .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+            .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
     }
 }

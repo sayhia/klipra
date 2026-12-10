@@ -59,6 +59,8 @@ struct SettingsView: View {
     @State private var accessibilityGranted: Bool = PasteService.hasAccessibilityPermission
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var diskUsageText: String = "—"
+    @State private var copiedBrewCommand: Bool = false
+    @State private var updateDotPulse: Bool = false
 
     private var appVersionLabel: String {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -91,6 +93,9 @@ struct SettingsView: View {
                     aboutTab
                 }
             }
+            .id(selectedSection)
+            .transition(.opacity)
+            .animation(.easeOut(duration: 0.14), value: selectedSection)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 700, height: 520)
@@ -107,6 +112,7 @@ struct SettingsView: View {
                 let isSelected = selectedSection == section
                 let isHovered = hoveredSection == section
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
                         selectedSection = section
                     }
@@ -129,10 +135,21 @@ struct SettingsView: View {
                         Spacer(minLength: 0)
 
                         if section == .about && updater.status.hasUpdateAvailable {
-                            Circle()
-                                .fill(Color(hex: "#10B981") ?? .green)
-                                .frame(width: 7, height: 7)
-                                .shadow(color: (Color(hex: "#10B981") ?? .green).opacity(0.65), radius: 3)
+                            ZStack {
+                                Circle()
+                                    .fill((Color(hex: "#10B981") ?? .green).opacity(updateDotPulse ? 0.08 : 0.42))
+                                    .frame(width: updateDotPulse ? 14 : 7, height: updateDotPulse ? 14 : 7)
+                                Circle()
+                                    .fill(Color(hex: "#10B981") ?? .green)
+                                    .frame(width: 7, height: 7)
+                                    .shadow(color: (Color(hex: "#10B981") ?? .green).opacity(0.65), radius: 3)
+                            }
+                            .frame(width: 14, height: 14)
+                            .onAppear {
+                                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                                    updateDotPulse = true
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 9)
@@ -780,6 +797,7 @@ struct SettingsView: View {
             }
 
             Section(store.t(.tabNotchShelf)) {
+                shortcutRow(store.t(.notchModeSectionLabel), keys: "⌘ M")
                 shortcutRow(store.t(.notchKeepOpenActive), keys: "L")
                 shortcutRow(store.t(.pinToTop), keys: "P")
                 shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F")
@@ -843,6 +861,7 @@ struct SettingsView: View {
                             .font(.system(size: 12, design: .monospaced))
                         Spacer()
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.easeOut(duration: 0.16)) {
                                 store.settings.ignoredBundleIDs.removeAll { $0 == bundleID }
                             }
@@ -874,6 +893,7 @@ struct SettingsView: View {
     private func addIgnoredBundleID() {
         let trimmed = newIgnoredBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !store.settings.ignoredBundleIDs.contains(trimmed) else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         withAnimation(.easeOut(duration: 0.16)) {
             store.settings.ignoredBundleIDs.append(trimmed)
         }
@@ -982,34 +1002,7 @@ struct SettingsView: View {
                     let maxCount = max(1, days.map(\.count).max() ?? 1)
                     HStack(alignment: .bottom, spacing: 8) {
                         ForEach(days) { point in
-                            VStack(spacing: 4) {
-                                Text(point.count > 0 ? "\(point.count)" : "")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(point.isToday ? Color.accentColor : .secondary)
-                                    .frame(height: 12)
-
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(
-                                        point.isToday
-                                            ? LinearGradient(
-                                                colors: [Color(hex: "#818CF8") ?? .accentColor, Color(hex: "#6366F1") ?? .accentColor],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            )
-                                            : LinearGradient(
-                                                colors: [Color.accentColor.opacity(0.45), Color.accentColor.opacity(0.25)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            )
-                                    )
-                                    .frame(height: max(5, 58 * CGFloat(point.count) / CGFloat(maxCount)))
-                                    .animation(.spring(response: 0.42, dampingFraction: 0.80), value: point.count)
-
-                                Text(point.label)
-                                    .font(.system(size: 9.5, weight: point.isToday ? .bold : .medium, design: .monospaced))
-                                    .foregroundStyle(point.isToday ? .primary : .secondary)
-                            }
-                            .frame(maxWidth: .infinity)
+                            InsightsActivityBar(point: point, maxCount: maxCount)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -1113,39 +1106,7 @@ struct SettingsView: View {
     }
 
     private func kpiCard(title: String, value: String, icon: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                Circle()
-                    .fill(tint.opacity(0.16))
-                    .frame(width: 24, height: 24)
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(tint)
-            }
-            Text(value)
-                .font(.system(size: 21, weight: .bold, design: .rounded))
-                .contentTransition(.numericText())
-            Text(title)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [tint.opacity(0.07), Color.primary.opacity(0.035)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(tint.opacity(0.16), lineWidth: 0.9)
-        )
+        InsightsKPICard(title: title, value: value, icon: icon, tint: tint)
     }
 
     // MARK: - About & Software Updates
@@ -1244,9 +1205,18 @@ struct SettingsView: View {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyRawValue("brew update && brew upgrade --cask sayhia/tap/klipra", label: "Homebrew")
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                            copiedBrewCommand = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                copiedBrewCommand = false
+                            }
+                        }
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10.5))
+                        Image(systemName: copiedBrewCommand ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10.5, weight: copiedBrewCommand ? .bold : .regular))
+                            .foregroundStyle(copiedBrewCommand ? (Color(hex: "#10B981") ?? .green) : .primary)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
@@ -1290,6 +1260,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: updater.status)
     }
 
     @ViewBuilder
@@ -1405,5 +1376,98 @@ struct SettingsView: View {
             }
             .controlSize(.small)
         }
+    }
+}
+
+private struct InsightsKPICard: View {
+    let title: String
+    let value: String
+    let icon: String
+    let tint: Color
+
+    @State private var isHovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(isHovering ? 0.24 : 0.16))
+                    .frame(width: 24, height: 24)
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+            Text(value)
+                .font(.system(size: 21, weight: .bold, design: .rounded))
+                .contentTransition(.numericText())
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [tint.opacity(isHovering ? 0.12 : 0.07), Color.primary.opacity(0.035)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(tint.opacity(isHovering ? 0.34 : 0.16), lineWidth: isHovering ? 1.1 : 0.9)
+        )
+        .scaleEffect(isHovering ? 1.02 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovering)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct InsightsActivityBar: View {
+    let point: ClipboardStore.DailyActivityPoint
+    let maxCount: Int
+
+    @State private var isHovering = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(point.count > 0 ? "\(point.count)" : "")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle((point.isToday || isHovering) ? Color.accentColor : .secondary)
+                .scaleEffect(isHovering ? 1.1 : 1.0)
+                .frame(height: 12)
+
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(
+                    point.isToday
+                        ? LinearGradient(
+                            colors: [Color(hex: "#818CF8") ?? .accentColor, Color(hex: "#6366F1") ?? .accentColor],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        : LinearGradient(
+                            colors: [
+                                Color.accentColor.opacity(isHovering ? 0.72 : 0.45),
+                                Color.accentColor.opacity(isHovering ? 0.45 : 0.25)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                )
+                .frame(height: max(5, 58 * CGFloat(point.count) / CGFloat(maxCount)))
+                .brightness(isHovering ? 0.07 : 0)
+                .animation(.spring(response: 0.42, dampingFraction: 0.80), value: point.count)
+
+            Text(point.label)
+                .font(.system(size: 9.5, weight: (point.isToday || isHovering) ? .bold : .medium, design: .monospaced))
+                .foregroundStyle((point.isToday || isHovering) ? .primary : .secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .animation(.easeOut(duration: 0.14), value: isHovering)
+        .onHover { isHovering = $0 }
     }
 }

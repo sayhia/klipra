@@ -8,6 +8,7 @@ struct QuickPasteTimelineView: View {
     let onOpenSettings: () -> Void
     let onDismiss: () -> Void
 
+    @Namespace private var filterPillNamespace
     @FocusState private var isSearchFocused: Bool
     @State private var showNewCollectionPopover: Bool = false
     @State private var editingCollection: ClipCollection? = nil
@@ -571,12 +572,19 @@ struct QuickPasteTimelineView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5.5)
-            .background(
-                Capsule()
-                    .fill(isActive ? tint : Color.primary.opacity(0.06))
-            )
-            .shadow(color: isActive ? tint.opacity(0.28) : .clear, radius: 5, y: 1.5)
+            .background {
+                if isActive {
+                    Capsule()
+                        .fill(tint)
+                        .shadow(color: tint.opacity(0.28), radius: 5, y: 1.5)
+                        .matchedGeometryEffect(id: "timelineActiveFilter", in: filterPillNamespace)
+                } else {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.06))
+                }
+            }
             .foregroundStyle(isActive ? .white : .primary.opacity(0.85))
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
     }
@@ -682,6 +690,30 @@ struct QuickPasteTimelineView: View {
                             }
                         }
                         .padding(.horizontal, 10)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if items.count > 3 {
+                        GeometryReader { geo in
+                            let thumbFraction = max(0.10, min(0.36, 4.0 / CGFloat(items.count)))
+                            let thumbW = max(28, geo.size.width * thumbFraction)
+                            let progress = CGFloat(selectedIndex) / CGFloat(max(1, items.count - 1))
+                            let offsetX = (geo.size.width - thumbW) * progress
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.07))
+                                    .frame(height: 2)
+                                Capsule()
+                                    .fill(timelineAmbientColor.opacity(0.75))
+                                    .frame(width: thumbW, height: 2)
+                                    .offset(x: offsetX)
+                                    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: selectedIndex)
+                            }
+                        }
+                        .frame(height: 2)
+                        .padding(.horizontal, 140)
+                        .padding(.bottom, 3)
+                        .allowsHitTesting(false)
                     }
                 }
                 .animation(.easeOut(duration: 0.16), value: isHoveringCarousel)
@@ -890,6 +922,17 @@ struct QuickPasteTimelineView: View {
             Spacer()
 
             HStack(spacing: 8) {
+                let items = store.filteredClips
+                if !items.isEmpty, let selID = store.selectedClipID, let idx = items.firstIndex(where: { $0.id == selID }) {
+                    Text("\(idx + 1)/\(items.count)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+
                 Button {
                     showCheatSheetPopover.toggle()
                 } label: {
@@ -918,6 +961,8 @@ struct QuickPasteTimelineView: View {
         .padding(.vertical, 7)
         .background(Color.primary.opacity(0.035))
         .animation(.spring(response: 0.24, dampingFraction: 0.80), value: store.canUndoDelete)
+        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: store.hasMultiSelection)
+        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: store.pasteQueueIDs.isEmpty)
     }
 
     private func keyHint(_ key: String, _ label: String) -> some View {

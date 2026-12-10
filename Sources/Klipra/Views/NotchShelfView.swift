@@ -3555,7 +3555,7 @@ struct NotchShelfView: View {
             )
             .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.94))
     }
 
     // MARK: - Shelf Carousel & Empty State

@@ -135,11 +135,20 @@ private struct ToastHUDView: View {
         if message == store.t(.toastQueueRecordingOn) {
             return ("record.circle.fill", Color(hex: "#EF4444") ?? .red)
         }
-        if message == store.t(.toastTransformFailed) || message == store.t(.toastBackupFailed) {
+        if message == store.t(.toastTransformFailed) || message == store.t(.toastBackupFailed) || message == store.t(.toastInvalidJSON) {
             return ("exclamationmark.triangle.fill", Color(hex: "#F43F5E") ?? .red)
         }
-        if message == store.t(.toastQueueCleared) || message == store.t(.toastRemovedFromQueue) {
+        if message == store.t(.toastQueueCleared) || message == store.t(.toastRemovedFromQueue) || message == store.t(.toastOCRNoText) {
             return ("minus.circle.fill", Color(hex: "#F59E0B") ?? .orange)
+        }
+        if message == store.t(.toastClipDeletedUndoHint) || message == store.t(.toastClearedUnpinned) || message == store.t(.toastClearedAll) {
+            return ("trash.circle.fill", Color(hex: "#FB7185") ?? .red)
+        }
+        if message == store.t(.toastUndoRestored) {
+            return ("arrow.uturn.backward.circle.fill", Color(hex: "#6366F1") ?? .indigo)
+        }
+        if message == store.t(.toastFiltersReset) || message == store.t(.toastShortcutsReset) {
+            return ("arrow.counterclockwise.circle.fill", Color(hex: "#0EA5E9") ?? .cyan)
         }
         return ("checkmark.circle.fill", Color(hex: "#34D399") ?? .green)
     }
@@ -150,9 +159,14 @@ private struct ToastHUDView: View {
             if let message = store.toastMessage {
                 let style = toastStyle(for: message)
                 HStack(spacing: 8.5) {
-                    Image(systemName: style.icon)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(style.tint)
+                    ZStack {
+                        Circle()
+                            .fill(style.tint.opacity(0.20))
+                            .frame(width: 20, height: 20)
+                        Image(systemName: style.icon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(style.tint)
+                    }
 
                     Text(message)
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
@@ -160,8 +174,9 @@ private struct ToastHUDView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9.5)
+                .padding(.leading, 11)
+                .padding(.trailing, 16)
+                .padding(.vertical, 8.5)
                 .background(
                     Capsule(style: .continuous)
                         .fill(
@@ -179,7 +194,7 @@ private struct ToastHUDView: View {
                     Capsule(style: .continuous)
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.24), style.tint.opacity(0.32), Color.white.opacity(0.10)],
+                                colors: [Color.white.opacity(0.26), style.tint.opacity(0.36), Color.white.opacity(0.10)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
@@ -187,13 +202,13 @@ private struct ToastHUDView: View {
                         )
                 )
                 .shadow(color: Color.black.opacity(0.42), radius: 14, y: 6)
-                .shadow(color: style.tint.opacity(0.18), radius: 8, y: 2)
+                .shadow(color: style.tint.opacity(0.20), radius: 8, y: 2)
                 .id(message)
-                .transition(.opacity)
+                .transition(.scale(scale: 0.93).combined(with: .opacity))
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeOut(duration: 0.16), value: store.toastMessage)
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: store.toastMessage)
     }
 }

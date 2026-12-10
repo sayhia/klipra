@@ -37,6 +37,8 @@ struct MenuBarPopoverView: View {
     @State private var quickSearch: String = ""
     @State private var activeTab: MenuBarTab = .recent
     @State private var confirmingClearUnpinned: Bool = false
+    @State private var isHoveringTimelineBtn: Bool = false
+    @State private var isHoveringUpdateBanner: Bool = false
 
     private func tabCount(for tab: MenuBarTab) -> Int {
         switch tab {
@@ -118,6 +120,44 @@ struct MenuBarPopoverView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
 
+            // Inline Update Available Banner (when a newer GitHub release is detected)
+            if let release = updater.status.availableRelease {
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    onOpenSettings()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                        Text(store.tf(.updateAvailableFormat, release.version))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill((Color(hex: "#10B981") ?? .green).opacity(isHoveringUpdateBanner ? 0.18 : 0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.32), lineWidth: 0.75)
+                    )
+                    .animation(.easeOut(duration: 0.14), value: isHoveringUpdateBanner)
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringUpdateBanner = $0 }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 7)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             // Quick Search + Segmented Tabs
             VStack(spacing: 7) {
                 HStack(spacing: 6) {
@@ -188,70 +228,71 @@ struct MenuBarPopoverView: View {
             // Quick Action Buttons
             HStack(spacing: 6) {
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     onOpenTimeline()
                 } label: {
                     HStack {
                         Image(systemName: "rectangle.stack.fill")
+                            .foregroundStyle(Color.accentColor)
                         Text(store.t(.visualTimeline))
                         Spacer()
                         Text(store.settings.timelineHotkey.compactKeys)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                     .font(.system(size: 11.5, weight: .semibold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor.opacity(isHoveringTimelineBtn ? 0.22 : 0.14))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(isHoveringTimelineBtn ? 0.38 : 0.16), lineWidth: 0.8)
+                    )
+                    .scaleEffect(isHoveringTimelineBtn ? 1.01 : 1.0)
+                    .animation(.easeOut(duration: 0.13), value: isHoveringTimelineBtn)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringTimelineBtn = $0 }
 
-                Button {
+                MenuBarToolbarIconButton(
+                    systemName: store.isQueueRecording ? "record.circle.fill" : "list.number",
+                    tint: store.isQueueRecording ? .red : (!store.pasteQueueIDs.isEmpty ? (Color(hex: "#10B981") ?? .green) : .primary),
+                    activeTint: store.isQueueRecording ? .red : nil,
+                    tooltip: store.t(.queueRecordTooltip)
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.toggleQueueRecording()
-                } label: {
-                    Image(systemName: store.isQueueRecording ? "record.circle.fill" : "list.number")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(store.isQueueRecording ? .red : (!store.pasteQueueIDs.isEmpty ? (Color(hex: "#10B981") ?? .green) : .primary))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            (store.isQueueRecording ? Color.red.opacity(0.14) : Color.primary.opacity(0.07)),
-                            in: RoundedRectangle(cornerRadius: 8)
-                        )
                 }
-                .buttonStyle(.plain)
-                .help(store.t(.queueRecordTooltip))
 
-                Button {
+                MenuBarToolbarIconButton(
+                    systemName: "eyedropper",
+                    tint: .primary,
+                    tooltip: store.t(.eyedropperTooltip)
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.pickColorFromScreen()
-                } label: {
-                    Image(systemName: "eyedropper")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
-                .help(store.t(.eyedropperTooltip))
 
-                Button {
+                MenuBarToolbarIconButton(
+                    systemName: "camera.viewfinder",
+                    tint: .primary,
+                    tooltip: store.t(.takeScreenshotTooltip)
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.captureInteractiveScreenshot()
-                } label: {
-                    Image(systemName: "camera.viewfinder")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
-                .help(store.t(.takeScreenshotTooltip))
 
-                Button {
+                MenuBarToolbarIconButton(
+                    systemName: "menubar.dock.rectangle",
+                    tint: .primary,
+                    tooltip: "\(store.t(.tabNotchShelf)) (\(store.settings.notchHotkey.compactKeys))"
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     onToggleNotch()
-                } label: {
-                    Image(systemName: "menubar.dock.rectangle")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
-                .help("\(store.t(.tabNotchShelf)) (\(store.settings.notchHotkey.compactKeys))")
             }
             .padding(10)
 
@@ -407,6 +448,7 @@ private struct MenuBarClipRow: View {
     let onSelect: () -> Void
     let onPreview: () -> Void
     @State private var isHovered = false
+    @State private var didCopyFlash = false
 
     private var safeTitle: String {
         if store.settings.maskSensitiveTokens,
@@ -449,12 +491,23 @@ private struct MenuBarClipRow: View {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyClipWithoutClosing(item)
+                        withAnimation(.spring(response: 0.2, dampingFraction: 0.78)) {
+                            didCopyFlash = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                didCopyFlash = false
+                            }
+                        }
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.primary.opacity(0.82))
+                        Image(systemName: didCopyFlash ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10, weight: didCopyFlash ? .bold : .regular))
+                            .foregroundStyle(didCopyFlash ? (Color(hex: "#10B981") ?? .green) : .primary.opacity(0.82))
                             .frame(width: 21, height: 21)
-                            .background(Color.primary.opacity(0.08), in: Circle())
+                            .background(
+                                (didCopyFlash ? (Color(hex: "#10B981") ?? .green).opacity(0.16) : Color.primary.opacity(0.08)),
+                                in: Circle()
+                            )
                     }
                     .buttonStyle(.plain)
                     .help(store.t(.copy))
@@ -539,7 +592,11 @@ private struct MenuBarClipRow: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered ? Color.accentColor.opacity(0.14) : Color.clear)
+                .fill(isHovered ? Color.accentColor.opacity(0.13) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isHovered ? item.type.accentColor.opacity(0.24) : Color.clear, lineWidth: 0.7)
         )
         .contentShape(Rectangle())
         .animation(.easeOut(duration: 0.14), value: isHovered)
@@ -571,5 +628,44 @@ private struct MenuBarClipRow: View {
             }
             .frame(width: 26, height: 26)
         }
+    }
+}
+
+private struct MenuBarToolbarIconButton: View {
+    let systemName: String
+    let tint: Color
+    var activeTint: Color? = nil
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            activeTint != nil
+                                ? activeTint!.opacity(isHovering ? 0.22 : 0.14)
+                                : Color.primary.opacity(isHovering ? 0.13 : 0.07)
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isHovering ? (activeTint ?? Color.primary).opacity(0.18) : Color.clear,
+                            lineWidth: 0.75
+                        )
+                )
+                .scaleEffect(isHovering ? 1.05 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(tooltip)
     }
 }

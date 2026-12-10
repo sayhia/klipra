@@ -8,6 +8,7 @@ struct NewSnippetSheet: View {
     @State private var content: String = ""
     @State private var pinImmediately: Bool = true
     @State private var selectedCollectionIDs: Set<UUID> = []
+    @FocusState private var isTitleFocused: Bool
 
     private var detectedType: ClipType {
         ContentClassifier.classifyText(content).type
@@ -30,11 +31,15 @@ struct NewSnippetSheet: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(detectedType.accentColor.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(detectedType.accentColor.opacity(0.32), lineWidth: 0.7))
+                    .transition(.scale(scale: 0.88).combined(with: .opacity))
                 }
             }
+            .animation(.spring(response: 0.24, dampingFraction: 0.8), value: detectedType)
 
             TextField(store.t(.newSnippetTitlePlaceholder), text: $title)
                 .textFieldStyle(.roundedBorder)
+                .focused($isTitleFocused)
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $content)
@@ -66,12 +71,14 @@ struct NewSnippetSheet: View {
                     HStack(spacing: 4) {
                         ForEach(SnippetTemplateEngine.supportedTokens, id: \.self) { token in
                             Button(token) {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 content += token
                             }
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 2.5)
                             .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder((Color(hex: "#8B5CF6") ?? .purple).opacity(0.24), lineWidth: 0.6))
                             .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
                             .buttonStyle(.plain)
                         }
@@ -112,10 +119,13 @@ struct NewSnippetSheet: View {
                             ForEach(store.collections) { col in
                                 let isOn = selectedCollectionIDs.contains(col.id)
                                 Button {
-                                    if isOn {
-                                        selectedCollectionIDs.remove(col.id)
-                                    } else {
-                                        selectedCollectionIDs.insert(col.id)
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                                        if isOn {
+                                            selectedCollectionIDs.remove(col.id)
+                                        } else {
+                                            selectedCollectionIDs.insert(col.id)
+                                        }
                                     }
                                 } label: {
                                     HStack(spacing: 4) {
@@ -156,9 +166,11 @@ struct NewSnippetSheet: View {
                 }
                 Spacer()
                 Button(store.t(.cancel)) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(store.t(.saveSnippet)) {
                     let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmedContent.isEmpty else { return }
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     let created = store.addTextClip(
                         trimmedContent,
@@ -180,5 +192,10 @@ struct NewSnippetSheet: View {
         .padding(16)
         .frame(width: 390)
         .animation(.easeOut(duration: 0.16), value: SnippetTemplateEngine.containsTemplate(content))
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                isTitleFocused = true
+            }
+        }
     }
 }

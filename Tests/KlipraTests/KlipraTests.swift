@@ -1759,4 +1759,70 @@ final class KlipraTests: XCTestCase {
         let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{}"#.utf8))
         XCTAssertTrue(legacy.autoCheckUpdates)
     }
+
+    // MARK: - Holistic Polish Regression Tests (v1.7.0)
+
+    func testUpdateStatusAvailabilityHelpersAndEquatableSemantics() throws {
+        let release = UpdateReleaseInfo(
+            version: "1.7.0",
+            tagName: "v1.7.0",
+            title: "Klipra v1.7.0",
+            releaseNotes: "Holistic polish across timeline, preview, menu bar & HUD.",
+            htmlURL: try XCTUnwrap(URL(string: "https://github.com/sayhia/klipra/releases/tag/v1.7.0")),
+            downloadURL: try XCTUnwrap(URL(string: "https://github.com/sayhia/klipra/releases/download/v1.7.0/Klipra-1.7.0-macOS-arm64.zip")),
+            assetSizeBytes: 4_200_000,
+            publishedDate: Date()
+        )
+
+        let idle = UpdateStatus.idle
+        let checking = UpdateStatus.checking
+        let upToDate = UpdateStatus.upToDate(checkedAt: Date())
+        let available = UpdateStatus.available(release)
+        let downloading = UpdateStatus.downloading(progress: 0.45, release: release)
+        let installing = UpdateStatus.installing(release)
+        let failed = UpdateStatus.failed("Network timeout")
+
+        XCTAssertFalse(idle.hasUpdateAvailable)
+        XCTAssertNil(idle.availableRelease)
+        XCTAssertFalse(checking.hasUpdateAvailable)
+        XCTAssertFalse(upToDate.hasUpdateAvailable)
+        XCTAssertTrue(available.hasUpdateAvailable)
+        XCTAssertEqual(available.availableRelease, release)
+        XCTAssertTrue(downloading.hasUpdateAvailable)
+        XCTAssertEqual(downloading.availableRelease, release)
+        XCTAssertTrue(installing.hasUpdateAvailable)
+        XCTAssertEqual(installing.availableRelease, release)
+        XCTAssertFalse(failed.hasUpdateAvailable)
+        XCTAssertNil(failed.availableRelease)
+    }
+
+    func testSmartDataDetectorIPv4UUIDAndEntityExtractionParity() {
+        XCTAssertEqual(SmartDataDetector.detectIPAddress("192.168.1.42"), "192.168.1.42")
+        XCTAssertNil(SmartDataDetector.detectIPAddress("999.168.1.42"))
+        XCTAssertEqual(
+            SmartDataDetector.detectUUID("550e8400-e29b-41d4-a716-446655440000"),
+            "550e8400-e29b-41d4-a716-446655440000"
+        )
+        XCTAssertNil(SmartDataDetector.detectUUID("not-a-uuid"))
+
+        let prose = "Reach out to design@klipra.app or visit https://klipra.app with accent #6366F1."
+        XCTAssertEqual(SmartDataDetector.extractEmails(from: prose), ["design@klipra.app"])
+        XCTAssertEqual(SmartDataDetector.extractURLs(from: prose), ["https://klipra.app"])
+        XCTAssertEqual(SmartDataDetector.extractHexColors(from: prose), ["#6366F1"])
+    }
+
+    func testColorOKLCHAndClipCardFormattingConsistency() throws {
+        let emerald = try XCTUnwrap(ParsedColor.parse("#10B981"))
+        XCTAssertEqual(emerald.hexString, "#10B981")
+        XCTAssertTrue(emerald.oklchString.hasPrefix("oklch("))
+        XCTAssertTrue(emerald.hslString.hasPrefix("hsl("))
+        XCTAssertTrue(emerald.rgbString.hasPrefix("rgb("))
+        XCTAssertEqual(emerald.shadePalette.count, 5)
+        XCTAssertGreaterThanOrEqual(emerald.harmonyPalette.count, 3)
+
+        // Ensure 3 curated notch modes only (miniStrip permanently removed & falls back cleanly in AppSettings)
+        XCTAssertEqual(NotchShelfMode.allCases, [.carousel, .commandList, .bentoGrid])
+        let legacySettings = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"notchShelfMode":"miniStrip"}"#.utf8))
+        XCTAssertEqual(legacySettings.notchShelfMode, .carousel)
+    }
 }

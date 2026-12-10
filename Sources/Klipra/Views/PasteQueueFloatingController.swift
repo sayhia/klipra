@@ -395,6 +395,13 @@ struct PasteQueueFloatingView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
+            .background(
+                LinearGradient(
+                    colors: [borderTint.opacity(0.10), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
 
             Divider().opacity(0.45)
 
@@ -472,6 +479,7 @@ struct PasteQueueFloatingView: View {
 
                         VStack(spacing: 4) {
                             Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 store.skipNextQueuedItem()
                             } label: {
                                 Image(systemName: "forward.end.fill")
@@ -495,6 +503,11 @@ struct PasteQueueFloatingView: View {
                 )
                 .padding(.horizontal, 10)
                 .padding(.top, 9)
+                .id(head.id)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                    removal: .move(edge: .leading).combined(with: .opacity)
+                ))
 
                 // Upcoming Items (#2, #3, ...)
                 if queued.count > 1 {
@@ -516,6 +529,7 @@ struct PasteQueueFloatingView: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
 
                                     Button {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                         store.promoteQueuedItemToFront(clip.id)
                                     } label: {
                                         Image(systemName: "arrow.up.to.line")
@@ -527,6 +541,7 @@ struct PasteQueueFloatingView: View {
                                     .help(store.t(.queuePromoteFirst))
 
                                     Button {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                         store.removeFromPasteQueue(clip.id)
                                     } label: {
                                         Image(systemName: "xmark")
@@ -627,55 +642,32 @@ struct PasteQueueFloatingView: View {
 
                 Spacer()
 
-                if queued.count > 1 {
-                    Button {
-                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                        store.copyAllRemainingQueuedItemsMerged()
-                    } label: {
-                        Image(systemName: "doc.on.doc.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(store.t(.queueCopyAllMerged))
-                    .accessibilityLabel(store.t(.queueCopyAllMerged))
-                }
-
-                Button {
+                QueueMiniIconButton(
+                    systemName: "doc.on.doc.fill",
+                    tooltip: store.t(.queueCopyAllMerged),
+                    disabled: queued.isEmpty
+                ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     store.copyAllRemainingQueuedItemsMerged()
-                } label: {
-                    Image(systemName: "doc.on.doc.fill")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .disabled(queued.isEmpty)
-                .help(store.t(.queueCopyAllMerged))
-                .accessibilityLabel(store.t(.queueCopyAllMerged))
 
-                Button {
+                QueueMiniIconButton(
+                    systemName: "arrow.up.arrow.down",
+                    tooltip: store.t(.queueReverseOrder),
+                    disabled: queued.count < 2
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.reversePasteQueue()
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .disabled(queued.count < 2)
-                .help(store.t(.queueReverseOrder))
-                .accessibilityLabel(store.t(.queueReverseOrder))
 
-                Button {
+                QueueMiniIconButton(
+                    systemName: "rectangle.stack",
+                    tooltip: store.t(.notchTimelineButton),
+                    disabled: false
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     onOpenTimeline()
-                } label: {
-                    Image(systemName: "rectangle.stack")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .help(store.t(.notchTimelineButton))
-                .accessibilityLabel(store.t(.notchTimelineButton))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -716,5 +708,34 @@ struct PasteQueueFloatingView: View {
             }
             .frame(width: size, height: size)
         }
+    }
+}
+
+private struct QueueMiniIconButton: View {
+    let systemName: String
+    let tooltip: String
+    let disabled: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isHovering && !disabled ? .primary : .secondary)
+                .frame(width: 22, height: 22)
+                .background(
+                    Circle()
+                        .fill(isHovering && !disabled ? Color.primary.opacity(0.09) : Color.clear)
+                )
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1.0)
+        .onHover { isHovering = $0 }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 }

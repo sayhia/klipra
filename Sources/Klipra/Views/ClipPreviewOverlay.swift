@@ -16,6 +16,8 @@ struct ClipPreviewOverlay: View {
     @State private var imageZoom: CGFloat = 1.0
     @State private var extractedPalette: [ParsedColor] = []
     @State private var newTagText: String = ""
+    @State private var copiedCodeFeedback: Bool = false
+    @State private var copiedHeroHexFeedback: Bool = false
 
     private var parsedColor: ParsedColor? {
         guard item.type == .color, let raw = item.colorHex ?? item.textContent else { return nil }
@@ -43,12 +45,17 @@ struct ClipPreviewOverlay: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(item.type.accentColor)
                     .frame(width: 28, height: 28)
-                    .background(item.type.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                    .background(item.type.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(item.type.accentColor.opacity(0.28), lineWidth: 0.7)
+                    )
 
                 TextField(store.t(.addCustomTitlePlaceholder), text: $editedTitle)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .semibold))
                     .onSubmit {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.updateClipTitle(editedTitle, for: item.id)
                     }
 
@@ -58,32 +65,37 @@ struct ClipPreviewOverlay: View {
                 if let pos = currentPositionInfo, pos.total > 1 {
                     HStack(spacing: 3) {
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             navigatePreview(by: -1)
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 10.5, weight: .bold))
                                 .frame(width: 22, height: 22)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .disabled(pos.index <= 1)
+                        .opacity(pos.index <= 1 ? 0.4 : 1.0)
 
                         Text("\(pos.index) / \(pos.total)")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .contentTransition(.numericText())
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .frame(minWidth: 38)
+                            .frame(minWidth: 40)
 
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             navigatePreview(by: 1)
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 10.5, weight: .bold))
                                 .frame(width: 22, height: 22)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .disabled(pos.index >= pos.total)
+                        .opacity(pos.index >= pos.total ? 0.4 : 1.0)
                     }
                 }
 
@@ -92,6 +104,7 @@ struct ClipPreviewOverlay: View {
                     .foregroundStyle(.secondary)
 
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.togglePin(item)
                 } label: {
                     Image(systemName: item.isPinned ? "pin.fill" : "pin")
@@ -102,6 +115,7 @@ struct ClipPreviewOverlay: View {
                 .accessibilityLabel(store.t(item.isPinned ? .unpin : .pinToTop))
 
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     store.pasteClip(item)
                 } label: {
                     Label(store.t(.paste), systemImage: "doc.on.clipboard")
@@ -120,6 +134,13 @@ struct ClipPreviewOverlay: View {
                 .accessibilityLabel(store.t(.close))
             }
             .padding(14)
+            .background(
+                LinearGradient(
+                    colors: [item.type.accentColor.opacity(0.10), Color.clear],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
 
             Divider().opacity(0.55)
 
@@ -143,7 +164,10 @@ struct ClipPreviewOverlay: View {
                         ForEach(store.collections) { col in
                             let selected = item.collectionIDs.contains(col.id)
                             Button {
-                                store.toggleCollection(col.id, for: item.id)
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.8)) {
+                                    store.toggleCollection(col.id, for: item.id)
+                                }
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: selected ? "checkmark" : col.icon)
@@ -177,31 +201,43 @@ struct ClipPreviewOverlay: View {
                             Text("#\(tag)")
                                 .font(.system(size: 10, weight: .semibold))
                             Button {
-                                store.removeTag(tag, from: item.id)
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.8)) {
+                                    store.removeTag(tag, from: item.id)
+                                }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 7.5, weight: .bold))
                             }
                             .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.6))
                         .foregroundStyle(Color.accentColor)
+                        .transition(.scale(scale: 0.84).combined(with: .opacity))
                     }
 
                     TextField(store.t(.addTagPlaceholder), text: $newTagText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 10.5))
-                        .frame(width: 62)
-                        .padding(.horizontal, 6)
+                        .frame(width: 66)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(Color.primary.opacity(0.06), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
                         .onSubmit {
-                            store.addTag(newTagText, to: item.id)
+                            let trimmed = newTagText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.8)) {
+                                store.addTag(trimmed, to: item.id)
+                            }
                             newTagText = ""
                         }
                 }
+                .animation(.spring(response: 0.25, dampingFraction: 0.82), value: item.tags)
 
                 if let app = item.sourceAppName {
                     Text(store.tf(.fromAppFormat, app))
@@ -244,6 +280,8 @@ struct ClipPreviewOverlay: View {
             showMarkdownRendered = false
             imageZoom = 1.0
             newTagText = ""
+            copiedCodeFeedback = false
+            copiedHeroHexFeedback = false
             loadDominantPaletteIfNeeded()
         }
         .onChange(of: store.previewZoomEvent?.id) { _, _ in
@@ -311,6 +349,7 @@ struct ClipPreviewOverlay: View {
                     // Zoom Controls
                     HStack(spacing: 3) {
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                                 imageZoom = max(0.5, imageZoom - 0.25)
                             }
@@ -320,8 +359,10 @@ struct ClipPreviewOverlay: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(imageZoom <= 0.51)
 
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                                 imageZoom = 1.0
                             }
@@ -334,6 +375,7 @@ struct ClipPreviewOverlay: View {
                         .controlSize(.small)
 
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                                 imageZoom = min(3.0, imageZoom + 0.25)
                             }
@@ -343,6 +385,7 @@ struct ClipPreviewOverlay: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(imageZoom >= 2.99)
                     }
 
                     Spacer()
@@ -505,17 +548,10 @@ struct ClipPreviewOverlay: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.85))
                                 ForEach(Array(extractedPalette.enumerated()), id: \.offset) { _, swatch in
-                                    Button {
+                                    HoverSwatchCircle(color: swatch.swiftUIColor, hex: swatch.hexString, size: 17, borderColor: .white.opacity(0.8)) {
                                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.copyRawValue(swatch.hexString, label: "HEX")
-                                    } label: {
-                                        Circle()
-                                            .fill(swatch.swiftUIColor)
-                                            .frame(width: 17, height: 17)
-                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1))
                                     }
-                                    .buttonStyle(.plain)
-                                    .help(swatch.hexString)
                                 }
                             }
                             .padding(.horizontal, 9)
@@ -559,9 +595,31 @@ struct ClipPreviewOverlay: View {
                     ZStack {
                         color.swiftUIColor
                         VStack(spacing: 8) {
-                            Text(color.hexString)
-                                .font(.system(size: 30, weight: .bold, design: .monospaced))
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                store.copyRawValue(color.hexString, label: "HEX")
+                                withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                                    copiedHeroHexFeedback = true
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        copiedHeroHexFeedback = false
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(copiedHeroHexFeedback ? store.t(.copied) : color.hexString)
+                                        .font(.system(size: copiedHeroHexFeedback ? 22 : 30, weight: .bold, design: .monospaced))
+                                    if copiedHeroHexFeedback {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 20, weight: .bold))
+                                    }
+                                }
                                 .foregroundStyle(color.isLight ? .black.opacity(0.85) : .white)
+                                .contentTransition(.numericText())
+                            }
+                            .buttonStyle(.plain)
+                            .help(store.t(.copy))
 
                             // WCAG Contrast pills
                             HStack(spacing: 6) {
@@ -579,19 +637,10 @@ struct ClipPreviewOverlay: View {
                             .foregroundStyle(.secondary)
                         HStack(spacing: 5) {
                             ForEach(Array(color.shadePalette.enumerated()), id: \.offset) { idx, shade in
-                                Button {
+                                HoverShadeTile(color: shade.swiftUIColor, hex: shade.hexString, isCenter: idx == 2) {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                     store.copyRawValue(shade.hexString, label: "HEX")
-                                } label: {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(shade.swiftUIColor)
-                                        .frame(height: 30)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .strokeBorder(idx == 2 ? Color.primary : Color.primary.opacity(0.15), lineWidth: idx == 2 ? 1.8 : 0.8)
-                                        )
                                 }
-                                .buttonStyle(.plain)
-                                .help(shade.hexString)
                             }
                         }
                     }
@@ -649,16 +698,10 @@ struct ClipPreviewOverlay: View {
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(.secondary)
                                 ForEach(Array(color.harmonyPalette.enumerated()), id: \.offset) { _, harmony in
-                                    Button {
+                                    HoverSwatchCircle(color: harmony.swiftUIColor, hex: harmony.hexString, size: 16, borderColor: Color.primary.opacity(0.22)) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.copyRawValue(harmony.hexString, label: "HEX")
-                                    } label: {
-                                        Circle()
-                                            .fill(harmony.swiftUIColor)
-                                            .frame(width: 16, height: 16)
-                                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.8))
                                     }
-                                    .buttonStyle(.plain)
-                                    .help(harmony.hexString)
                                 }
                             }
                         }
@@ -789,6 +832,29 @@ struct ClipPreviewOverlay: View {
 
                     Spacer()
 
+                    if !code.isEmpty {
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyRawValue(code, label: lang)
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                                copiedCodeFeedback = true
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    copiedCodeFeedback = false
+                                }
+                            }
+                        } label: {
+                            Label(
+                                copiedCodeFeedback ? store.t(.copied) : store.t(.copy),
+                                systemImage: copiedCodeFeedback ? "checkmark.circle.fill" : "doc.on.doc"
+                            )
+                            .foregroundStyle(copiedCodeFeedback ? .green : .primary)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
                     if lang == "JSON" {
                         Button {
                             if let formatted = TextTransformer.transform(code, kind: .prettyJSON) {
@@ -906,16 +972,20 @@ struct ClipPreviewOverlay: View {
                         VStack(alignment: .trailing, spacing: 0) {
                             ForEach(1...min(lines.count, 400), id: \.self) { lineNum in
                                 Text("\(lineNum)")
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(.secondary.opacity(0.55))
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary.opacity(0.5))
+                                    .lineLimit(1)
                             }
                         }
                         .padding(.top, 14)
                         .padding(.leading, 12)
+                        .frame(minWidth: lines.count >= 100 ? 34 : 24, alignment: .trailing)
 
                         Divider().opacity(0.35)
 
                         Text(SyntaxHighlighter.highlight(code, maxLines: 400))
+                            .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 14)
@@ -1231,9 +1301,19 @@ struct ClipPreviewOverlay: View {
                                     Text(ip)
                                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     Spacer()
+                                    Button(store.t(.copy)) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(ip, label: "IP")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
                                 }
                                 .padding(10)
                                 .background((Color(hex: "#10B981") ?? .green).opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.2), lineWidth: 0.7)
+                                )
                             }
 
                             if let uuid = detectedUUID {
@@ -1464,24 +1544,130 @@ struct ClipPreviewOverlay: View {
     }
 
     private func colorFormatRow(label: String, value: String) -> some View {
+        CopyableFormatRow(
+            label: label,
+            value: value,
+            copyTitle: store.t(.copy),
+            copiedTitle: store.t(.copied)
+        ) {
+            store.copyRawValue(value, label: label)
+        }
+    }
+}
+
+private struct CopyableFormatRow: View {
+    let label: String
+    let value: String
+    let copyTitle: String
+    let copiedTitle: String
+    let onCopy: () -> Void
+
+    @State private var isHovering = false
+    @State private var didCopy = false
+
+    var body: some View {
         HStack {
             Text(label)
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isHovering ? .primary : .secondary)
                 .frame(width: 58, alignment: .leading)
             Text(value)
                 .font(.system(size: 12, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(1)
             Spacer()
-            Button(store.t(.copy)) {
-                store.copyRawValue(value, label: label)
+            Button {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                onCopy()
+                withAnimation(.spring(response: 0.2, dampingFraction: 0.8)) {
+                    didCopy = true
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        didCopy = false
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    if didCopy {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    Text(didCopy ? copiedTitle : copyTitle)
+                }
+                .foregroundStyle(didCopy ? .green : .primary)
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovering ? Color.primary.opacity(0.085) : Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    didCopy ? Color.green.opacity(0.35) : (isHovering ? Color.primary.opacity(0.12) : Color.clear),
+                    lineWidth: 0.8
+                )
+        )
+        .animation(.easeOut(duration: 0.13), value: isHovering)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct HoverSwatchCircle: View {
+    let color: Color
+    let hex: String
+    let size: CGFloat
+    let borderColor: Color
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+                .overlay(Circle().strokeBorder(borderColor, lineWidth: isHovering ? 1.5 : 0.9))
+                .scaleEffect(isHovering ? 1.18 : 1.0)
+                .shadow(color: isHovering ? color.opacity(0.45) : .clear, radius: 4, y: 1)
+                .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(hex)
+    }
+}
+
+private struct HoverShadeTile: View {
+    let color: Color
+    let hex: String
+    let isCenter: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(color)
+                .frame(height: 30)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(
+                            isCenter ? Color.primary : (isHovering ? Color.primary.opacity(0.55) : Color.primary.opacity(0.15)),
+                            lineWidth: isCenter ? 1.8 : (isHovering ? 1.2 : 0.8)
+                        )
+                )
+                .scaleEffect(isHovering ? 1.06 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.75), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(hex)
     }
 }

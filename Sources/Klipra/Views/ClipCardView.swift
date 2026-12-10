@@ -97,7 +97,7 @@ struct ClipCardView: View {
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .strokeBorder(
                         (isSelected || isMultiSelected)
-                            ? Color.accentColor
+                            ? (item.type == .color ? headerAccent : Color.accentColor)
                             : (store.queuePosition(for: item.id) != nil
                                 ? (Color(hex: "#10B981") ?? .green).opacity(0.75)
                                 : (isHovered ? Color.primary.opacity(0.24) : Color.primary.opacity(0.10))),
@@ -106,17 +106,18 @@ struct ClipCardView: View {
             )
             .shadow(
                 color: (isSelected || isMultiSelected)
-                    ? Color.accentColor.opacity(0.28)
+                    ? (item.type == .color ? headerAccent : Color.accentColor).opacity(0.28)
                     : Color.black.opacity(isHovered ? 0.22 : 0.12),
                 radius: (isSelected || isMultiSelected) ? 12 : (isHovered ? 8 : 4),
                 y: (isSelected || isMultiSelected) ? 5 : 2
             )
 
             if isSelected && !showPasteFlash {
+                let anchorColor = item.type == .color ? headerAccent : Color.accentColor
                 Capsule()
-                    .fill(Color.accentColor)
+                    .fill(anchorColor)
                     .frame(width: 28, height: 2.5)
-                    .shadow(color: Color.accentColor.opacity(0.85), radius: 4)
+                    .shadow(color: anchorColor.opacity(0.85), radius: 4)
                     .offset(y: 1)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
@@ -292,10 +293,11 @@ struct ClipCardView: View {
                     .font(.system(size: 22, weight: .bold, design: .monospaced))
                     .foregroundStyle(fg)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4.5) {
                     colorCopyChip(label: "HEX", value: color.hexString, fg: fg)
                     colorCopyChip(label: "RGB", value: color.rgbString, fg: fg)
                     colorCopyChip(label: "HSL", value: color.hslString, fg: fg)
+                    colorCopyChip(label: "OKLCH", value: color.oklchString, fg: fg)
                 }
             }
             .padding(12)
@@ -305,16 +307,21 @@ struct ClipCardView: View {
 
     private func colorCopyChip(label: String, value: String, fg: Color) -> some View {
         Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
             store.copyRawValue(value, label: label)
         } label: {
             Text(label)
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(fg)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 3)
                 .background(
                     Capsule()
                         .fill(fg.opacity(0.16))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(fg.opacity(0.22), lineWidth: 0.6)
                 )
         }
         .buttonStyle(.plain)
@@ -611,24 +618,35 @@ struct ClipCardView: View {
                 }
                 let rawText = item.textContent ?? ""
                 let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let hasSmartBadge = SmartDataDetector.detectUnixTimestamp(rawText) != nil
-                    || SnippetTemplateEngine.containsTemplate(rawText)
-                    || SmartDataDetector.decodeBase64Text(rawText) != nil
-                    || SmartDataDetector.describeCronExpression(rawText, language: store.language) != nil
-                    || SmartDataDetector.decodeJWT(rawText) != nil
-                    || SmartDataDetector.evaluateSimpleMath(rawText) != nil
-                    || SmartDataDetector.parseCurlCommand(rawText) != nil
+                let detectedTimestamp = SmartDataDetector.detectUnixTimestamp(rawText)
+                let hasTemplate = detectedTimestamp == nil && SnippetTemplateEngine.containsTemplate(rawText)
+                let hasBase64 = detectedTimestamp == nil && !hasTemplate && SmartDataDetector.decodeBase64Text(rawText) != nil
+                let detectedCron = (detectedTimestamp == nil && !hasTemplate && !hasBase64)
+                    ? SmartDataDetector.describeCronExpression(rawText, language: store.language)
+                    : nil
+                let hasJWT = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil)
+                    && SmartDataDetector.decodeJWT(rawText) != nil
+                let detectedMath = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT)
+                    ? SmartDataDetector.evaluateSimpleMath(rawText)
+                    : nil
+                let detectedCurl = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && detectedMath == nil)
+                    ? SmartDataDetector.parseCurlCommand(rawText)
+                    : nil
+                let hasSmartBadge = detectedTimestamp != nil || hasTemplate || hasBase64 || detectedCron != nil || hasJWT || detectedMath != nil || detectedCurl != nil
                 let isShortSingleLine = (item.title == nil || item.title?.isEmpty == true)
                     && !hasSmartBadge
                     && !trimmedText.contains("\n")
-                    && trimmedText.count <= 24
+                    && trimmedText.count <= 26
+                let isUnbrokenToken = !trimmedText.contains(where: \.isWhitespace)
 
                 if isShortSingleLine {
                     Text(query.isEmpty ? AttributedString(trimmedText) : SyntaxHighlighter.highlightSearchMatches(in: trimmedText, query: query))
-                        .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(.primary.opacity(0.92))
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .lineLimit(isUnbrokenToken ? 1 : 2)
+                        .minimumScaleFactor(isUnbrokenToken ? 0.72 : 0.85)
+                        .truncationMode(.middle)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 } else {
                     Text(query.isEmpty ? AttributedString(rawText) : SyntaxHighlighter.highlightSearchMatches(in: rawText, query: query))
@@ -640,7 +658,7 @@ struct ClipCardView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
 
-                if let ts = SmartDataDetector.detectUnixTimestamp(rawText) {
+                if let ts = detectedTimestamp {
                     HStack(spacing: 4) {
                         Image(systemName: "clock.badge.checkmark")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -652,7 +670,7 @@ struct ClipCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Color.accentColor.opacity(0.12), in: Capsule())
-                } else if SnippetTemplateEngine.containsTemplate(rawText) {
+                } else if hasTemplate {
                     HStack(spacing: 4) {
                         Image(systemName: "wand.and.stars")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -664,7 +682,7 @@ struct ClipCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.14), in: Capsule())
-                } else if SmartDataDetector.decodeBase64Text(rawText) != nil {
+                } else if hasBase64 {
                     HStack(spacing: 4) {
                         Image(systemName: "curlybraces")
                             .font(.system(size: 9, weight: .bold))
@@ -676,7 +694,7 @@ struct ClipCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.14), in: Capsule())
-                } else if let cronDesc = SmartDataDetector.describeCronExpression(rawText, language: store.language) {
+                } else if let cronDesc = detectedCron {
                     HStack(spacing: 4) {
                         Image(systemName: "calendar.badge.clock")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -689,7 +707,7 @@ struct ClipCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.14), in: Capsule())
-                } else if SmartDataDetector.decodeJWT(rawText) != nil {
+                } else if hasJWT {
                     HStack(spacing: 4) {
                         Image(systemName: "key.viewfinder")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -701,7 +719,7 @@ struct ClipCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.14), in: Capsule())
-                } else if let math = SmartDataDetector.evaluateSimpleMath(rawText) {
+                } else if let math = detectedMath {
                     HStack(spacing: 4) {
                         Image(systemName: "equal.circle.fill")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -714,7 +732,7 @@ struct ClipCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background((Color(hex: "#10B981") ?? .green).opacity(0.14), in: Capsule())
-                } else if let curl = SmartDataDetector.parseCurlCommand(rawText) {
+                } else if let curl = detectedCurl {
                     HStack(spacing: 4) {
                         Image(systemName: "terminal.fill")
                             .font(.system(size: 9, weight: .semibold))
@@ -772,20 +790,16 @@ struct ClipCardView: View {
             Spacer()
 
             if isHovered || isSelected || showQRPopover || showDataURIPopover {
-                HStack(spacing: 3) {
+                HStack(spacing: 2.5) {
                     if let qrText = qrSourceText, item.type == .link || showQRPopover {
-                        Button {
+                        CardFooterIconButton(
+                            systemName: "qrcode",
+                            tint: showQRPopover ? Color.accentColor : .secondary,
+                            tooltip: store.t(.showQRCode)
+                        ) {
                             onSelect()
                             showQRPopover = true
-                        } label: {
-                            Image(systemName: "qrcode")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(showQRPopover ? Color.accentColor : .secondary)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .help(store.t(.showQRCode))
                         .popover(isPresented: $showQRPopover) {
                             QRCodePopoverView(item: item, content: qrText)
                                 .environmentObject(store)
@@ -793,18 +807,14 @@ struct ClipCardView: View {
                     }
 
                     if supportsDataURI {
-                        Button {
+                        CardFooterIconButton(
+                            systemName: "curlybraces",
+                            tint: showDataURIPopover ? Color.accentColor : .secondary,
+                            tooltip: store.t(.dataURITitle)
+                        ) {
                             onSelect()
                             showDataURIPopover = true
-                        } label: {
-                            Image(systemName: "curlybraces")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(showDataURIPopover ? Color.accentColor : .secondary)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .help(store.t(.dataURITitle))
                         .popover(isPresented: $showDataURIPopover) {
                             DataURIPopoverView(item: item)
                                 .environmentObject(store)
@@ -812,57 +822,46 @@ struct ClipCardView: View {
                     }
 
                     let inQueue = store.queuePosition(for: item.id) != nil
-                    Button {
+                    CardFooterIconButton(
+                        systemName: inQueue ? "list.number" : "text.badge.plus",
+                        tint: inQueue ? (Color(hex: "#10B981") ?? .green) : .secondary,
+                        tooltip: "\(store.t(inQueue ? .removeFromQueue : .addToQueue)) (⌘E / ⌥Click)"
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.toggleInPasteQueue(item)
-                    } label: {
-                        Image(systemName: inQueue ? "list.number" : "text.badge.plus")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(inQueue ? (Color(hex: "#10B981") ?? .green) : .secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help("\(store.t(inQueue ? .removeFromQueue : .addToQueue)) (⌘E / ⌥Click)")
 
-                    Button {
+                    CardFooterIconButton(
+                        systemName: "eye",
+                        tint: .secondary,
+                        tooltip: "\(store.t(.quickPreview)) (Space)"
+                    ) {
                         onPreview()
-                    } label: {
-                        Image(systemName: "eye")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help("\(store.t(.quickPreview)) (Space)")
                     .accessibilityLabel(store.t(.quickPreview))
 
-                    Button {
+                    CardFooterIconButton(
+                        systemName: item.isPinned ? "pin.slash.fill" : "pin",
+                        tint: item.isPinned ? Color.orange : .secondary,
+                        tooltip: "\(store.t(item.isPinned ? .unpin : .pin)) (⌘P)"
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.togglePin(item)
-                    } label: {
-                        Image(systemName: item.isPinned ? "pin.slash.fill" : "pin")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(item.isPinned ? Color.orange : .secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help("\(store.t(item.isPinned ? .unpin : .pin)) (⌘P)")
                     .accessibilityLabel(store.t(item.isPinned ? .unpin : .pin))
 
-                    Button {
+                    CardFooterIconButton(
+                        systemName: "trash",
+                        tint: .secondary,
+                        hoverTint: .red,
+                        tooltip: "\(store.t(.delete)) (⌘⌫)"
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                         store.deleteClip(item)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help("\(store.t(.delete)) (⌘⌫)")
                     .accessibilityLabel(store.t(.delete))
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
             }
         }
         .padding(.horizontal, 10)
@@ -1042,5 +1041,42 @@ struct ClipCardView: View {
         Button(store.t(.delete), role: .destructive) {
             store.deleteClip(item)
         }
+    }
+}
+
+private struct CardFooterIconButton: View {
+    let systemName: String
+    let tint: Color
+    var hoverTint: Color? = nil
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    private var activeColor: Color {
+        if isHovering, let hoverTint {
+            return hoverTint
+        }
+        return tint
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(activeColor)
+                .frame(width: 20, height: 20)
+                .background(
+                    Circle()
+                        .fill(isHovering ? activeColor.opacity(0.14) : Color.clear)
+                )
+                .scaleEffect(isHovering ? 1.08 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .help(tooltip)
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 struct PasteQueuePopoverView: View {
     @EnvironmentObject private var store: ClipboardStore
     @State private var recPulse: Bool = false
+    @State private var isHoveringPasteNext: Bool = false
 
     var body: some View {
         let items = store.queuedClips
@@ -96,6 +97,7 @@ struct PasteQueuePopoverView: View {
 
                                 HStack(spacing: 2) {
                                     Button {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                         store.moveQueuedItem(at: index, by: -1)
                                     } label: {
                                         Image(systemName: "chevron.up")
@@ -104,8 +106,10 @@ struct PasteQueuePopoverView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(index == 0)
+                                    .opacity(index == 0 ? 0.3 : 1.0)
 
                                     Button {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                         store.moveQueuedItem(at: index, by: 1)
                                     } label: {
                                         Image(systemName: "chevron.down")
@@ -114,8 +118,10 @@ struct PasteQueuePopoverView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(index == items.count - 1)
+                                    .opacity(index == items.count - 1 ? 0.3 : 1.0)
 
                                     Button {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                         store.removeFromPasteQueue(clip.id)
                                     } label: {
                                         Image(systemName: "xmark")
@@ -131,6 +137,13 @@ struct PasteQueuePopoverView: View {
                             .background(
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .fill(index == 0 ? (Color(hex: "#10B981") ?? .green).opacity(0.12) : Color.primary.opacity(0.05))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(
+                                        index == 0 ? (Color(hex: "#10B981") ?? .green).opacity(0.32) : Color.primary.opacity(0.06),
+                                        lineWidth: 0.75
+                                    )
                             )
                         }
                     }
@@ -184,6 +197,7 @@ struct PasteQueuePopoverView: View {
 
             HStack(spacing: 8) {
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     store.pasteNextFromQueue()
                 } label: {
                     HStack(spacing: 5) {
@@ -197,10 +211,14 @@ struct PasteQueuePopoverView: View {
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(items.isEmpty ? Color.secondary.opacity(0.35) : (Color(hex: "#10B981") ?? .green))
+                            .brightness(isHoveringPasteNext && !items.isEmpty ? 0.06 : 0)
                     )
                     .foregroundStyle(.white)
+                    .scaleEffect(isHoveringPasteNext && !items.isEmpty ? 1.015 : 1.0)
+                    .animation(.easeOut(duration: 0.13), value: isHoveringPasteNext)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringPasteNext = $0 }
                 .disabled(items.isEmpty)
 
                 Button {
