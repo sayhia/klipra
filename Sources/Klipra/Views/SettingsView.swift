@@ -279,55 +279,124 @@ struct SettingsView: View {
 
     private var notchTab: some View {
         let style = store.settings.notchVisualStyle
+        let displayMode = store.settings.notchExternalDisplayMode
         let enabled = store.settings.notchShelfEnabled
+        let styleColumns = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+
         return Form {
             Section {
-                // Live visual preview of the selected Dynamic Island style
-                ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: style == .aurora
-                                    ? [(Color(hex: "#6366F1") ?? .indigo).opacity(0.32), (Color(hex: "#EC4899") ?? .pink).opacity(0.24)]
-                                    : [(Color(hex: "#6366F1") ?? .indigo).opacity(enabled ? 0.22 : 0.08), (Color(hex: "#06B6D4") ?? .cyan).opacity(enabled ? 0.16 : 0.04)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(height: 78)
-
-                    HStack(spacing: 6) {
-                        Circle()
+                // Live interactive macOS top-bar + Notch style & external-display studio mockup
+                VStack(spacing: 8) {
+                    ZStack(alignment: .top) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(
-                                enabled
-                                    ? (style == .minimal ? Color.white.opacity(0.75) : (Color(hex: "#818CF8") ?? .indigo))
-                                    : Color.secondary.opacity(0.5)
+                                LinearGradient(
+                                    colors: style == .cyberNeon
+                                        ? [(Color(hex: "#06B6D4") ?? .cyan).opacity(0.30), (Color(hex: "#E879F9") ?? .pink).opacity(0.24)]
+                                        : (style == .aurora
+                                            ? [(Color(hex: "#6366F1") ?? .indigo).opacity(0.34), (Color(hex: "#EC4899") ?? .pink).opacity(0.24)]
+                                            : [(Color(hex: "#6366F1") ?? .indigo).opacity(enabled ? 0.22 : 0.08), (Color(hex: "#06B6D4") ?? .cyan).opacity(enabled ? 0.16 : 0.04)]),
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                            .frame(width: 6, height: 6)
-                        Text(store.t(.appName))
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.45))
-                        Spacer()
-                        Text("\(store.clips.count)")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(enabled ? 0.90 : 0.42))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Color.white.opacity(0.14), in: Capsule())
+                            .frame(height: 92)
+
+                        // Simulated macOS menu bar strip so user clearly sees zero menu-bar icon collision
+                        HStack(spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "apple.logo")
+                                    .font(.system(size: 9))
+                                Text("Finder")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text("File")
+                                    .font(.system(size: 8.5))
+                                Text("Edit")
+                                    .font(.system(size: 8.5))
+                            }
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Image(systemName: "wifi")
+                                Image(systemName: "battery.100")
+                                Text("12:10")
+                                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            }
+                            .font(.system(size: 8.5))
+                        }
+                        .foregroundStyle(.white.opacity(0.74))
+                        .padding(.horizontal, 12)
+                        .frame(height: 22)
+                        .background(Color.black.opacity(0.24))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+
+                        // Dynamic Notch preview matching BOTH visual style and external display mode
+                        if displayMode == .autoHideEdge {
+                            VStack(spacing: 0) {
+                                Capsule()
+                                    .fill(notchPreviewBorder(for: style, enabled: enabled))
+                                    .frame(width: 72, height: 4)
+                                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                                    .padding(.top, 2)
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        } else if displayMode == .belowMenuBar {
+                            notchPreviewPillContent(style: style, enabled: enabled)
+                                .frame(width: 218, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(notchPreviewBackground(for: style, enabled: enabled))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(
+                                            notchPreviewBorder(for: style, enabled: enabled),
+                                            lineWidth: (style == .aurora || style == .cyberNeon) ? 1.4 : 0.9
+                                        )
+                                )
+                                .shadow(color: .black.opacity(enabled ? 0.36 : 0.10), radius: 8, y: 4)
+                                .padding(.top, 28)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        } else {
+                            notchPreviewPillContent(style: style, enabled: enabled)
+                                .frame(width: 232, height: 28)
+                                .background(
+                                    NotchShape(topEarRadius: 9, bottomCornerRadius: 13)
+                                        .fill(notchPreviewBackground(for: style, enabled: enabled))
+                                )
+                                .overlay(
+                                    NotchOutlineShape(topEarRadius: 9, bottomCornerRadius: 13)
+                                        .stroke(
+                                            notchPreviewBorder(for: style, enabled: enabled),
+                                            lineWidth: (style == .aurora || style == .cyberNeon) ? 1.4 : 0.9
+                                        )
+                                )
+                                .shadow(color: .black.opacity(enabled ? 0.36 : 0.10), radius: 8, y: 4)
+                                .transition(.opacity)
+                        }
                     }
-                    .padding(.horizontal, 18)
-                    .frame(width: 244, height: 30)
-                    .background(
-                        NotchShape(topEarRadius: 9, bottomCornerRadius: 14)
-                            .fill(notchPreviewBackground(for: style, enabled: enabled))
-                    )
-                    .overlay(
-                        NotchOutlineShape(topEarRadius: 9, bottomCornerRadius: 14)
-                            .stroke(notchPreviewBorder(for: style, enabled: enabled), lineWidth: style == .aurora ? 1.4 : 0.9)
-                    )
-                    .shadow(color: .black.opacity(enabled ? 0.35 : 0.10), radius: 8, y: 4)
                     .animation(.spring(response: 0.28, dampingFraction: 0.80), value: enabled)
                     .animation(.easeInOut(duration: 0.22), value: style)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: displayMode)
+
+                    HStack {
+                        Text(store.t(displayMode.descriptionL10nKey))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        Button {
+                            NotificationCenter.default.post(name: .klipraTestExpandNotch, object: nil)
+                        } label: {
+                            Label(store.t(.notchTestExpandButton), systemImage: "arrow.up.and.down.and.sparkles")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .controlSize(.small)
+                        .disabled(!enabled)
+                    }
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
@@ -339,7 +408,8 @@ struct SettingsView: View {
                     Text(store.t(.notchVisualStyleLabel))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+
+                    LazyVGrid(columns: styleColumns, spacing: 8) {
                         ForEach(NotchVisualStyle.allCases) { item in
                             let selected = store.settings.notchVisualStyle == item
                             Button {
@@ -352,7 +422,10 @@ struct SettingsView: View {
                                         .frame(height: 22)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .strokeBorder(notchPreviewBorder(for: item, enabled: true), lineWidth: item == .aurora ? 1.4 : 0.9)
+                                                .strokeBorder(
+                                                    notchPreviewBorder(for: item, enabled: true),
+                                                    lineWidth: (item == .aurora || item == .cyberNeon) ? 1.4 : 0.9
+                                                )
                                         )
                                     Text(store.t(item.l10nKey))
                                         .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
@@ -377,6 +450,14 @@ struct SettingsView: View {
                 .disabled(!enabled)
                 .padding(.vertical, 2)
 
+                Picker(store.t(.notchShelfSizeLabel), selection: $store.settings.notchShelfSize) {
+                    ForEach(NotchShelfSize.allCases) { size in
+                        Text(store.t(size.l10nKey)).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!enabled)
+
                 Picker(store.t(.notchExternalDisplayLabel), selection: $store.settings.notchExternalDisplayMode) {
                     ForEach(NotchExternalDisplayMode.allCases) { mode in
                         Text(store.t(mode.l10nKey)).tag(mode)
@@ -397,7 +478,20 @@ struct SettingsView: View {
                 }
                 .disabled(!enabled)
 
+                Picker(store.t(.notchCollapseDelayLabel), selection: $store.settings.notchCollapseDelay) {
+                    ForEach(NotchCollapseDelay.allCases) { delay in
+                        Text(store.t(delay.l10nKey)).tag(delay)
+                    }
+                }
+                .disabled(!enabled || store.settings.notchTriggerMode == .clickOnly)
+
                 Toggle(store.t(.notchDoubleClickPasteToggle), isOn: $store.settings.notchDoubleClickPastesLatest)
+                    .disabled(!enabled)
+
+                Toggle(store.t(.notchShowCapturePulseToggle), isOn: $store.settings.notchShowCapturePulse)
+                    .disabled(!enabled)
+
+                Toggle(store.t(.notchHideInFullScreenToggle), isOn: $store.settings.notchHideInFullScreen)
                     .disabled(!enabled)
             }
 
@@ -408,6 +502,31 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func notchPreviewPillContent(style: NotchVisualStyle, enabled: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(
+                    enabled
+                        ? (style == .cyberNeon
+                            ? (Color(hex: "#22D3EE") ?? .cyan)
+                            : (style == .minimal ? Color.white.opacity(0.75) : (Color(hex: "#818CF8") ?? .indigo)))
+                        : Color.secondary.opacity(0.5)
+                )
+                .frame(width: 6, height: 6)
+            Text(store.t(.appName))
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.45))
+            Spacer()
+            Text("\(store.clips.count)")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(enabled ? 0.90 : 0.42))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Color.white.opacity(0.14), in: Capsule())
+        }
+        .padding(.horizontal, 16)
     }
 
     private func notchPreviewBackground(for style: NotchVisualStyle, enabled: Bool) -> AnyShapeStyle {
@@ -430,6 +549,28 @@ struct SettingsView: View {
             )
         case .minimal:
             return AnyShapeStyle(Color(red: 0.09, green: 0.095, blue: 0.105).opacity(0.96 * alpha))
+        case .titanium:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.20, green: 0.21, blue: 0.24).opacity(0.96 * alpha),
+                        Color(red: 0.12, green: 0.13, blue: 0.16).opacity(0.96 * alpha)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        case .cyberNeon:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.04, green: 0.06, blue: 0.14).opacity(0.98 * alpha),
+                        Color(red: 0.10, green: 0.06, blue: 0.20).opacity(0.98 * alpha)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
         }
     }
 
@@ -442,6 +583,22 @@ struct SettingsView: View {
                     colors: [Color(hex: "#818CF8") ?? .indigo, Color(hex: "#EC4899") ?? .pink],
                     startPoint: .leading,
                     endPoint: .trailing
+                )
+            )
+        case .cyberNeon:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(hex: "#22D3EE") ?? .cyan, Color(hex: "#E879F9") ?? .pink],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .titanium:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.55), Color(white: 0.65).opacity(0.35)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
             )
         case .frostedGlass:

@@ -507,6 +507,35 @@ enum L10nKey: String, CaseIterable {
     case notchDoubleClickPasteToggle
     case notchSwitchStyleMenu
     case notchPasteLatestAction
+    case notchStyleTitanium
+    case notchStyleCyberNeon
+    case notchShelfSizeLabel
+    case notchSizeCompact
+    case notchSizeStandard
+    case notchSizeSpacious
+    case notchCollapseDelayLabel
+    case notchDelayFast
+    case notchDelayBalanced
+    case notchDelayRelaxed
+    case notchShowCapturePulseToggle
+    case notchHideInFullScreenToggle
+    case notchExternalAutoHideDesc
+    case notchExternalBelowMenuBarDesc
+    case notchExternalBuiltInOnlyDesc
+    case notchExternalTopEdgeDesc
+    case notchTestExpandButton
+    case notchSwitchDisplayModeMenu
+    case notchSwitchTriggerMenu
+    case notchSwitchSizeMenu
+    case notchPasteLatestPlainAction
+    case notchClickToStashHint
+    case notchQueueBarTitle
+    case notchQueuePasteNext
+    case notchPeekHint
+    case notchStyleSwitchedFormat
+    case notchCycleStyleTooltip
+    case notchPausedIndicator
+    case notchDropPanelPrompt
 }
 
 enum L10n {
@@ -972,7 +1001,36 @@ enum L10n {
         .notchTriggerClickOnly: "Click / Hotkey Only",
         .notchDoubleClickPasteToggle: "Double-click collapsed pill to paste latest clip",
         .notchSwitchStyleMenu: "Notch Style",
-        .notchPasteLatestAction: "Paste Latest Clip"
+        .notchPasteLatestAction: "Paste Latest Clip",
+        .notchStyleTitanium: "Titanium",
+        .notchStyleCyberNeon: "Cyber Neon",
+        .notchShelfSizeLabel: "Shelf Size",
+        .notchSizeCompact: "Compact",
+        .notchSizeStandard: "Standard",
+        .notchSizeSpacious: "Spacious",
+        .notchCollapseDelayLabel: "Auto-Collapse Speed",
+        .notchDelayFast: "Fast (0.28s)",
+        .notchDelayBalanced: "Balanced (0.45s)",
+        .notchDelayRelaxed: "Relaxed (0.85s)",
+        .notchShowCapturePulseToggle: "Show live capture pulse in Notch",
+        .notchHideInFullScreenToggle: "Auto-hide in full-screen apps & videos",
+        .notchExternalAutoHideDesc: "Ultra-slim 3.5pt top-edge glow bar; menu bar clicks pass through 100%.",
+        .notchExternalBelowMenuBarDesc: "Floats cleanly beneath the menu bar as a full-rounded Dynamic Island.",
+        .notchExternalBuiltInOnlyDesc: "Stays exclusively on MacBook screens with a physical camera notch.",
+        .notchExternalTopEdgeDesc: "Shows the classic top-centered pill across every connected display.",
+        .notchTestExpandButton: "Test Expand Notch",
+        .notchSwitchDisplayModeMenu: "External Display Mode",
+        .notchSwitchTriggerMenu: "Trigger Mode",
+        .notchSwitchSizeMenu: "Shelf Size",
+        .notchPasteLatestPlainAction: "Paste Latest as Plain Text",
+        .notchClickToStashHint: "Drop or click to stash",
+        .notchQueueBarTitle: "Paste Queue",
+        .notchQueuePasteNext: "Paste Next",
+        .notchPeekHint: "Click to paste",
+        .notchStyleSwitchedFormat: "Notch Style: %@",
+        .notchCycleStyleTooltip: "Switch Notch Style (⌘S)",
+        .notchPausedIndicator: "Paused",
+        .notchDropPanelPrompt: "Add to Klipra Shelf"
     ]
 
     // MARK: - Simplified Chinese (简体中文)
@@ -1418,7 +1476,36 @@ enum L10n {
         .notchTriggerClickOnly: "仅点击 / 快捷键",
         .notchDoubleClickPasteToggle: "双击收起态刘海直接粘贴最新一条",
         .notchSwitchStyleMenu: "切换刘海样式",
-        .notchPasteLatestAction: "直接粘贴最新一条"
+        .notchPasteLatestAction: "直接粘贴最新一条",
+        .notchStyleTitanium: "钛金属",
+        .notchStyleCyberNeon: "赛博霓虹",
+        .notchShelfSizeLabel: "刘海架尺寸",
+        .notchSizeCompact: "紧凑",
+        .notchSizeStandard: "标准",
+        .notchSizeSpacious: "宽阔",
+        .notchCollapseDelayLabel: "移出自动收起速度",
+        .notchDelayFast: "快速 (0.28秒)",
+        .notchDelayBalanced: "均衡 (0.45秒)",
+        .notchDelayRelaxed: "舒缓 (0.85秒)",
+        .notchShowCapturePulseToggle: "复制时在刘海显示动态预览脉冲",
+        .notchHideInFullScreenToggle: "全屏应用或观影时自动隐藏",
+        .notchExternalAutoHideDesc: "副屏收起为 3.5pt 贴顶微光条，下方菜单栏图标点击 100% 穿透不遮挡。",
+        .notchExternalBelowMenuBarDesc: "以圆角悬浮灵动岛形态停靠在菜单栏下方，完全避让顶部图标栏。",
+        .notchExternalBuiltInOnlyDesc: "仅在带物理刘海的 MacBook 内建屏幕显示，外接副屏保持完全纯净。",
+        .notchExternalTopEdgeDesc: "在所有显示器顶部居中展示经典胶囊形态。",
+        .notchTestExpandButton: "测试展开刘海架",
+        .notchSwitchDisplayModeMenu: "副屏显示策略",
+        .notchSwitchTriggerMenu: "展开触发方式",
+        .notchSwitchSizeMenu: "刘海架尺寸",
+        .notchPasteLatestPlainAction: "纯文本粘贴最新记录",
+        .notchClickToStashHint: "拖入或点击选取",
+        .notchQueueBarTitle: "连续粘贴队列",
+        .notchQueuePasteNext: "粘贴下一条",
+        .notchPeekHint: "点击粘贴",
+        .notchStyleSwitchedFormat: "刘海样式：%@",
+        .notchCycleStyleTooltip: "切换刘海架样式 (⌘S)",
+        .notchPausedIndicator: "已暂停",
+        .notchDropPanelPrompt: "收入 Klipra 刘海架"
     ]
 
     // MARK: - Traditional Chinese (繁體中文)
@@ -1864,7 +1951,36 @@ enum L10n {
         .notchTriggerClickOnly: "僅點擊 / 快速鍵",
         .notchDoubleClickPasteToggle: "雙擊收起態瀏海直接貼上最新一筆",
         .notchSwitchStyleMenu: "切換瀏海樣式",
-        .notchPasteLatestAction: "直接貼上最新一筆"
+        .notchPasteLatestAction: "直接貼上最新一筆",
+        .notchStyleTitanium: "鈦金屬",
+        .notchStyleCyberNeon: "賽博霓虹",
+        .notchShelfSizeLabel: "瀏海架尺寸",
+        .notchSizeCompact: "精簡",
+        .notchSizeStandard: "標準",
+        .notchSizeSpacious: "寬敞",
+        .notchCollapseDelayLabel: "移出自動收合速度",
+        .notchDelayFast: "快速 (0.28秒)",
+        .notchDelayBalanced: "均衡 (0.45秒)",
+        .notchDelayRelaxed: "舒緩 (0.85秒)",
+        .notchShowCapturePulseToggle: "複製時在瀏海顯示動態預覽脈衝",
+        .notchHideInFullScreenToggle: "全螢幕應用程式或觀影時自動隱藏",
+        .notchExternalAutoHideDesc: "副螢幕收合為 3.5pt 貼頂微光條，下方選單列圖示點擊 100% 穿透不遮擋。",
+        .notchExternalBelowMenuBarDesc: "以圓角懸浮靈動島形態停靠在選單列下方，完全避讓頂部圖示列。",
+        .notchExternalBuiltInOnlyDesc: "僅在具備實體瀏海的 MacBook 內建螢幕顯示，外接副螢幕保持純淨。",
+        .notchExternalTopEdgeDesc: "在所有顯示器頂部置中顯示經典膠囊形態。",
+        .notchTestExpandButton: "測試展開瀏海架",
+        .notchSwitchDisplayModeMenu: "副螢幕顯示策略",
+        .notchSwitchTriggerMenu: "展開觸發方式",
+        .notchSwitchSizeMenu: "瀏海架尺寸",
+        .notchPasteLatestPlainAction: "純文字貼上最新記錄",
+        .notchClickToStashHint: "拖入或點擊選取",
+        .notchQueueBarTitle: "連續貼上佇列",
+        .notchQueuePasteNext: "貼上下一筆",
+        .notchPeekHint: "點擊貼上",
+        .notchStyleSwitchedFormat: "瀏海樣式：%@",
+        .notchCycleStyleTooltip: "切換瀏海架樣式 (⌘S)",
+        .notchPausedIndicator: "已暫停",
+        .notchDropPanelPrompt: "收入 Klipra 瀏海架"
     ]
 
     // MARK: - Japanese (日本語)
@@ -2310,6 +2426,35 @@ enum L10n {
         .notchTriggerClickOnly: "クリック / ショートカットのみ",
         .notchDoubleClickPasteToggle: "折りたたみバーをダブルクリックで最新をペースト",
         .notchSwitchStyleMenu: "ノッチスタイル切替",
-        .notchPasteLatestAction: "最新クリップをペースト"
+        .notchPasteLatestAction: "最新クリップをペースト",
+        .notchStyleTitanium: "チタニウム",
+        .notchStyleCyberNeon: "サイバーネオン",
+        .notchShelfSizeLabel: "シェルフサイズ",
+        .notchSizeCompact: "コンパクト",
+        .notchSizeStandard: "標準",
+        .notchSizeSpacious: "ワイド",
+        .notchCollapseDelayLabel: "自動収納スピード",
+        .notchDelayFast: "速い (0.28秒)",
+        .notchDelayBalanced: "バランス (0.45秒)",
+        .notchDelayRelaxed: "ゆったり (0.85秒)",
+        .notchShowCapturePulseToggle: "コピー時にノッチでプレビューパルスを表示",
+        .notchHideInFullScreenToggle: "フルスクリーンアプリ・動画再生時は自動非表示",
+        .notchExternalAutoHideDesc: "外部画面では上端3.5ptのスリムバーになり、メニューバー操作を一切妨げません。",
+        .notchExternalBelowMenuBarDesc: "メニューバーの真下に角丸フロート表示され、アイコンと重なりません。",
+        .notchExternalBuiltInOnlyDesc: "物理ノッチのある内蔵MacBookディスプレイのみに表示します。",
+        .notchExternalTopEdgeDesc: "すべての接続ディスプレイの上端中央にクラシックピルを表示します。",
+        .notchTestExpandButton: "ノッチ展開をテスト",
+        .notchSwitchDisplayModeMenu: "外部ディスプレイ表示",
+        .notchSwitchTriggerMenu: "展開トリガー",
+        .notchSwitchSizeMenu: "シェルフサイズ",
+        .notchPasteLatestPlainAction: "最新をプレーンテキストでペースト",
+        .notchClickToStashHint: "ドロップ / クリックで保存",
+        .notchQueueBarTitle: "連続ペーストキュー",
+        .notchQueuePasteNext: "次をペースト",
+        .notchPeekHint: "クリックで貼付",
+        .notchStyleSwitchedFormat: "ノッチスタイル：%@",
+        .notchCycleStyleTooltip: "ノッチスタイル切替 (⌘S)",
+        .notchPausedIndicator: "一時停止中",
+        .notchDropPanelPrompt: "Klipra シェルフに追加"
     ]
 }

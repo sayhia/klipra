@@ -1051,28 +1051,228 @@ final class KlipraTests: XCTestCase {
     }
 
     func testNotchVisualStylesExternalDisplayAndTriggerSettingsBackwardsCompat() throws {
-        // Legacy settings JSON missing Notch style, external display mode, and trigger mode
+        // Legacy settings JSON missing Notch style, external display mode, trigger mode, size & delay
         let legacyJSON = #"{"notchShelfEnabled":true,"notchHoverToOpen":false}"#
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(decoded.notchVisualStyle, .obsidian)
         XCTAssertEqual(decoded.notchExternalDisplayMode, .autoHideEdge)
         XCTAssertEqual(decoded.notchTriggerMode, .clickOnly)
+        XCTAssertEqual(decoded.notchShelfSize, .standard)
+        XCTAssertEqual(decoded.notchCollapseDelay, .balanced)
         XCTAssertTrue(decoded.notchDoubleClickPastesLatest)
+        XCTAssertTrue(decoded.notchShowCapturePulse)
+        XCTAssertTrue(decoded.notchHideInFullScreen)
 
         // Round-trip all new Notch customization fields
         var custom = AppSettings()
-        custom.notchVisualStyle = .aurora
+        custom.notchVisualStyle = .cyberNeon
         custom.notchExternalDisplayMode = .belowMenuBar
         custom.notchTriggerMode = .hoverInstant
+        custom.notchShelfSize = .spacious
+        custom.notchCollapseDelay = .relaxed
         custom.notchDoubleClickPastesLatest = false
+        custom.notchShowCapturePulse = false
+        custom.notchHideInFullScreen = false
         let encoded = try JSONEncoder().encode(custom)
         let roundTrip = try JSONDecoder().decode(AppSettings.self, from: encoded)
-        XCTAssertEqual(roundTrip.notchVisualStyle, .aurora)
+        XCTAssertEqual(roundTrip.notchVisualStyle, .cyberNeon)
         XCTAssertEqual(roundTrip.notchExternalDisplayMode, .belowMenuBar)
         XCTAssertEqual(roundTrip.notchTriggerMode, .hoverInstant)
+        XCTAssertEqual(roundTrip.notchShelfSize, .spacious)
+        XCTAssertEqual(roundTrip.notchCollapseDelay, .relaxed)
         XCTAssertEqual(roundTrip.notchDoubleClickPastesLatest, false)
-        XCTAssertEqual(NotchVisualStyle.allCases.count, 4)
+        XCTAssertEqual(roundTrip.notchShowCapturePulse, false)
+        XCTAssertEqual(roundTrip.notchHideInFullScreen, false)
+        XCTAssertEqual(NotchVisualStyle.allCases.count, 6)
         XCTAssertEqual(NotchExternalDisplayMode.allCases.count, 4)
         XCTAssertEqual(NotchTriggerMode.allCases.count, 3)
+        XCTAssertEqual(NotchShelfSize.allCases.count, 3)
+        XCTAssertEqual(NotchCollapseDelay.allCases.count, 3)
+    }
+
+    func testNotchGeometryEngineExternalDisplayNeverBlocksMenuBar() {
+        let external4K = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: NSRect(x: 0, y: 0, width: 2560, height: 1415), // 25pt macOS menu bar
+            safeAreaTop: 0,
+            hardwareNotchWidth: 0
+        )
+
+        // 1. Default autoHideEdge collapsed -> ultra-slim 9pt interactive whisper bar
+        let whisperSolution = NotchGeometryEngine.solve(
+            screen: external4K,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertTrue(whisperSolution.isWhisperEdgeMode)
+        XCTAssertLessThanOrEqual(whisperSolution.interactiveTopHeight, 10)
+        XCTAssertLessThanOrEqual(whisperSolution.hotZoneRect.height, 16)
+        XCTAssertFalse(whisperSolution.isSuppressedForFullScreen)
+
+        // 2. autoHideEdge during capture pulse -> floats BELOW menu bar so icons stay untouched!
+        let pulseSolution = NotchGeometryEngine.solve(
+            screen: external4K,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: true,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertTrue(pulseSolution.isFloatingBelowMenuBar)
+        XCTAssertTrue(pulseSolution.usesFloatingLevel)
+        XCTAssertLessThan(pulseSolution.panelFrame.maxY, external4K.visibleFrame.maxY)
+
+        // 3. belowMenuBar expanded -> sits cleanly underneath visibleFrame.maxY
+        let belowSolution = NotchGeometryEngine.solve(
+            screen: external4K,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: true,
+                hasInlineQueueBar: true,
+                isHoveringPill: false,
+                externalDisplayMode: .belowMenuBar,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertTrue(belowSolution.isFloatingBelowMenuBar)
+        XCTAssertLessThan(belowSolution.panelFrame.maxY, external4K.visibleFrame.maxY)
+        XCTAssertGreaterThan(belowSolution.shellHeight, NotchShelfSize.standard.expandedBaseHeight + 50)
+    }
+
+    func testNotchGeometryEnginePortraitClampHardwareNotchAndFullScreenSuppression() {
+        // Portrait 720px narrow external screen with spacious shelf -> clamps safely within screen bounds
+        let portrait = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 720, height: 1280),
+            visibleFrame: NSRect(x: 0, y: 0, width: 720, height: 1255),
+            safeAreaTop: 0,
+            hardwareNotchWidth: 0
+        )
+        let clamped = NotchGeometryEngine.solve(
+            screen: portrait,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .spacious,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertLessThanOrEqual(clamped.shellWidth, portrait.frame.width - 36)
+        XCTAssertGreaterThanOrEqual(clamped.panelFrame.minX, portrait.frame.minX)
+        XCTAssertLessThanOrEqual(clamped.panelFrame.maxX, portrait.frame.maxX)
+
+        // MacBook Pro hardware notch screen uses measured physical camera notch width
+        let mbpNotch = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
+            safeAreaTop: 37,
+            hardwareNotchWidth: 204
+        )
+        let mbpCollapsed = NotchGeometryEngine.solve(
+            screen: mbpNotch,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertTrue(mbpCollapsed.hasHardwareNotch)
+        XCTAssertFalse(mbpCollapsed.isWhisperEdgeMode)
+        XCTAssertEqual(mbpCollapsed.hardwareNotchWidth, 204)
+        XCTAssertGreaterThanOrEqual(mbpCollapsed.shellWidth, 204 + 136)
+
+        // Full-screen video/app screen (visibleFrame == frame, no notch) -> auto-suppressed when collapsed
+        let fullScreen = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1920, height: 1080),
+            safeAreaTop: 0,
+            hardwareNotchWidth: 0
+        )
+        let suppressed = NotchGeometryEngine.solve(
+            screen: fullScreen,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertTrue(suppressed.isSuppressedForFullScreen)
+
+        // Explicitly triggered via hotkey overrides full-screen suppression
+        let forced = NotchGeometryEngine.solve(
+            screen: fullScreen,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: true
+            )
+        )
+        XCTAssertFalse(forced.isSuppressedForFullScreen)
+    }
+
+    func testNotchVisualStyleCyclingTabNavigationAndPaletteTokens() {
+        // Verify full cycle across all 6 visual styles returns to start
+        var cursor = NotchVisualStyle.obsidian
+        var visited: [NotchVisualStyle] = [cursor]
+        for _ in 0..<(NotchVisualStyle.allCases.count - 1) {
+            cursor = cursor.next
+            visited.append(cursor)
+        }
+        XCTAssertEqual(Set(visited), Set(NotchVisualStyle.allCases))
+        XCTAssertEqual(cursor.next, .obsidian)
+
+        // Verify NotchTab forward & backward cycling
+        XCTAssertEqual(NotchTab.recent.next, .visuals)
+        XCTAssertEqual(NotchTab.visuals.next, .pinned)
+        XCTAssertEqual(NotchTab.pinned.next, .recent)
+        XCTAssertEqual(NotchTab.recent.previous, .pinned)
+        XCTAssertEqual(NotchTab.pinned.previous, .visuals)
+
+        // Verify every style constructs a valid surface palette with positive rim line width
+        for style in NotchVisualStyle.allCases {
+            let palette = NotchStylePalette(style: style)
+            XCTAssertGreaterThan(palette.rimLineWidth, 0.9)
+            XCTAssertGreaterThan(palette.specularTopOpacity, 0.0)
+        }
     }
 }

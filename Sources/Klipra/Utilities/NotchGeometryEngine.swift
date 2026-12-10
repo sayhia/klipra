@@ -1,0 +1,210 @@
+import AppKit
+import Foundation
+
+/// Pure screen geometry snapshot used by `NotchGeometryEngine` so every multi-display
+/// placement, menu-bar collision avoidance, narrow-screen clamp, and full-screen rule
+/// is deterministic and unit-testable without requiring live physical monitors.
+struct NotchScreenMetrics: Equatable {
+    let frame: NSRect
+    let visibleFrame: NSRect
+    let safeAreaTop: CGFloat
+    /// Measured physical camera notch width when available from macOS auxiliary top areas.
+    let hardwareNotchWidth: CGFloat
+
+    var hasHardwareNotch: Bool { safeAreaTop > 0 }
+
+    /// Detects native macOS full-screen apps / video players where the menu bar is auto-hidden
+    /// on a non-notch display (or completely absent from `visibleFrame.maxY`).
+    var isLikelyFullScreen: Bool {
+        guard !hasHardwareNotch else { return false }
+        let topDelta = abs(frame.maxY - visibleFrame.maxY)
+        return topDelta < 1.0 && visibleFrame.height >= frame.height - 2.0
+    }
+
+    @MainActor
+    static func from(screen: NSScreen) -> NotchScreenMetrics {
+        let frame = screen.frame
+        let visibleFrame = screen.visibleFrame
+        let safeTop = screen.safeAreaInsets.top
+
+        let notchWidth: CGFloat
+        if safeTop > 0,
+           let leftArea = screen.auxiliaryTopLeftArea,
+           let rightArea = screen.auxiliaryTopRightArea,
+           leftArea.width > 0,
+           rightArea.width > 0 {
+            let computed = frame.width - leftArea.width - rightArea.width
+            notchWidth = min(max(computed, 148), 236)
+        } else {
+            notchWidth = safeTop > 0 ? 186 : 0
+        }
+
+        return NotchScreenMetrics(
+            frame: frame,
+            visibleFrame: visibleFrame,
+            safeAreaTop: safeTop,
+            hardwareNotchWidth: notchWidth
+        )
+    }
+}
+
+struct NotchLayoutRequest: Equatable {
+    let isExpanded: Bool
+    let isPulsing: Bool
+    let showSearchField: Bool
+    let hasInlineQueueBar: Bool
+    let isHoveringPill: Bool
+    let externalDisplayMode: NotchExternalDisplayMode
+    let shelfSize: NotchShelfSize
+    let hideInFullScreen: Bool
+    let forceShowInFullScreen: Bool
+}
+
+struct NotchLayoutSolution: Equatable {
+    let panelFrame: NSRect
+    let hotZoneRect: NSRect
+    let interactiveTopHeight: CGFloat
+    let shellWidth: CGFloat
+    let shellHeight: CGFloat
+    let notchBaseHeight: CGFloat
+    let hasHardwareNotch: Bool
+    let hardwareNotchWidth: CGFloat
+    let isFloatingBelowMenuBar: Bool
+    let isWhisperEdgeMode: Bool
+    let isSuppressedForFullScreen: Bool
+    let usesFloatingLevel: Bool
+}
+
+enum NotchGeometryEngine {
+    static func solve(screen: NotchScreenMetrics, request: NotchLayoutRequest) -> NotchLayoutSolution {
+        let hasNotch = screen.hasHardwareNotch
+        let baseHeight: CGFloat = hasNotch ? max(32, min(screen.safeAreaTop, 40)) : 32
+        let suppressedFullScreen = !request.isExpanded
+            && !request.forceShowInFullScreen
+            && request.hideInFullScreen
+            && screen.isLikelyFullScreen
+
+        // On external/secondary monitors:
+        // - `.belowMenuBar` always floats below `visibleFrame.maxY`.
+        // - `.autoHideEdge` uses the ultra-slim whisper top-bezel handle when idle, AND when
+        //   a capture pulse arrives while collapsed, floats the pulse BELOW the menu bar so
+        //   menu bar icons are NEVER blocked even for a single millisecond!
+        let floatPulseBelowMenuBar = !hasNotch
+            && !request.isExpanded
+            && request.isPulsing
+            && request.externalDisplayMode == .autoHideEdge
+
+        let isFloatingBelowMenuBar = (!hasNotch && request.externalDisplayMode == .belowMenuBar) || floatPulseBelowMenuBar
+        let isWhisperEdge = !hasNotch
+            && !request.isExpanded
+            && !request.isPulsing
+            && request.externalDisplayMode == .autoHideEdge
+
+        // Clamp expanded width cleanly for narrow or portrait external monitors (e.g. 720px / 900px)
+        let maxSafeShellWidth = max(460, screen.frame.width - 36)
+        let preferredExpandedShellWidth = min(request.shelfSize.preferredShellWidth, maxSafeShellWidth)
+
+        let searchExtra: CGFloat = request.showSearchField ? 38 : 0
+        let queueExtra: CGFloat = request.hasInlineQueueBar ? 32 : 0
+        let expandedShellHeight: CGFloat = request.shelfSize.expandedBaseHeight
+            + (hasNotch ? 2 : 0)
+            + searchExtra
+            + queueExtra
+
+        let shellWidth: CGFloat
+        let shellHeight: CGFloat
+        let panelWidth: CGFloat
+        let panelHeight: CGFloat
+        let interactiveTopHeight: CGFloat
+
+        if request.isExpanded {
+            shellWidth = preferredExpandedShellWidth
+            shellHeight = expandedShellHeight
+            panelWidth = min(screen.frame.width, shellWidth + 40)
+            panelHeight = shellHeight + 42
+            interactiveTopHeight = shellHeight + 12
+        } else if request.isPulsing {
+            let maxPulseWidth = min(hasNotch ? max(448, screen.hardwareNotchWidth + 244) : 376, maxSafeShellWidth)
+            shellWidth = maxPulseWidth
+            shellHeight = max(38, baseHeight + 4)
+            panelWidth = min(screen.frame.width, shellWidth + 36)
+            panelHeight = max(68, shellHeight + 28)
+            interactiveTopHeight = shellHeight + 10
+        } else if isWhisperEdge {
+            // Ultra-slim top-bezel whisper bar: 9pt interactive height so menu bar icons below are 100% untouched!
+            shellWidth = request.isHoveringPill ? 108 : 64
+            shellHeight = 14
+            panelWidth = 172
+            panelHeight = 26
+            interactiveTopHeight = 9
+        } else {
+            let notchAwareWidth = hasNotch ? max(312, screen.hardwareNotchWidth + 136) : 204
+            shellWidth = min(request.isHoveringPill ? notchAwareWidth + 16 : notchAwareWidth, maxSafeShellWidth)
+            shellHeight = request.isHoveringPill ? baseHeight + 3 : baseHeight
+            panelWidth = min(screen.frame.width, shellWidth + 56)
+            panelHeight = max(64, baseHeight + 28)
+            interactiveTopHeight = baseHeight + 8
+        }
+
+        let panelX = round(screen.frame.midX - panelWidth / 2)
+        let panelY: CGFloat
+        if isFloatingBelowMenuBar {
+            let menuBarBottom = min(screen.visibleFrame.maxY, screen.frame.maxY - 24)
+            panelY = round(menuBarBottom - panelHeight - 6)
+        } else {
+            panelY = round(screen.frame.maxY - panelHeight)
+        }
+        let panelFrame = NSRect(x: panelX, y: panelY, width: panelWidth, height: panelHeight)
+
+        // Compute hot zone for unified screen-coordinate hover & Fitts's Law corridor
+        let anchorMaxY: CGFloat = isFloatingBelowMenuBar
+            ? (min(screen.visibleFrame.maxY, screen.frame.maxY - 24) - 4)
+            : screen.frame.maxY
+
+        let hotZoneRect: NSRect
+        if request.isExpanded {
+            let hotW = min(screen.frame.width, shellWidth + 24)
+            let hotH = shellHeight + 18
+            hotZoneRect = NSRect(
+                x: round(screen.frame.midX - hotW / 2),
+                y: round(anchorMaxY - hotH),
+                width: hotW,
+                height: hotH + 10
+            )
+        } else if isWhisperEdge {
+            // Strictly topmost 10pt edge strip on external displays -> zero menu bar collisions
+            let hotW: CGFloat = 152
+            let edgeH: CGFloat = 10
+            hotZoneRect = NSRect(
+                x: round(screen.frame.midX - hotW / 2),
+                y: round(screen.frame.maxY - edgeH),
+                width: hotW,
+                height: edgeH + 6
+            )
+        } else {
+            let hotW = min(screen.frame.width, shellWidth + 20)
+            let hotH = shellHeight + 10
+            hotZoneRect = NSRect(
+                x: round(screen.frame.midX - hotW / 2),
+                y: round(anchorMaxY - hotH),
+                width: hotW,
+                height: hotH + 8
+            )
+        }
+
+        return NotchLayoutSolution(
+            panelFrame: panelFrame,
+            hotZoneRect: hotZoneRect,
+            interactiveTopHeight: interactiveTopHeight,
+            shellWidth: shellWidth,
+            shellHeight: shellHeight,
+            notchBaseHeight: baseHeight,
+            hasHardwareNotch: hasNotch,
+            hardwareNotchWidth: screen.hardwareNotchWidth,
+            isFloatingBelowMenuBar: isFloatingBelowMenuBar,
+            isWhisperEdgeMode: isWhisperEdge,
+            isSuppressedForFullScreen: suppressedFullScreen,
+            usesFloatingLevel: isFloatingBelowMenuBar
+        )
+    }
+}

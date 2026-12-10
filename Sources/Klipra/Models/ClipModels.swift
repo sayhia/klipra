@@ -472,6 +472,8 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
     case frostedGlass
     case aurora
     case minimal
+    case titanium
+    case cyberNeon
 
     var id: String { rawValue }
 
@@ -481,6 +483,8 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
         case .frostedGlass: return .notchStyleFrosted
         case .aurora: return .notchStyleAurora
         case .minimal: return .notchStyleMinimal
+        case .titanium: return .notchStyleTitanium
+        case .cyberNeon: return .notchStyleCyberNeon
         }
     }
 
@@ -490,6 +494,94 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
         case .frostedGlass: return "sparkles.rectangle.stack"
         case .aurora: return "wand.and.stars"
         case .minimal: return "circle.lefthalf.filled"
+        case .titanium: return "shield.lefthalf.filled"
+        case .cyberNeon: return "bolt.horizontal.fill"
+        }
+    }
+
+    var next: NotchVisualStyle {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .obsidian }
+        return all[(idx + 1) % all.count]
+    }
+}
+
+enum NotchShelfSize: String, Codable, CaseIterable, Identifiable {
+    case compact
+    case standard
+    case spacious
+
+    var id: String { rawValue }
+
+    var preferredShellWidth: CGFloat {
+        switch self {
+        case .compact: return 688
+        case .standard: return 788
+        case .spacious: return 884
+        }
+    }
+
+    var tileWidth: CGFloat {
+        switch self {
+        case .compact: return 114
+        case .standard: return 126
+        case .spacious: return 140
+        }
+    }
+
+    var tileHeight: CGFloat {
+        switch self {
+        case .compact: return 108
+        case .standard: return 118
+        case .spacious: return 128
+        }
+    }
+
+    var dropZoneWidth: CGFloat {
+        switch self {
+        case .compact: return 88
+        case .standard: return 98
+        case .spacious: return 108
+        }
+    }
+
+    var expandedBaseHeight: CGFloat {
+        switch self {
+        case .compact: return 208
+        case .standard: return 220
+        case .spacious: return 234
+        }
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .compact: return .notchSizeCompact
+        case .standard: return .notchSizeStandard
+        case .spacious: return .notchSizeSpacious
+        }
+    }
+}
+
+enum NotchCollapseDelay: String, Codable, CaseIterable, Identifiable {
+    case fast
+    case balanced
+    case relaxed
+
+    var id: String { rawValue }
+
+    var seconds: TimeInterval {
+        switch self {
+        case .fast: return 0.28
+        case .balanced: return 0.45
+        case .relaxed: return 0.85
+        }
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .fast: return .notchDelayFast
+        case .balanced: return .notchDelayBalanced
+        case .relaxed: return .notchDelayRelaxed
         }
     }
 }
@@ -508,6 +600,15 @@ enum NotchExternalDisplayMode: String, Codable, CaseIterable, Identifiable {
         case .belowMenuBar: return .notchExternalBelowMenuBar
         case .builtInOnly: return .notchExternalBuiltInOnly
         case .topEdgePill: return .notchExternalTopEdge
+        }
+    }
+
+    var descriptionL10nKey: L10nKey {
+        switch self {
+        case .autoHideEdge: return .notchExternalAutoHideDesc
+        case .belowMenuBar: return .notchExternalBelowMenuBarDesc
+        case .builtInOnly: return .notchExternalBuiltInOnlyDesc
+        case .topEdgePill: return .notchExternalTopEdgeDesc
         }
     }
 }
@@ -550,7 +651,11 @@ struct AppSettings: Codable, Equatable {
     var notchVisualStyle: NotchVisualStyle = .obsidian
     var notchExternalDisplayMode: NotchExternalDisplayMode = .autoHideEdge
     var notchTriggerMode: NotchTriggerMode = .hoverAndClick
+    var notchShelfSize: NotchShelfSize = .standard
+    var notchCollapseDelay: NotchCollapseDelay = .balanced
     var notchDoubleClickPastesLatest: Bool = true
+    var notchShowCapturePulse: Bool = true
+    var notchHideInFullScreen: Bool = true
     var autoOCREnabled: Bool = true
     var watchScreenshotsFolder: Bool = true
     var ignoreConcealedContent: Bool = true
@@ -591,7 +696,11 @@ struct AppSettings: Codable, Equatable {
         } else {
             notchTriggerMode = notchHoverToOpen ? .hoverAndClick : .clickOnly
         }
+        notchShelfSize = try container.decodeIfPresent(NotchShelfSize.self, forKey: .notchShelfSize) ?? defaults.notchShelfSize
+        notchCollapseDelay = try container.decodeIfPresent(NotchCollapseDelay.self, forKey: .notchCollapseDelay) ?? defaults.notchCollapseDelay
         notchDoubleClickPastesLatest = try container.decodeIfPresent(Bool.self, forKey: .notchDoubleClickPastesLatest) ?? defaults.notchDoubleClickPastesLatest
+        notchShowCapturePulse = try container.decodeIfPresent(Bool.self, forKey: .notchShowCapturePulse) ?? defaults.notchShowCapturePulse
+        notchHideInFullScreen = try container.decodeIfPresent(Bool.self, forKey: .notchHideInFullScreen) ?? defaults.notchHideInFullScreen
         autoOCREnabled = try container.decodeIfPresent(Bool.self, forKey: .autoOCREnabled) ?? defaults.autoOCREnabled
         watchScreenshotsFolder = try container.decodeIfPresent(Bool.self, forKey: .watchScreenshotsFolder) ?? defaults.watchScreenshotsFolder
         ignoreConcealedContent = try container.decodeIfPresent(Bool.self, forKey: .ignoreConcealedContent) ?? defaults.ignoreConcealedContent
