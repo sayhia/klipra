@@ -1,51 +1,199 @@
 import AppKit
 import SwiftUI
 
+private enum SettingsSection: String, CaseIterable, Identifiable {
+    case general
+    case notch
+    case shortcuts
+    case privacy
+    case ocrStorage
+    case insights
+
+    var id: String { rawValue }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .general: return .tabGeneral
+        case .notch: return .tabNotchShelf
+        case .shortcuts: return .tabShortcuts
+        case .privacy: return .tabPrivacy
+        case .ocrStorage: return .tabOCRStorage
+        case .insights: return .tabInsights
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .notch: return "menubar.dock.rectangle"
+        case .shortcuts: return "command"
+        case .privacy: return "hand.raised.fill"
+        case .ocrStorage: return "text.viewfinder"
+        case .insights: return "chart.bar.xaxis"
+        }
+    }
+
+    var iconColor: Color {
+        switch self {
+        case .general: return Color(hex: "#6366F1") ?? .indigo
+        case .notch: return Color(hex: "#8B5CF6") ?? .purple
+        case .shortcuts: return Color(hex: "#3B82F6") ?? .blue
+        case .privacy: return Color(hex: "#F59E0B") ?? .orange
+        case .ocrStorage: return Color(hex: "#10B981") ?? .green
+        case .insights: return Color(hex: "#EC4899") ?? .pink
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Namespace private var sidebarNamespace
+    @State private var selectedSection: SettingsSection = .general
+    @State private var hoveredSection: SettingsSection? = nil
     @State private var newIgnoredBundleID: String = ""
     @State private var accessibilityGranted: Bool = PasteService.hasAccessibilityPermission
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var diskUsageText: String = "—"
 
+    private var appVersionLabel: String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        return "v\(ver)"
+    }
+
     var body: some View {
-        TabView {
-            generalTab
-                .tabItem {
-                    Label(store.t(.tabGeneral), systemImage: "gearshape")
-                }
+        HStack(spacing: 0) {
+            settingsSidebar
+                .frame(width: 186)
+                .background(Color.primary.opacity(0.03))
 
-            notchTab
-                .tabItem {
-                    Label(store.t(.tabNotchShelf), systemImage: "menubar.dock.rectangle")
-                }
+            Divider().opacity(0.6)
 
-            shortcutsTab
-                .tabItem {
-                    Label(store.t(.tabShortcuts), systemImage: "keyboard")
+            Group {
+                switch selectedSection {
+                case .general:
+                    generalTab
+                case .notch:
+                    notchTab
+                case .shortcuts:
+                    shortcutsTab
+                case .privacy:
+                    privacyTab
+                case .ocrStorage:
+                    ocrAndStorageTab
+                case .insights:
+                    insightsTab
                 }
-
-            privacyTab
-                .tabItem {
-                    Label(store.t(.tabPrivacy), systemImage: "hand.raised.fill")
-                }
-
-            ocrAndStorageTab
-                .tabItem {
-                    Label(store.t(.tabOCRStorage), systemImage: "text.viewfinder")
-                }
-
-            insightsTab
-                .tabItem {
-                    Label(store.t(.tabInsights), systemImage: "chart.bar.xaxis")
-                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(18)
-        .frame(width: 570, height: 470)
+        .frame(width: 700, height: 520)
         .onAppear {
             accessibilityGranted = PasteService.hasAccessibilityPermission
             launchAtLogin = LaunchAtLoginService.isEnabled
             refreshDiskUsage()
+        }
+    }
+
+    private var settingsSidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // Subtle Brand Header
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(hex: "#6366F1") ?? .indigo,
+                                    Color(hex: "#A855F7") ?? .purple,
+                                    Color(hex: "#EC4899") ?? .pink
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    Image(systemName: "doc.on.clipboard.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 26, height: 26)
+                .shadow(color: (Color(hex: "#6366F1") ?? .indigo).opacity(0.28), radius: 4, y: 1.5)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(store.t(.appName))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    Text(appVersionLabel)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
+            ForEach(SettingsSection.allCases) { section in
+                let isSelected = selectedSection == section
+                let isHovered = hoveredSection == section
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                        selectedSection = section
+                    }
+                } label: {
+                    HStack(spacing: 9) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(section.iconColor.opacity(isSelected ? 1.0 : 0.16))
+                            Image(systemName: section.systemImage)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isSelected ? .white : section.iconColor)
+                        }
+                        .frame(width: 22, height: 22)
+
+                        Text(store.t(section.l10nKey))
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.80))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6.5)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.8)
+                                )
+                                .matchedGeometryEffect(id: "settingsSidebarSelection", in: sidebarNamespace)
+                        } else if isHovered {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredSection = hovering ? section : (hoveredSection == section ? nil : hoveredSection)
+                }
+                .padding(.horizontal, 8)
+            }
+
+            Spacer()
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(store.isPaused ? Color.orange : (Color(hex: "#10B981") ?? .green))
+                    .frame(width: 6, height: 6)
+                Text(store.tf(.clipsCountFormat, store.clips.count))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
         }
     }
 
@@ -377,42 +525,48 @@ struct SettingsView: View {
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .contentTransition(.numericText())
                 }
-                HStack(spacing: 8) {
-                    Button(store.t(.revealDataFolder)) {
-                        NSWorkspace.shared.open(store.storage.baseDirectory)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button(store.t(.revealDataFolder)) {
+                            NSWorkspace.shared.open(store.storage.baseDirectory)
+                        }
+                        Button(store.t(.exportBackup)) {
+                            store.presentExportBackupPanel()
+                        }
+                        Button(store.t(.importBackup)) {
+                            store.presentImportBackupPanel()
+                        }
+                        Spacer()
                     }
-                    Button(store.t(.exportBackup)) {
-                        store.presentExportBackupPanel()
+                    HStack(spacing: 8) {
+                        Button(store.t(.exportMarkdownReport)) {
+                            store.exportFilteredClipsAsMarkdown()
+                        }
+                        .disabled(store.clips.isEmpty)
+                        Button(store.t(.cleanOrphanCache)) {
+                            store.pruneOrphanedMediaFiles()
+                            refreshDiskUsage()
+                        }
+                        Button(store.t(.removeDuplicateClips)) {
+                            store.removeDuplicateClips()
+                            refreshDiskUsage()
+                        }
+                        .disabled(store.clips.count < 2)
+                        Spacer()
                     }
-                    Button(store.t(.importBackup)) {
-                        store.presentImportBackupPanel()
+                    HStack(spacing: 8) {
+                        Button(store.t(.clearUnpinned)) {
+                            store.clearHistory(keepPinned: true)
+                            refreshDiskUsage()
+                        }
+                        Button(store.t(.clearAll), role: .destructive) {
+                            store.clearHistory(keepPinned: false)
+                            refreshDiskUsage()
+                        }
+                        Spacer()
                     }
-                    Button(store.t(.exportMarkdownReport)) {
-                        store.exportFilteredClipsAsMarkdown()
-                    }
-                    .disabled(store.clips.isEmpty)
-                    Spacer()
                 }
-                HStack {
-                    Button(store.t(.cleanOrphanCache)) {
-                        store.pruneOrphanedMediaFiles()
-                        refreshDiskUsage()
-                    }
-                    Button(store.t(.removeDuplicateClips)) {
-                        store.removeDuplicateClips()
-                        refreshDiskUsage()
-                    }
-                    .disabled(store.clips.count < 2)
-                    Spacer()
-                    Button(store.t(.clearUnpinned)) {
-                        store.clearHistory(keepPinned: true)
-                        refreshDiskUsage()
-                    }
-                    Button(store.t(.clearAll), role: .destructive) {
-                        store.clearHistory(keepPinned: false)
-                        refreshDiskUsage()
-                    }
-                }
+                .padding(.vertical, 2)
             }
         }
         .formStyle(.grouped)
