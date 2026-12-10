@@ -1412,15 +1412,15 @@ final class KlipraTests: XCTestCase {
         let bentoGrid = solve(.bentoGrid)
 
         // On a hardware-notch MacBook (safeAreaTop == 37), Mini Strip reserves the full 37pt
-        // camera notch clearance above its 56pt pill strip so center pills are NEVER occluded!
+        // split-wing notch header above its sleek 66pt floating Dock ribbon so pills are NEVER occluded!
         let miniClearance = NotchGeometryEngine.expandedTopNotchClearance(
             hasHardwareNotch: true,
             notchBaseHeight: 37,
             mode: .miniStrip
         )
         XCTAssertGreaterThanOrEqual(miniClearance, 37)
-        XCTAssertGreaterThanOrEqual(miniStrip.shellHeight - miniClearance, 54)
-        XCTAssertLessThan(miniStrip.shellHeight, 100)
+        XCTAssertGreaterThanOrEqual(miniStrip.shellHeight - miniClearance, 60)
+        XCTAssertLessThanOrEqual(miniStrip.shellHeight, 110)
 
         // On an external non-notched monitor (safeAreaTop == 0), Mini Strip stays ultra-slim (< 80pt)
         let externalDisplay = NotchScreenMetrics(
@@ -1467,9 +1467,9 @@ final class KlipraTests: XCTestCase {
             )
         }
 
-        // Command Pod is narrow (< 460pt wide) and tall (> 300pt tall)
-        XCTAssertLessThan(commandPod.shellWidth, 460)
-        XCTAssertGreaterThan(commandPod.shellHeight, 300)
+        // Command Pod has Spotlight proportions (< 540pt wide, > 340pt tall)
+        XCTAssertLessThan(commandPod.shellWidth, 540)
+        XCTAssertGreaterThan(commandPod.shellHeight, 340)
         // Bento Grid is medium width and taller than Visual Deck carousel
         XCTAssertGreaterThan(bentoGrid.shellWidth, commandPod.shellWidth)
         XCTAssertLessThan(bentoGrid.shellWidth, carousel.shellWidth)

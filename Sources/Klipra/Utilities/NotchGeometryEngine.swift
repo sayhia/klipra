@@ -133,9 +133,12 @@ enum NotchGeometryEngine {
         guard hasHardwareNotch else { return 0 }
         switch mode {
         case .miniStrip:
-            // Reserve full hardware notch bezel height above a crisp 56pt pill strip (base is 68pt)
-            return notchBaseHeight - 12
-        case .carousel, .commandList, .bentoGrid:
+            // Split-wing header inside top `notchBaseHeight` + sleek 66pt full-width dock ribbon below (base is 74pt)
+            return max(20, notchBaseHeight - 8)
+        case .commandList:
+            // Split-wing header lives inside top `notchBaseHeight` (replaces 32pt non-notch header cleanly)
+            return max(8, notchBaseHeight - 24)
+        case .carousel, .bentoGrid:
             return max(24, notchBaseHeight - 4)
         }
     }

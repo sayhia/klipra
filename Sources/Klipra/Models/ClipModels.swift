@@ -478,8 +478,8 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
     var preferredWidth: CGFloat {
         switch self {
         case .carousel: return 788
-        case .commandList: return 436
-        case .miniStrip: return 660
+        case .commandList: return 520
+        case .miniStrip: return 700
         case .bentoGrid: return 588
         }
     }
@@ -487,8 +487,8 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
     var baseExpandedHeight: CGFloat {
         switch self {
         case .carousel: return 220
-        case .commandList: return 318
-        case .miniStrip: return 68
+        case .commandList: return 358
+        case .miniStrip: return 74
         case .bentoGrid: return 288
         }
     }
