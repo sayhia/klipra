@@ -398,59 +398,7 @@ struct QuickPasteTimelineView: View {
                 .help(store.t(.filterByApp))
 
                 // Paste Queue Recording Mode Toggle
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.toggleQueueRecording()
-                } label: {
-                    HStack(spacing: 4) {
-                        if store.isQueueRecording {
-                            Circle()
-                                .fill(Color.red)
-                                .frame(width: 6, height: 6)
-                        } else {
-                            Image(systemName: "list.number")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        if store.isQueueRecording || !store.pasteQueueIDs.isEmpty {
-                            Text(store.isQueueRecording
-                                 ? (store.pasteQueueIDs.isEmpty ? store.t(.queueRecordingBadge) : "\(store.pasteQueueIDs.count)")
-                                 : "\(store.pasteQueueIDs.count)")
-                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                .contentTransition(.numericText())
-                        }
-                    }
-                    .foregroundStyle(
-                        store.isQueueRecording
-                            ? .red
-                            : (!store.pasteQueueIDs.isEmpty ? (Color(hex: "#10B981") ?? .green) : .primary)
-                    )
-                    .padding(.horizontal, (store.isQueueRecording || !store.pasteQueueIDs.isEmpty) ? 8 : 0)
-                    .frame(minWidth: 28, minHeight: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(store.isQueueRecording
-                                ? Color.red.opacity(isHoveringQueueToggle ? 0.22 : 0.14)
-                                : (!store.pasteQueueIDs.isEmpty
-                                    ? (Color(hex: "#10B981") ?? .green).opacity(isHoveringQueueToggle ? 0.24 : 0.16)
-                                    : Color.primary.opacity(isHoveringQueueToggle ? 0.13 : 0.06)))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                store.isQueueRecording
-                                    ? Color.red.opacity(0.35)
-                                    : (!store.pasteQueueIDs.isEmpty
-                                        ? (Color(hex: "#10B981") ?? .green).opacity(0.32)
-                                        : Color.primary.opacity(isHoveringQueueToggle ? 0.16 : 0)),
-                                lineWidth: 0.8
-                            )
-                    )
-                    .scaleEffect(isHoveringQueueToggle ? 1.05 : 1.0)
-                    .animation(.spring(response: 0.2, dampingFraction: 0.76), value: isHoveringQueueToggle)
-                }
-                .buttonStyle(.plain)
-                .onHover { isHoveringQueueToggle = $0 }
-                .help(store.t(.queueRecordTooltip))
+                queueRecordingToolbarButton
 
                 // New Snippet Button (⌘N)
                 Button {
@@ -566,6 +514,76 @@ struct QuickPasteTimelineView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
+    }
+
+    private var queueRecordingToolbarButton: some View {
+        let isRecording = store.isQueueRecording
+        let hasItems = !store.pasteQueueIDs.isEmpty
+        let emerald = Color(hex: "#10B981") ?? .green
+        let fgColor: Color = isRecording ? .red : (hasItems ? emerald : .primary)
+        let fillColor: Color = {
+            if isRecording {
+                return Color.red.opacity(isHoveringQueueToggle ? 0.22 : 0.14)
+            } else if hasItems {
+                return emerald.opacity(isHoveringQueueToggle ? 0.24 : 0.16)
+            } else {
+                return Color.primary.opacity(isHoveringQueueToggle ? 0.13 : 0.06)
+            }
+        }()
+        let borderColor: Color = {
+            if isRecording {
+                return Color.red.opacity(0.35)
+            } else if hasItems {
+                return emerald.opacity(0.32)
+            } else {
+                return Color.primary.opacity(isHoveringQueueToggle ? 0.16 : 0.0)
+            }
+        }()
+        let badgeLabel: String? = {
+            if isRecording {
+                return hasItems ? "\(store.pasteQueueIDs.count)" : store.t(.queueRecordingBadge)
+            } else if hasItems {
+                return "\(store.pasteQueueIDs.count)"
+            }
+            return nil
+        }()
+
+        return Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            store.toggleQueueRecording()
+        } label: {
+            HStack(spacing: 4) {
+                if isRecording {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 6, height: 6)
+                } else {
+                    Image(systemName: "list.number")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                if let badgeLabel {
+                    Text(badgeLabel)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .contentTransition(.numericText())
+                }
+            }
+            .foregroundStyle(fgColor)
+            .padding(.horizontal, badgeLabel != nil ? 8 : 0)
+            .frame(minWidth: 28, minHeight: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(fillColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 0.8)
+            )
+            .scaleEffect(isHoveringQueueToggle ? 1.05 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.76), value: isHoveringQueueToggle)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHoveringQueueToggle = $0 }
+        .help(store.t(.queueRecordTooltip))
     }
 
     private func appendSearchToken(_ token: String) {
