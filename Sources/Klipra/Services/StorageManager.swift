@@ -129,6 +129,7 @@ final class StorageManager {
     }
 
     func saveCollections(_ collections: [ClipCollection]) {
+        ensureDirectories()
         guard let data = try? encoder.encode(collections) else { return }
         try? data.write(to: collectionsFileURL, options: [.atomic])
     }
@@ -144,6 +145,7 @@ final class StorageManager {
     }
 
     func saveSettings(_ settings: AppSettings) {
+        ensureDirectories()
         guard let data = try? encoder.encode(settings) else { return }
         try? data.write(to: settingsFileURL, options: [.atomic])
     }

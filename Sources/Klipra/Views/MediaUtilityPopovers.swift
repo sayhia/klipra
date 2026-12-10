@@ -78,6 +78,17 @@ struct QRCodePopoverView: View {
                         .resizable()
                         .scaledToFit()
                         .padding(18)
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 32, weight: .light))
+                            .foregroundStyle(.gray.opacity(0.6))
+                        Text(store.t(.toastTransformFailed))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.gray)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(20)
                 }
 
                 ScannerReticleOverlay()
@@ -95,6 +106,9 @@ struct QRCodePopoverView: View {
                 }
             }
             .onChange(of: correctionLevel) { _, _ in
+                refreshQRCode()
+            }
+            .onChange(of: content) { _, _ in
                 refreshQRCode()
             }
 
@@ -135,7 +149,7 @@ struct QRCodePopoverView: View {
             // Action Buttons: Copy QR Image + Save PNG
             HStack(spacing: 8) {
                 Button {
-                    store.copyQRCodeImage(from: content)
+                    store.copyQRCodeImage(from: content, correctionLevel: correctionLevel)
                     triggerImageFeedback()
                 } label: {
                     HStack(spacing: 5) {
@@ -153,9 +167,11 @@ struct QRCodePopoverView: View {
                     .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+                .disabled(cachedQRImage == nil)
+                .opacity(cachedQRImage == nil ? 0.45 : 1.0)
 
                 Button {
-                    store.saveQRCodeImage(from: content, suggestedName: item.displayTitle)
+                    store.saveQRCodeImage(from: content, suggestedName: item.displayTitle, correctionLevel: correctionLevel)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "square.and.arrow.down")
@@ -171,6 +187,8 @@ struct QRCodePopoverView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .disabled(cachedQRImage == nil)
+                .opacity(cachedQRImage == nil ? 0.45 : 1.0)
             }
         }
         .padding(16)
@@ -239,9 +257,10 @@ struct DataURIPopoverView: View {
     @Namespace private var formatNamespace
     @State private var selectedFormat: DataURIFormat = .dataURI
     @State private var copiedFeedback = false
+    @State private var cachedPayload: DataURIPayload? = nil
 
     private var payload: DataURIPayload? {
-        store.dataURIPayload(for: item)
+        cachedPayload
     }
 
     var body: some View {
@@ -317,7 +336,7 @@ struct DataURIPopoverView: View {
 
             // Monospaced Preview Box
             if let payload {
-                let outputCount = payload.formatted(as: selectedFormat, title: item.displayTitle).count
+                let outputCount = payload.formattedCharacterCount(for: selectedFormat, title: item.displayTitle)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(payload.previewSnippet(for: selectedFormat, title: item.displayTitle, maxLength: 195))
                         .font(.system(size: 11, design: .monospaced))
@@ -377,5 +396,11 @@ struct DataURIPopoverView: View {
         .frame(width: 344)
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: selectedFormat)
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: copiedFeedback)
+        .onAppear {
+            cachedPayload = store.dataURIPayload(for: item)
+        }
+        .onChange(of: item.id) { _, _ in
+            cachedPayload = store.dataURIPayload(for: item)
+        }
     }
 }

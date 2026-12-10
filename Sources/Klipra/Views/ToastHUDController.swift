@@ -107,13 +107,20 @@ final class ToastHUDController: NSObject {
             return NSRect(x: 200, y: 80, width: 480, height: 68)
         }
 
-        let width: CGFloat = 480
+        let width: CGFloat = min(480, max(280, visibleFrame.width - 32))
         let height: CGFloat = 68
         let x = visibleFrame.midX - width / 2
 
-        let timelineVisible = NSApp.windows.contains { $0 is QuickPastePanel && $0.isVisible }
-        let yOffset: CGFloat = timelineVisible ? 380 : 38
-        let y = min(visibleFrame.minY + yOffset, visibleFrame.maxY - height - 24)
+        let timelineOnSameScreen = NSApp.windows.first { win in
+            win is QuickPastePanel && win.isVisible && win.frame.intersects(visibleFrame)
+        }
+        let targetY: CGFloat
+        if let timeline = timelineOnSameScreen {
+            targetY = timeline.frame.maxY + 14
+        } else {
+            targetY = visibleFrame.minY + 38
+        }
+        let y = min(targetY, visibleFrame.maxY - height - 24)
         return NSRect(x: x, y: y, width: width, height: height)
     }
 }

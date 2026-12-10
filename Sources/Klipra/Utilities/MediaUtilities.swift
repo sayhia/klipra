@@ -46,12 +46,16 @@ struct DataURIPayload: Equatable {
         ByteCountFormatter.string(fromByteCount: Int64(originalByteCount), countStyle: .file)
     }
 
-    func formatted(as format: DataURIFormat, title: String) -> String {
+    private func normalizedAlt(for title: String) -> String {
         let safeAlt = title
             .replacingOccurrences(of: "\"", with: "")
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let alt = safeAlt.isEmpty ? "image" : safeAlt
+        return safeAlt.isEmpty ? "image" : safeAlt
+    }
+
+    func formatted(as format: DataURIFormat, title: String) -> String {
+        let alt = normalizedAlt(for: title)
 
         switch format {
         case .dataURI:
@@ -67,14 +71,65 @@ struct DataURIPayload: Equatable {
         }
     }
 
-    /// Compact preview snippet so huge Base64 strings render instantaneously in SwiftUI.
+    /// Computes exact formatted character count in O(1) without allocating multi-MB strings.
+    func formattedCharacterCount(for format: DataURIFormat, title: String) -> Int {
+        let dataURILength = 5 + mimeType.count + 8 + rawBase64.count // "data:" + mime + ";base64," + base64
+        let alt = normalizedAlt(for: title)
+        switch format {
+        case .dataURI:
+            return dataURILength
+        case .htmlImg:
+            return 10 + dataURILength + 7 + alt.count + 4 // <img src=" + uri + " alt=" + alt + " />
+        case .cssURL:
+            return 23 + dataURILength + 3 // background-image: url(" + uri + ");
+        case .markdown:
+            return 2 + alt.count + 2 + dataURILength + 1 // ![ + alt + ]( + uri + )
+        case .rawBase64:
+            return rawBase64.count
+        }
+    }
+
+    /// Compact preview snippet computed without materializing huge Base64 strings.
     func previewSnippet(for format: DataURIFormat, title: String, maxLength: Int = 180) -> String {
-        let full = formatted(as: format, title: title)
-        guard full.count > maxLength else { return full }
-        let headCount = Int(Double(maxLength) * 0.72)
-        let tailCount = maxLength - headCount - 5
-        let head = full.prefix(headCount)
-        let tail = full.suffix(max(10, tailCount))
+        let total = formattedCharacterCount(for: format, title: title)
+        guard total > maxLength else {
+            return formatted(as: format, title: title)
+        }
+
+        let alt = normalizedAlt(for: title)
+        let prefix: String
+        let suffix: String
+        switch format {
+        case .dataURI:
+            prefix = "data:\(mimeType);base64,"
+            suffix = ""
+        case .htmlImg:
+            prefix = "<img src=\"data:\(mimeType);base64,"
+            suffix = "\" alt=\"\(alt)\" />"
+        case .cssURL:
+            prefix = "background-image: url(\"data:\(mimeType);base64,"
+            suffix = "\");"
+        case .markdown:
+            prefix = "![\(alt)](data:\(mimeType);base64,"
+            suffix = ")"
+        case .rawBase64:
+            prefix = ""
+            suffix = ""
+        }
+
+        let headBudget = max(16, Int(Double(maxLength) * 0.72))
+        let tailBudget = max(12, maxLength - headBudget - 5)
+
+        let headBase64Count = max(0, headBudget - prefix.count)
+        let head = prefix.count >= headBudget
+            ? String(prefix.prefix(headBudget))
+            : prefix + String(rawBase64.prefix(headBase64Count))
+
+        let tailBase64Count = max(0, tailBudget - suffix.count)
+        let tail = suffix.count >= tailBudget
+            ? String(suffix.suffix(tailBudget))
+            : String(rawBase64.suffix(tailBase64Count)) + suffix
+
         return "\(head) ... \(tail)"
     }
 }
@@ -123,8 +178,16 @@ enum MediaUtilities {
     }
 
     /// Generates a high-resolution white-padded QR PNG ready for clipboard copy or saving to disk.
-    static func generateExportableQRCodePNG(from string: String, pixelSize: Int = 640) -> Data? {
-        guard let qr = generateQRCode(from: string, dimension: CGFloat(pixelSize - 96)) else {
+    static func generateExportableQRCodePNG(
+        from string: String,
+        pixelSize: Int = 640,
+        correctionLevel: String = "M"
+    ) -> Data? {
+        guard let qr = generateQRCode(
+            from: string,
+            dimension: CGFloat(pixelSize - 96),
+            correctionLevel: correctionLevel
+        ) else {
             return nil
         }
         let colorSpace = CGColorSpaceCreateDeviceRGB()

@@ -27,6 +27,7 @@ private enum MenuBarTab: String, CaseIterable, Identifiable {
 
 struct MenuBarPopoverView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.dismiss) private var dismiss
     let onOpenTimeline: () -> Void
     let onToggleNotch: () -> Void
     let onOpenSettings: () -> Void
@@ -34,6 +35,7 @@ struct MenuBarPopoverView: View {
     @Namespace private var tabNamespace
     @State private var quickSearch: String = ""
     @State private var activeTab: MenuBarTab = .recent
+    @State private var confirmingClearUnpinned: Bool = false
 
     private func tabCount(for tab: MenuBarTab) -> Int {
         switch tab {
@@ -273,6 +275,7 @@ struct MenuBarPopoverView: View {
                     Spacer()
                     if !store.pasteQueueIDs.isEmpty {
                         Button(store.t(.pasteNextQueue)) {
+                            dismiss()
                             store.pasteNextFromQueue()
                         }
                         .buttonStyle(.borderedProminent)
@@ -317,6 +320,7 @@ struct MenuBarPopoverView: View {
                                 slotNumber: activeTab == .recent && quickSearch.isEmpty && index < 9 ? index + 1 : nil,
                                 onSelect: {
                                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    dismiss()
                                     store.pasteClip(item)
                                 },
                                 onPreview: {
@@ -346,13 +350,29 @@ struct MenuBarPopoverView: View {
                 Spacer()
 
                 Button {
-                    store.clearHistory(keepPinned: true)
+                    if confirmingClearUnpinned {
+                        confirmingClearUnpinned = false
+                        store.clearHistory(keepPinned: true)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            confirmingClearUnpinned = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                confirmingClearUnpinned = false
+                            }
+                        }
+                    }
                 } label: {
-                    Label(store.t(.clearUnpinned), systemImage: "trash")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                    Label(
+                        confirmingClearUnpinned ? "\(store.t(.clearUnpinned))?" : store.t(.clearUnpinned),
+                        systemImage: confirmingClearUnpinned ? "exclamationmark.triangle.fill" : "trash"
+                    )
+                    .font(.system(size: 11.5, weight: confirmingClearUnpinned ? .semibold : .regular))
+                    .foregroundStyle(confirmingClearUnpinned ? .orange : .secondary)
                 }
                 .buttonStyle(.plain)
+                .disabled(store.clips.allSatisfy(\.isPinned))
 
                 Spacer()
 

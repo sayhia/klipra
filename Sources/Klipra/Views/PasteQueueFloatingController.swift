@@ -19,6 +19,7 @@ final class PasteQueueFloatingController: NSObject {
     private let onOpenTimeline: () -> Void
     private var panel: PasteQueueFloatingPanel?
     private var hasPositionedOnce = false
+    private var visibilityToken: Int = 0
     private var cancellables: Set<AnyCancellable> = []
 
     init(store: ClipboardStore, onOpenTimeline: @escaping () -> Void) {
@@ -57,6 +58,7 @@ final class PasteQueueFloatingController: NSObject {
     private func syncVisibilityAndSize(hasItems: Bool, isRecording: Bool, isCompact: Bool, itemCount: Int, tapActive: Bool) {
         let shouldShow = hasItems || isRecording
         if shouldShow {
+            visibilityToken += 1
             let panel = ensurePanel()
             let targetHeight = computeHeight(isCompact: isCompact, itemCount: itemCount, tapActive: tapActive)
             resizePanelKeepingTopRight(panel, width: 312, height: targetHeight)
@@ -73,6 +75,8 @@ final class PasteQueueFloatingController: NSObject {
                     panel.animator().setFrame(finalFrame, display: true)
                     panel.animator().alphaValue = 1
                 }
+            } else {
+                panel.alphaValue = 1
             }
         } else {
             hide()
@@ -93,13 +97,16 @@ final class PasteQueueFloatingController: NSObject {
     }
 
     private func hide() {
+        visibilityToken += 1
+        let expectedToken = visibilityToken
         guard let panel, panel.isVisible else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.store.pasteQueueIDs.isEmpty && !self.store.isQueueRecording else { return }
+                guard let self, self.visibilityToken == expectedToken,
+                      self.store.pasteQueueIDs.isEmpty && !self.store.isQueueRecording else { return }
                 self.panel?.orderOut(nil)
             }
         })
@@ -137,7 +144,10 @@ final class PasteQueueFloatingController: NSObject {
 
     private func resizePanelKeepingTopRight(_ panel: NSPanel, width: CGFloat, height: CGFloat) {
         if !hasPositionedOnce {
-            let screen = NSScreen.main ?? NSScreen.screens.first
+            let mouseLoc = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
             if let vf = screen?.visibleFrame {
                 let x = vf.maxX - width - 22
                 let y = vf.maxY - height - 56

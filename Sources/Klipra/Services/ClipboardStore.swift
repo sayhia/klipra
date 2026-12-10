@@ -472,25 +472,26 @@ final class ClipboardStore: ObservableObject {
         showToast(tf(.toastDataURICopied, t(format.l10nKey), payload.formattedByteSize))
     }
 
-    func copyQRCodeImage(from content: String) {
-        guard let pngData = MediaUtilities.generateExportableQRCodePNG(from: content),
+    func copyQRCodeImage(from content: String, correctionLevel: String = "M") {
+        guard let pngData = MediaUtilities.generateExportableQRCodePNG(
+            from: content,
+            correctionLevel: correctionLevel
+        ),
               let image = NSImage(data: pngData) else { return }
         monitor.suppressNextCapture(for: 0.9)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([image])
+        PasteService.copyRawImage(image, pngData: pngData)
         monitor.suppressNextCapture(for: 0.9)
         showToast(t(.qrCopiedToast))
     }
 
-    func saveQRCodeImage(from content: String, suggestedName: String) {
-        guard let pngData = MediaUtilities.generateExportableQRCodePNG(from: content) else { return }
-        let safeBase = suggestedName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .prefix(40)
+    func saveQRCodeImage(from content: String, suggestedName: String, correctionLevel: String = "M") {
+        guard let pngData = MediaUtilities.generateExportableQRCodePNG(
+            from: content,
+            correctionLevel: correctionLevel
+        ) else { return }
+        let safeBase = Self.sanitizedExportFilename(suggestedName, maxLength: 40)
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(safeBase.isEmpty ? "Klipra" : String(safeBase))-QR.png"
+        panel.nameFieldStringValue = "\(safeBase)-QR.png"
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let dest = panel.url {
@@ -798,6 +799,7 @@ final class ClipboardStore: ObservableObject {
         if settings.directPasteEnabled && PasteService.hasAccessibilityPermission {
             suppressQueueAdvanceUntil = Date().addingTimeInterval(0.65)
             if let prevApp = previouslyActiveApp,
+               !prevApp.isTerminated,
                prevApp.bundleIdentifier != Bundle.main.bundleIdentifier,
                !prevApp.isActive {
                 prevApp.activate(options: [])
@@ -828,6 +830,7 @@ final class ClipboardStore: ObservableObject {
         if settings.directPasteEnabled && PasteService.hasAccessibilityPermission {
             suppressQueueAdvanceUntil = Date().addingTimeInterval(0.65)
             if let prevApp = previouslyActiveApp,
+               !prevApp.isTerminated,
                prevApp.bundleIdentifier != Bundle.main.bundleIdentifier,
                !prevApp.isActive {
                 prevApp.activate(options: [])
@@ -856,8 +859,9 @@ final class ClipboardStore: ObservableObject {
         let sourceURL = storage.imageURL(for: filename)
         guard FileManager.default.fileExists(atPath: sourceURL.path) else { return }
 
+        let sanitizedBase = Self.sanitizedExportFilename(item.displayTitle, strippingExtension: "png")
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(item.displayTitle).png"
+        panel.nameFieldStringValue = "\(sanitizedBase).png"
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
 
@@ -1030,9 +1034,7 @@ final class ClipboardStore: ObservableObject {
               let img = storage.loadImage(filename: filename),
               let scaled = MediaUtilities.resizedImage(img, scale: scale) else { return }
         monitor.suppressNextCapture(for: 0.9)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([scaled])
+        PasteService.copyRawImage(scaled)
         monitor.suppressNextCapture(for: 0.9)
         showToast(tf(.toastCopied1xImage, Int(scaled.size.width), Int(scaled.size.height)))
     }
@@ -1043,10 +1045,7 @@ final class ClipboardStore: ObservableObject {
               let jpeg = MediaUtilities.jpegData(from: img, quality: quality),
               let jpegImage = NSImage(data: jpeg) else { return }
         monitor.suppressNextCapture(for: 0.9)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setData(jpeg, forType: NSPasteboard.PasteboardType("public.jpeg"))
-        pb.writeObjects([jpegImage])
+        PasteService.copyRawImage(jpegImage, jpegData: jpeg)
         monitor.suppressNextCapture(for: 0.9)
         let sizeStr = ByteCountFormatter.string(fromByteCount: Int64(jpeg.count), countStyle: .file)
         showToast(tf(.toastCopiedJPEGImage, sizeStr))
@@ -1057,9 +1056,7 @@ final class ClipboardStore: ObservableObject {
               let img = storage.loadImage(filename: filename),
               let rotated = MediaUtilities.rotatedImage90Clockwise(img) else { return }
         monitor.suppressNextCapture(for: 0.9)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([rotated])
+        PasteService.copyRawImage(rotated)
         monitor.suppressNextCapture(for: 0.9)
         showToast(tf(.toastCopiedRotatedImage, Int(rotated.size.width), Int(rotated.size.height)))
     }
@@ -1069,9 +1066,7 @@ final class ClipboardStore: ObservableObject {
               let img = storage.loadImage(filename: filename),
               let gray = MediaUtilities.grayscaleImage(img) else { return }
         monitor.suppressNextCapture(for: 0.9)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([gray])
+        PasteService.copyRawImage(gray)
         monitor.suppressNextCapture(for: 0.9)
         showToast(t(.toastCopiedGrayscaleImage))
     }
@@ -1081,9 +1076,7 @@ final class ClipboardStore: ObservableObject {
               let img = storage.loadImage(filename: filename),
               let flipped = MediaUtilities.flippedImage(img, horizontal: horizontal) else { return }
         monitor.suppressNextCapture(for: 0.9)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([flipped])
+        PasteService.copyRawImage(flipped)
         monitor.suppressNextCapture(for: 0.9)
         showToast(t(.toastCopiedFlippedImage))
     }
@@ -1389,6 +1382,7 @@ final class ClipboardStore: ObservableObject {
         }
         let wasQueueHead = pasteQueueIDs.first == item.id
         pasteQueueIDs.removeAll { $0 == item.id }
+        multiSelectedClipIDs.removeAll { $0 == item.id }
         if wasQueueHead {
             primePasteboardWithQueueHead()
         }
@@ -1518,12 +1512,30 @@ final class ClipboardStore: ObservableObject {
         }
         guard !pieces.isEmpty else { return false }
         let merged = pieces.joined(separator: "\n")
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(merged, forType: .string)
-        monitor.suppressNextCapture()
+        monitor.suppressNextCapture(for: 0.9)
+        PasteService.copyRawString(merged)
+        monitor.suppressNextCapture(for: 0.9)
         showToast(tf(.toastQueueMergedCopied, items.count))
         return true
+    }
+
+    static func sanitizedExportFilename(_ raw: String, strippingExtension: String? = nil, maxLength: Int = 48) -> String {
+        var cleaned = raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\\", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ext = strippingExtension, !ext.isEmpty {
+            let suffix = ".\(ext.lowercased())"
+            if cleaned.lowercased().hasSuffix(suffix) {
+                cleaned = String(cleaned.dropLast(suffix.count))
+            }
+        }
+        cleaned = String(cleaned.prefix(maxLength)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return cleaned.isEmpty ? "Klipra" : cleaned
     }
 
     func exportSingleClipToFile(_ item: ClipItem) {
@@ -1539,20 +1551,24 @@ final class ClipboardStore: ObservableObject {
             ext = "svg"
             contentType = .svg
         case .code:
-            let lang = SyntaxHighlighter.detectLanguage(text)
-            ext = lang == "JSON" ? "json" : (lang == "Swift" ? "swift" : "txt")
+            let lang = SyntaxHighlighter.detectLanguage(text).lowercased()
+            let extMap: [String: String] = [
+                "json": "json", "swift": "swift", "python": "py", "typescript": "ts",
+                "javascript": "js", "html": "html", "css": "css", "sql": "sql",
+                "bash": "sh", "shell": "sh", "yaml": "yaml", "rust": "rs",
+                "go": "go", "markdown": "md", "xml": "xml", "kotlin": "kt",
+                "java": "java", "c++": "cpp", "c": "c", "ruby": "rb"
+            ]
+            ext = extMap[lang] ?? "txt"
             contentType = ext == "json" ? .json : .plainText
         default:
             ext = "txt"
             contentType = .plainText
         }
 
-        let safeBase = item.displayTitle
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .prefix(36)
+        let safeBase = Self.sanitizedExportFilename(item.displayTitle, strippingExtension: ext, maxLength: 40)
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(safeBase.isEmpty ? "Klipra" : String(safeBase)).\(ext)"
+        panel.nameFieldStringValue = "\(safeBase).\(ext)"
         panel.allowedContentTypes = [contentType]
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let dest = panel.url {
@@ -1730,7 +1746,17 @@ final class ClipboardStore: ObservableObject {
             clips.removeAll { !$0.isPinned && $0.collectionIDs.isEmpty }
         } else {
             clips.removeAll()
+            for entry in recentlyDeleted {
+                storage.deleteMedia(for: entry.item)
+            }
+            recentlyDeleted.removeAll()
         }
+        let remainingIDs = Set(clips.map(\.id))
+        multiSelectedClipIDs.removeAll { !remainingIDs.contains($0) }
+        if let previewID = previewClipID, !remainingIDs.contains(previewID) {
+            previewClipID = nil
+        }
+        pruneStaleQueueIDs()
         ensureValidSelection()
         persistClips()
         showToast(t(keepPinned ? .toastClearedUnpinned : .toastClearedAll))

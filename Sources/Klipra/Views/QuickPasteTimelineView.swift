@@ -518,9 +518,12 @@ struct QuickPasteTimelineView: View {
 
     private func appendSearchToken(_ token: String) {
         let trimmed = store.searchQuery.trimmingCharacters(in: .whitespaces)
+        let isPrefixPrompt = token.hasSuffix(":") || token == "#" || token == "-" || token == "\"\""
         if trimmed.isEmpty {
             store.searchQuery = token
-        } else if trimmed.lowercased().contains(token.lowercased()) {
+        } else if !isPrefixPrompt,
+                  trimmed.split(whereSeparator: \.isWhitespace).contains(where: { $0.lowercased() == token.lowercased() }) {
+            isSearchFocused = true
             return
         } else {
             store.searchQuery = "\(trimmed) \(token)"
@@ -611,8 +614,8 @@ struct QuickPasteTimelineView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let selectedIndex = items.firstIndex(where: { $0.id == store.selectedClipID }) ?? 0
-                let canStepLeft = items.count > 4 && selectedIndex > 0
-                let canStepRight = items.count > 4 && selectedIndex < items.count - 1
+                let canStepLeft = items.count > 1 && selectedIndex > 0
+                let canStepRight = items.count > 1 && selectedIndex < items.count - 1
 
                 ZStack {
                     ScrollViewReader { proxy in

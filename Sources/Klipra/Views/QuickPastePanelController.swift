@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class QuickPastePanel: NSPanel {
@@ -18,6 +19,8 @@ final class QuickPastePanelController: NSObject {
     private var lastShownAt: Date = .distantPast
     private var scrollAccumulator: CGFloat = 0
     private var lastDiscreteScrollAt: Date = .distantPast
+    private var visibilityToken: Int = 0
+    private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
 
     var isVisible: Bool {
@@ -44,6 +47,16 @@ final class QuickPastePanelController: NSObject {
                 self.positionOnActiveScreen(panel)
             }
         }
+
+        store.$settings
+            .map(\.cardDensity)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                self.positionOnActiveScreen(panel)
+            }
+            .store(in: &cancellables)
     }
 
     deinit {
@@ -64,6 +77,7 @@ final class QuickPastePanelController: NSObject {
     }
 
     func show() {
+        visibilityToken += 1
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             store.previouslyActiveApp = front
@@ -95,6 +109,8 @@ final class QuickPastePanelController: NSObject {
     }
 
     func hide() {
+        visibilityToken += 1
+        let expectedToken = visibilityToken
         removeMonitors()
         store.previewClipID = nil
         store.clearMultiSelection()
@@ -108,7 +124,7 @@ final class QuickPastePanelController: NSObject {
             panel.animator().setFrame(endFrame, display: true)
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, let panel = self.panel, panel.alphaValue <= 0.02 else { return }
+                guard let self, self.visibilityToken == expectedToken, let panel = self.panel else { return }
                 panel.orderOut(nil)
             }
         })
@@ -159,8 +175,9 @@ final class QuickPastePanelController: NSObject {
 
         let horizontalMargin: CGFloat = 18
         let bottomMargin: CGFloat = 16
-        let width = min(max(visibleFrame.width - horizontalMargin * 2, 760), 1560)
-        let height: CGFloat = store.settings.cardDensity.cardHeight + 132
+        let maxSafeWidth = max(480, visibleFrame.width - 16)
+        let width = min(max(visibleFrame.width - horizontalMargin * 2, min(760, maxSafeWidth)), min(maxSafeWidth, 1560))
+        let height: CGFloat = min(store.settings.cardDensity.cardHeight + 132, max(260, visibleFrame.height - bottomMargin - 24))
 
         let x = visibleFrame.midX - width / 2
         let y = visibleFrame.minY + bottomMargin

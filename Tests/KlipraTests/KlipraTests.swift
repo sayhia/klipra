@@ -1496,4 +1496,120 @@ final class KlipraTests: XCTestCase {
         model.jumpToBentoPage(99, in: store, pageSize: 6)
         XCTAssertEqual(model.bentoPageInfo(in: store, pageSize: 6).page, 2)
     }
+
+    // MARK: - 20-Round Bugfix Audit Regression Tests (v1.4.4)
+
+    @MainActor
+    func testExportFilenameSanitizationAndDoubleExtensionGuard() {
+        XCTAssertEqual(
+            ClipboardStore.sanitizedExportFilename("a/b:c\\d\nline2", maxLength: 40),
+            "a-b-c-d line2"
+        )
+        XCTAssertEqual(
+            ClipboardStore.sanitizedExportFilename("screenshot.png", strippingExtension: "png"),
+            "screenshot"
+        )
+        XCTAssertEqual(
+            ClipboardStore.sanitizedExportFilename("...hidden", strippingExtension: nil),
+            "hidden"
+        )
+        XCTAssertEqual(
+            ClipboardStore.sanitizedExportFilename("   \n\t   "),
+            "Klipra"
+        )
+        let longName = String(repeating: "x", count: 120)
+        XCTAssertEqual(
+            ClipboardStore.sanitizedExportFilename(longName, maxLength: 48).count,
+            48
+        )
+    }
+
+    @MainActor
+    func testClearHistoryAndDeleteClipCleanUpQueueMultiSelectPreviewAndUndo() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraCleanupAudit_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let pinned = store.addTextClip("Pinned clip", isPinned: true)
+        let normal1 = store.addTextClip("Normal clip 1")
+        let normal2 = store.addTextClip("Normal clip 2")
+
+        store.multiSelectedClipIDs = [pinned.id, normal1.id, normal2.id]
+        store.pasteQueueIDs = [normal1.id, pinned.id, normal2.id]
+        store.previewClipID = normal2.id
+
+        // Deleting a single clip removes it from multiSelectedClipIDs & pasteQueueIDs
+        store.deleteClip(normal1)
+        XCTAssertFalse(store.multiSelectedClipIDs.contains(normal1.id))
+        XCTAssertFalse(store.pasteQueueIDs.contains(normal1.id))
+        XCTAssertTrue(store.canUndoDelete)
+
+        // Clearing unpinned prunes unpinned from queue/multi-select and clears dangling previewClipID
+        store.clearHistory(keepPinned: true)
+        XCTAssertEqual(store.clips.map(\.id), [pinned.id])
+        XCTAssertEqual(store.pasteQueueIDs, [pinned.id])
+        XCTAssertEqual(store.multiSelectedClipIDs, [pinned.id])
+        XCTAssertNil(store.previewClipID)
+
+        // Full clear removes everything including undo buffer
+        store.previewClipID = pinned.id
+        store.clearHistory(keepPinned: false)
+        XCTAssertTrue(store.clips.isEmpty)
+        XCTAssertTrue(store.pasteQueueIDs.isEmpty)
+        XCTAssertTrue(store.multiSelectedClipIDs.isEmpty)
+        XCTAssertNil(store.previewClipID)
+        XCTAssertFalse(store.canUndoDelete)
+    }
+
+    func testIPv6StrictValidationAndMathSmallFractionDepthGuard() {
+        // Valid IPv4 & IPv6
+        XCTAssertEqual(SmartDataDetector.detectIPAddress("192.168.1.42"), "192.168.1.42")
+        XCTAssertEqual(SmartDataDetector.detectIPAddress("::1"), "::1")
+        XCTAssertEqual(SmartDataDetector.detectIPAddress("2001:db8::1"), "2001:db8::1")
+        XCTAssertEqual(SmartDataDetector.detectIPAddress("::ffff:192.0.2.128"), "::ffff:192.0.2.128")
+
+        // Reject timestamps and malformed colons that previously passed naive IPv6 check
+        XCTAssertNil(SmartDataDetector.detectIPAddress("12:34:56"))
+        XCTAssertNil(SmartDataDetector.detectIPAddress("09:30:00"))
+        XCTAssertNil(SmartDataDetector.detectIPAddress(":::"))
+        XCTAssertNil(SmartDataDetector.detectIPAddress("dead::beef::1"))
+
+        // Small non-zero fraction must not round down to "0"
+        let tiny = SmartDataDetector.evaluateSimpleMath("1 / 10000000")
+        XCTAssertNotNil(tiny)
+        XCTAssertNotEqual(tiny?.formatted, "0")
+
+        // Pathological deeply-nested parentheses rejected cleanly by depth guard
+        let deepParens = String(repeating: "(", count: 40) + "1+1" + String(repeating: ")", count: 40)
+        XCTAssertNil(SmartDataDetector.evaluateSimpleMath(deepParens))
+    }
+
+    func testDataURIO1CharacterCountFastSnippetAndQRCorrectionLevels() {
+        let base64 = String(repeating: "ABCD1234", count: 50)
+        let payload = DataURIPayload(mimeType: "image/png", rawBase64: base64, originalByteCount: 300)
+        let title = "Hero \"Banner\"\nV2"
+
+        for format in DataURIFormat.allCases {
+            let full = payload.formatted(as: format, title: title)
+            XCTAssertEqual(
+                payload.formattedCharacterCount(for: format, title: title),
+                full.count,
+                "O(1) formattedCharacterCount must match exact string length for \(format)"
+            )
+            let snippet = payload.previewSnippet(for: format, title: title, maxLength: 120)
+            XCTAssertTrue(snippet.contains(" ... "))
+            XCTAssertLessThanOrEqual(snippet.count, 130)
+        }
+
+        // QR export succeeds across M / Q / H correction levels
+        for level in ["M", "Q", "H"] {
+            let png = MediaUtilities.generateExportableQRCodePNG(
+                from: "https://github.com/sayhia/klipra",
+                pixelSize: 256,
+                correctionLevel: level
+            )
+            XCTAssertNotNil(png, "QR PNG generation must succeed for correction level \(level)")
+        }
+    }
 }

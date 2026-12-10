@@ -238,6 +238,7 @@ struct ClipPreviewOverlay: View {
             editedTitle = item.title ?? ""
             editedText = item.textContent ?? ""
             isEditingText = false
+            showSVGSource = false
             showQRCodePopover = false
             showDataURIPopover = false
             showMarkdownRendered = false
@@ -257,12 +258,19 @@ struct ClipPreviewOverlay: View {
             if editedTitle != (item.title ?? "") {
                 store.updateClipTitle(editedTitle, for: item.id)
             }
+            if isEditingText && editedText != (item.textContent ?? "") {
+                store.updateClipText(editedText, for: item.id)
+            }
         }
     }
 
     private func navigatePreview(by delta: Int) {
         if editedTitle != (item.title ?? "") {
             store.updateClipTitle(editedTitle, for: item.id)
+        }
+        if isEditingText && editedText != (item.textContent ?? "") {
+            store.updateClipText(editedText, for: item.id)
+            isEditingText = false
         }
         store.moveSelection(by: delta)
         store.previewClipID = store.selectedClipID
@@ -467,6 +475,17 @@ struct ClipPreviewOverlay: View {
                                         .padding(16)
                                 }
                             }
+                        } else {
+                            VStack(spacing: 8) {
+                                Image(systemName: "photo.badge.exclamationmark")
+                                    .font(.system(size: 34, weight: .light))
+                                    .foregroundStyle(.secondary)
+                                Text(item.displayTitle)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(20)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -583,107 +602,108 @@ struct ClipPreviewOverlay: View {
 
                 Divider().opacity(0.5)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(store.t(.colorFormats))
-                            .font(.headline)
-                        Spacer()
-                        if let qrText = qrSourceText {
-                            Button {
-                                showQRCodePopover = true
-                            } label: {
-                                Label(store.t(.showQRCode), systemImage: "qrcode")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .popover(isPresented: $showQRCodePopover) {
-                                QRCodePopoverView(item: item, content: qrText)
-                                    .environmentObject(store)
-                            }
-                        }
-                    }
-
-                    colorFormatRow(label: "HEX", value: color.hexString)
-                    colorFormatRow(label: "RGB", value: color.rgbString)
-                    colorFormatRow(label: "HSL", value: color.hslString)
-                    colorFormatRow(label: "OKLCH", value: color.oklchString)
-                    colorFormatRow(label: "CMYK", value: color.cmykString)
-                    colorFormatRow(label: "CSS", value: color.cssVariableString)
-                    colorFormatRow(label: "SwiftUI", value: color.swiftUIString)
-                    colorFormatRow(label: "NSColor", value: color.nsColorString)
-                    colorFormatRow(label: "UIColor", value: color.uiColorString)
-
-                    // Tailwind nearest token + Color Harmony
-                    HStack(spacing: 8) {
-                        Text("\(store.t(.tailwindApproxLabel)): \(color.nearestTailwindName)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
-
-                        Spacer()
-
-                        HStack(spacing: 4) {
-                            Text(store.t(.colorHarmonyLabel))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            ForEach(Array(color.harmonyPalette.enumerated()), id: \.offset) { _, harmony in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(store.t(.colorFormats))
+                                .font(.headline)
+                            Spacer()
+                            if let qrText = qrSourceText {
                                 Button {
-                                    store.copyRawValue(harmony.hexString, label: "HEX")
+                                    showQRCodePopover = true
                                 } label: {
-                                    Circle()
-                                        .fill(harmony.swiftUIColor)
-                                        .frame(width: 16, height: 16)
-                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.8))
+                                    Label(store.t(.showQRCode), systemImage: "qrcode")
                                 }
-                                .buttonStyle(.plain)
-                                .help(harmony.hexString)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .popover(isPresented: $showQRCodePopover) {
+                                    QRCodePopoverView(item: item, content: qrText)
+                                        .environmentObject(store)
+                                }
                             }
                         }
-                    }
 
-                    // WCAG Contrast summary + Live Text Readability Cards
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(store.t(.wcagContrast)) · \(store.t(.contrastPreviewLabel))")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        colorFormatRow(label: "HEX", value: color.hexString)
+                        colorFormatRow(label: "RGB", value: color.rgbString)
+                        colorFormatRow(label: "HSL", value: color.hslString)
+                        colorFormatRow(label: "OKLCH", value: color.oklchString)
+                        colorFormatRow(label: "CMYK", value: color.cmykString)
+                        colorFormatRow(label: "CSS", value: color.cssVariableString)
+                        colorFormatRow(label: "SwiftUI", value: color.swiftUIString)
+                        colorFormatRow(label: "NSColor", value: color.nsColorString)
+                        colorFormatRow(label: "UIColor", value: color.uiColorString)
+
+                        // Tailwind nearest token + Color Harmony
                         HStack(spacing: 8) {
-                            wcagDetailPill(title: "White #FFF", ratio: color.contrastAgainstWhite)
-                            wcagDetailPill(title: "Black #000", ratio: color.contrastAgainstBlack)
-                        }
-                        HStack(spacing: 8) {
-                            HStack(spacing: 5) {
-                                Text("Aa")
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                Text("#FFFFFF")
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(color.swiftUIColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+                            Text("\(store.t(.tailwindApproxLabel)): \(color.nearestTailwindName)")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
 
-                            HStack(spacing: 5) {
-                                Text("Aa")
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                Text("#000000")
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            Spacer()
+
+                            HStack(spacing: 4) {
+                                Text(store.t(.colorHarmonyLabel))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                ForEach(Array(color.harmonyPalette.enumerated()), id: \.offset) { _, harmony in
+                                    Button {
+                                        store.copyRawValue(harmony.hexString, label: "HEX")
+                                    } label: {
+                                        Circle()
+                                            .fill(harmony.swiftUIColor)
+                                            .frame(width: 16, height: 16)
+                                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.8))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(harmony.hexString)
+                                }
                             }
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(color.swiftUIColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
                         }
+
+                        // WCAG Contrast summary + Live Text Readability Cards
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(store.t(.wcagContrast)) · \(store.t(.contrastPreviewLabel))")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                wcagDetailPill(title: "White #FFF", ratio: color.contrastAgainstWhite)
+                                wcagDetailPill(title: "Black #000", ratio: color.contrastAgainstBlack)
+                            }
+                            HStack(spacing: 8) {
+                                HStack(spacing: 5) {
+                                    Text("Aa")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    Text("#FFFFFF")
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                }
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(color.swiftUIColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+
+                                HStack(spacing: 5) {
+                                    Text("Aa")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    Text("#000000")
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                }
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(color.swiftUIColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+                            }
+                        }
+                        .padding(.top, 2)
                     }
-                    .padding(.top, 2)
-
-                    Spacer()
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
         case .svg:

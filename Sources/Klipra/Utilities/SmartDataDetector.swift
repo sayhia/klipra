@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct DecodedTimestamp: Equatable {
@@ -311,10 +312,12 @@ enum SmartDataDetector {
                 return trimmed
             }
         }
-        // Basic IPv6 detection (contains at least two colons and only hex/colons/dots)
-        if trimmed.filter({ $0 == ":" }).count >= 2,
-           trimmed.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) {
-            return trimmed
+        // RFC-compliant IPv6 validation via POSIX inet_pton (rejects timestamps like "12:34:56" or ":::")
+        if trimmed.contains(":") {
+            var addr6 = in6_addr()
+            if trimmed.withCString({ inet_pton(AF_INET6, $0, &addr6) }) == 1 {
+                return trimmed
+            }
         }
         return nil
     }
@@ -514,6 +517,8 @@ enum SmartDataDetector {
         let rounded = value.rounded()
         if abs(value - rounded) < 1e-9 && abs(value) < 1e15 {
             formatted = String(Int64(rounded))
+        } else if value != 0 && abs(value) < 1e-6 {
+            formatted = String(format: "%g", value)
         } else {
             let str = String(format: "%.6f", value)
             formatted = str.replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
@@ -526,6 +531,8 @@ enum SmartDataDetector {
 private struct SimpleMathParser {
     private let chars: [Character]
     private var idx: Int = 0
+    private var depth: Int = 0
+    private let maxDepth: Int = 32
     private(set) var operatorCount: Int = 0
 
     init(_ input: String) {
@@ -617,6 +624,9 @@ private struct SimpleMathParser {
         skipSpaces()
         guard idx < chars.count else { return nil }
         if chars[idx] == "(" {
+            guard depth < maxDepth else { return nil }
+            depth += 1
+            defer { depth -= 1 }
             idx += 1
             guard let inner = parseExpression() else { return nil }
             skipSpaces()

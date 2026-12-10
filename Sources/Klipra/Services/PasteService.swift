@@ -101,12 +101,15 @@ enum PasteService {
         pb.setData(Data(), forType: Self.internalMarkerType)
     }
 
-    static func copyRawImage(_ image: NSImage, pngData: Data? = nil) {
+    static func copyRawImage(_ image: NSImage, pngData: Data? = nil, jpegData: Data? = nil) {
         let pb = NSPasteboard.general
         pb.clearContents()
         _ = pb.writeObjects([image])
         if let pngData {
             pb.setData(pngData, forType: .png)
+        }
+        if let jpegData {
+            pb.setData(jpegData, forType: NSPasteboard.PasteboardType("public.jpeg"))
         }
         pb.setData(Data(), forType: Self.internalMarkerType)
     }

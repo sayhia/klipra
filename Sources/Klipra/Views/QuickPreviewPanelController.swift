@@ -12,6 +12,7 @@ final class QuickPreviewPanelController: NSObject {
     private let store: ClipboardStore
     private var panel: QuickPreviewPanel?
     nonisolated(unsafe) private var keyMonitor: Any?
+    private var visibilityToken: Int = 0
     private var cancellables: Set<AnyCancellable> = []
 
     var isVisible: Bool {
@@ -46,6 +47,7 @@ final class QuickPreviewPanelController: NSObject {
             hide()
             return
         }
+        visibilityToken += 1
         let panel = ensurePanel()
         let finalFrame = computeTargetFrame()
 
@@ -64,12 +66,15 @@ final class QuickPreviewPanelController: NSObject {
                 panel.animator().alphaValue = 1.0
             }
         } else {
+            panel.alphaValue = 1.0
             panel.makeKeyAndOrderFront(nil)
         }
         installKeyMonitor()
     }
 
     func hide() {
+        visibilityToken += 1
+        let expectedToken = visibilityToken
         removeKeyMonitor()
         guard let panel, panel.isVisible else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -78,7 +83,7 @@ final class QuickPreviewPanelController: NSObject {
             panel.animator().alphaValue = 0.0
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.store.previewClipID == nil else { return }
+                guard let self, self.visibilityToken == expectedToken, self.store.previewClipID == nil else { return }
                 self.panel?.orderOut(nil)
                 if let timelinePanel = NSApp.windows.first(where: { $0 is QuickPastePanel && $0.isVisible }) {
                     timelinePanel.makeKeyAndOrderFront(nil)
@@ -123,21 +128,28 @@ final class QuickPreviewPanelController: NSObject {
             return NSRect(x: 200, y: 200, width: 720, height: 480)
         }
 
-        // Keep generous clearance above the 358pt bottom Quick Paste timeline
-        let timelineReserve: CGFloat = 384
-        let topMargin: CGFloat = 44
-        let availableAboveTimeline = visibleFrame.height - timelineReserve - topMargin
-
-        let width = min(max(visibleFrame.width - 120, 560), 760)
+        let maxSafeWidth = max(420, visibleFrame.width - 32)
+        let width = min(max(visibleFrame.width - 120, min(560, maxSafeWidth)), min(maxSafeWidth, 760))
         let height: CGFloat
         let y: CGFloat
 
-        if availableAboveTimeline >= 380 {
-            height = min(availableAboveTimeline, 500)
-            y = visibleFrame.minY + timelineReserve + (availableAboveTimeline - height) / 2
+        // Reserve space for the bottom Quick Paste timeline ONLY when it is actually visible on this screen
+        let visibleTimeline = NSApp.windows.first { win in
+            win is QuickPastePanel && win.isVisible && win.frame.intersects(visibleFrame)
+        }
+        if let timeline = visibleTimeline {
+            let timelineReserve = (timeline.frame.maxY - visibleFrame.minY) + 18
+            let topMargin: CGFloat = 40
+            let availableAboveTimeline = visibleFrame.height - timelineReserve - topMargin
+            if availableAboveTimeline >= 360 {
+                height = min(availableAboveTimeline, 500)
+                y = visibleFrame.minY + timelineReserve + (availableAboveTimeline - height) / 2
+            } else {
+                height = min(visibleFrame.height - 80, 480)
+                y = visibleFrame.midY - height / 2
+            }
         } else {
-            // Compact screen fallback: center cleanly on the visible screen
-            height = min(visibleFrame.height - 80, 480)
+            height = min(visibleFrame.height - 96, 520)
             y = visibleFrame.midY - height / 2
         }
 
@@ -219,10 +231,11 @@ final class QuickPreviewPanelController: NSObject {
                 return nil
             }
 
-        case 2: // Cmd+D -> Duplicate previewed clip
+        case 2: // Cmd+D -> Duplicate previewed clip & switch preview to the new copy
             if modifiers == .command && !isEditingText, let item = store.previewClip {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.duplicateClip(item)
+                store.previewClipID = store.selectedClipID
                 return nil
             }
 

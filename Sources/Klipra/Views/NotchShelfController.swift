@@ -299,9 +299,8 @@ final class NotchShelfController: NSObject {
     }
 
     func show() {
-        let panel = ensurePanel()
+        _ = ensurePanel()
         updatePanelFrame(expanded: notchModel.isExpanded, pulsing: notchModel.capturePulseClip != nil)
-        panel.orderFrontRegardless()
         installPersistentHoverMonitors()
     }
 
@@ -429,16 +428,17 @@ final class NotchShelfController: NSObject {
                 }
                 NSApp.activate(ignoringOtherApps: true)
                 panel?.makeKeyAndOrderFront(nil)
+                if store.settings.notchShelfMode == .commandList {
+                    notchModel.searchFocusTick += 1
+                }
             }
 
             installInteractionMonitors()
         } else {
             removeInteractionMonitors()
-            if notchModel.showSearchField {
-                notchModel.showSearchField = false
-                notchModel.searchQuery = ""
-                notchModel.quickTypeFilter = nil
-            }
+            notchModel.showSearchField = false
+            notchModel.searchQuery = ""
+            notchModel.quickTypeFilter = nil
             // Wait for the SwiftUI morphing collapse animation to finish before shrinking the NSPanel
             scheduleCollapsedFrameShrink(delay: 0.36)
 
@@ -450,6 +450,7 @@ final class NotchShelfController: NSObject {
             if !shouldSuppress,
                !anotherKlipraWindowVisible,
                let prev = store.previouslyActiveApp,
+               !prev.isTerminated,
                prev.bundleIdentifier != Bundle.main.bundleIdentifier,
                NSApp.isActive {
                 prev.activate(options: [])
@@ -699,7 +700,12 @@ final class NotchShelfController: NSObject {
         if (modifiers == .command && event.charactersIgnoringModifiers?.lowercased() == "f")
             || (!isEditingText && modifiers.isEmpty && event.charactersIgnoringModifiers == "/") {
             withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                notchModel.showSearchField = true
+                if store.settings.notchShelfMode == .miniStrip {
+                    // Mini Strip has no search drawer: smoothly morph into Command Pod & focus search!
+                    store.settings.notchShelfMode = .commandList
+                } else if store.settings.notchShelfMode != .commandList {
+                    notchModel.showSearchField = true
+                }
                 notchModel.searchFocusTick += 1
             }
             return nil
@@ -936,9 +942,9 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 49: // Space -> Toggle In-Notch Quick Inspector; Shift+Space -> Open full Timeline Preview
+        case 49: // Space -> Carousel toggles In-Notch Quick Inspector; other modes & Shift+Space open full Quick Preview
             if !isEditingText, let selected = notchModel.selectedItem(in: store) {
-                if modifiers.contains(.shift) {
+                if modifiers.contains(.shift) || store.settings.notchShelfMode != .carousel {
                     suppressFocusRestoreOnNextCollapse = true
                     collapse(force: true)
                     store.selectedClipID = selected.id
@@ -1188,8 +1194,18 @@ final class NotchShelfController: NSObject {
         }
     }
 
+    private var isActivelySearchingInNotch: Bool {
+        guard let panel else { return false }
+        let editingText = panel.firstResponder is NSTextView
+        if notchModel.showSearchField && editingText {
+            return true
+        }
+        // In Command Pod mode, only block hover-collapse once user has actually typed a filter query
+        return store.settings.notchShelfMode == .commandList && editingText && !notchModel.searchQuery.isEmpty
+    }
+
     private func evaluateCursorHoverState() {
-        guard store.settings.notchShelfEnabled, let panel else { return }
+        guard store.settings.notchShelfEnabled, panel != nil else { return }
         let inside = isCursorInsideCurrentHotZone()
 
         // Always keep collapsed pre-warm visual state synced with real cursor position
@@ -1255,7 +1271,7 @@ final class NotchShelfController: NSObject {
                 guard !notchModel.isDropTargeted,
                       !notchModel.isPinnedOpen,
                       NSEvent.pressedMouseButtons == 0,
-                      !(notchModel.showSearchField && (panel.firstResponder is NSTextView)),
+                      !isActivelySearchingInNotch,
                       !hasActivePopUpMenu() else {
                     return
                 }
@@ -1268,7 +1284,7 @@ final class NotchShelfController: NSObject {
                           !self.notchModel.isDropTargeted,
                           !self.notchModel.isPinnedOpen,
                           NSEvent.pressedMouseButtons == 0,
-                          !(self.notchModel.showSearchField && (self.panel?.firstResponder is NSTextView)),
+                          !self.isActivelySearchingInNotch,
                           !self.hasActivePopUpMenu() else {
                         return
                     }

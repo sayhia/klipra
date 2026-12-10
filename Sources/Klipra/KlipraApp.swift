@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -13,6 +14,8 @@ final class AppCoordinator: ObservableObject {
     private var toastHUDController: ToastHUDController?
     private var pasteQueueFloatingController: PasteQueueFloatingController?
     private var settingsWindow: NSWindow?
+    private var cancellables: Set<AnyCancellable> = []
+    private var workspaceObserver: NSObjectProtocol?
     private var hasStarted = false
 
     private init() {
@@ -84,6 +87,8 @@ final class AppCoordinator: ObservableObject {
         }
 
         setupHotkeys()
+        observeActiveApplications()
+        observeLanguageForSettingsTitle()
 
         if store.settings.notchShelfEnabled {
             notchShelf.show()
@@ -93,6 +98,39 @@ final class AppCoordinator: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.showQuickPaste()
         }
+    }
+
+    private func observeActiveApplications() {
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            store.previouslyActiveApp = front
+        }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if app.bundleIdentifier != Bundle.main.bundleIdentifier {
+                    self.store.previouslyActiveApp = app
+                }
+            }
+        }
+    }
+
+    private func observeLanguageForSettingsTitle() {
+        store.$settings
+            .map(\.language)
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                guard let self, let win = self.settingsWindow else { return }
+                win.title = "\(self.store.t(.appName)) — \(self.store.t(.settings))"
+            }
+            .store(in: &cancellables)
     }
 
     private func applyActivationPolicy(showInDock: Bool) {
@@ -144,6 +182,9 @@ final class AppCoordinator: ObservableObject {
     func openSettingsWindow() {
         if let existing = settingsWindow {
             existing.title = "\(store.t(.appName)) — \(store.t(.settings))"
+            if !existing.isVisible {
+                centerWindowOnActiveScreen(existing)
+            }
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
             return
@@ -179,8 +220,8 @@ final class AppCoordinator: ObservableObject {
             return
         }
         let size = window.frame.size
-        let x = vf.midX - size.width / 2
-        let y = vf.midY - size.height / 2
+        let x = max(vf.minX, min(vf.maxX - size.width, vf.midX - size.width / 2))
+        let y = max(vf.minY, min(vf.maxY - size.height, vf.midY - size.height / 2))
         window.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }
