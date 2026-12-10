@@ -2530,8 +2530,7 @@ struct NotchShelfView: View {
     }
 
     private func copyInspectorText(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        PasteService.copyRawString(text)
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         notchModel.triggerStyleSwitchBanner("\(store.t(.copied)): \(text)")
     }

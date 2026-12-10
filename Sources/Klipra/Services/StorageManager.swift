@@ -158,9 +158,17 @@ final class StorageManager {
     }
 
     func saveImage(_ image: NSImage, id: UUID) -> SavedImageInfo? {
-        guard let tiffData = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+        let bitmap: NSBitmapImageRep
+        if let tiffData = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiffData) {
+            bitmap = rep
+        } else if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            bitmap = NSBitmapImageRep(cgImage: cgImage)
+        } else {
+            return nil
+        }
+
+        guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
             return nil
         }
 

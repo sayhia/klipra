@@ -10,6 +10,10 @@ enum PasteOutcome: Equatable {
 }
 
 enum PasteService {
+    /// Private pasteboard marker stamped on Klipra's own writes so `ClipboardMonitor` ignores
+    /// internal pastes without ever dropping screenshots taken while Klipra is frontmost.
+    static let internalMarkerType = NSPasteboard.PasteboardType("com.klipra.internal-write")
+
     static var hasAccessibilityPermission: Bool {
         AXIsProcessTrusted()
     }
@@ -34,57 +38,77 @@ enum PasteService {
         let pb = NSPasteboard.general
         pb.clearContents()
 
+        let wrote: Bool
         switch item.type {
         case .image, .screenshot:
             if asPlainText, let ocr = item.ocrText, !ocr.isEmpty {
-                return pb.setString(ocr, forType: .string)
-            }
-            if let filename = item.imageFilename {
+                wrote = pb.setString(ocr, forType: .string)
+            } else if let filename = item.imageFilename {
                 let pngURL = storage.imageURL(for: filename)
                 if let pngData = try? Data(contentsOf: pngURL),
                    let img = storage.loadImage(filename: filename) {
                     let wroteImage = pb.writeObjects([img])
                     pb.setData(pngData, forType: .png)
-                    return wroteImage || pb.data(forType: .png) != nil
+                    wrote = wroteImage || pb.data(forType: .png) != nil
+                } else if let img = storage.loadImage(filename: filename) {
+                    wrote = pb.writeObjects([img])
+                } else {
+                    wrote = false
                 }
+            } else if let img = storage.loadImage(filename: item.imageFilename) {
+                wrote = pb.writeObjects([img])
+            } else {
+                wrote = false
             }
-            if let img = storage.loadImage(filename: item.imageFilename) {
-                return pb.writeObjects([img])
-            }
-            return false
 
         case .file:
             if asPlainText, let paths = item.filePaths {
-                return pb.setString(paths.joined(separator: "\n"), forType: .string)
-            }
-            if let paths = item.filePaths, !paths.isEmpty {
+                wrote = pb.setString(paths.joined(separator: "\n"), forType: .string)
+            } else if let paths = item.filePaths, !paths.isEmpty {
                 let existing = paths.filter { FileManager.default.fileExists(atPath: $0) }
                 if !existing.isEmpty {
                     let urls = existing.map { NSURL(fileURLWithPath: $0) }
-                    return pb.writeObjects(urls)
+                    wrote = pb.writeObjects(urls)
+                } else {
+                    // Fallback to copying raw file paths if original files were moved/deleted
+                    wrote = pb.setString(paths.joined(separator: "\n"), forType: .string)
                 }
-                // Fallback to copying raw file paths if original files were moved/deleted
-                return pb.setString(paths.joined(separator: "\n"), forType: .string)
+            } else {
+                wrote = false
             }
-            return false
 
         case .color:
             let text = item.colorHex ?? item.textContent ?? ""
-            return pb.setString(text, forType: .string)
+            wrote = pb.setString(text, forType: .string)
 
         case .text, .link, .code, .svg:
             let raw = item.textContent ?? ""
             let output = (item.type == .text || item.type == .code)
                 ? SnippetTemplateEngine.expand(raw)
                 : raw
-            return pb.setString(output, forType: .string)
+            wrote = pb.setString(output, forType: .string)
         }
+        if wrote {
+            pb.setData(Data(), forType: Self.internalMarkerType)
+        }
+        return wrote
     }
 
     static func copyRawString(_ string: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(string, forType: .string)
+        pb.setData(Data(), forType: Self.internalMarkerType)
+    }
+
+    static func copyRawImage(_ image: NSImage, pngData: Data? = nil) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        _ = pb.writeObjects([image])
+        if let pngData {
+            pb.setData(pngData, forType: .png)
+        }
+        pb.setData(Data(), forType: Self.internalMarkerType)
     }
 
     /// Waits briefly until interfering hotkey modifiers (Control/Option/Shift) are released

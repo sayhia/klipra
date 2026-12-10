@@ -640,20 +640,23 @@ final class ClipboardStore: ObservableObject {
         sourceAppName: String? = nil,
         sourceAppBundleID: String? = nil
     ) {
-        // If single image file dropped/copied, treat as visual image if readable
+        // If single image file dropped/copied, treat as visual image if readable (including extensionless temp screenshots)
         if urls.count == 1, let first = urls.first {
             let ext = first.pathExtension.lowercased()
-            if ["png", "jpg", "jpeg", "webp", "tiff", "heic"].contains(ext),
+            let knownImageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "tiff", "tif", "heic", "heif", "bmp", "gif"]
+            let shouldTryImage = knownImageExts.contains(ext) || ClipboardMonitor.isTemporaryOrCacheImageFile(first)
+            if shouldTryImage,
                let data = try? Data(contentsOf: first),
+               !data.isEmpty,
                let img = NSImage(data: data) {
-                let lower = first.lastPathComponent.lowercased()
-                let isShot = lower.contains("screenshot") || lower.contains("screen shot") || lower.contains("截屏")
+                let isShot = ScreenshotWatcher.isLikelyScreenshotFilename(first.lastPathComponent)
+                    || ClipboardMonitor.isLikelyScreenshotSource(bundleID: sourceAppBundleID, appName: sourceAppName)
                 addImageClip(
                     img,
                     dataHash: ContentClassifier.sha256Hex(data),
                     isScreenshot: isShot,
-                    sourceAppName: sourceAppName ?? "Finder",
-                    sourceAppBundleID: sourceAppBundleID ?? "com.apple.finder",
+                    sourceAppName: sourceAppName ?? (isShot ? "Screenshot" : "Finder"),
+                    sourceAppBundleID: sourceAppBundleID ?? (isShot ? "com.apple.screencaptureui" : "com.apple.finder"),
                     title: first.lastPathComponent
                 )
                 return
@@ -873,12 +876,36 @@ final class ClipboardStore: ObservableObject {
 
     func captureInteractiveScreenshot() {
         onRequestHideOverlays?()
-        DispatchQueue.global(qos: .userInitiated).async {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("klipra-shot-\(UUID().uuidString).png")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { try? FileManager.default.removeItem(at: tempURL) }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            process.arguments = ["-i", "-c"]
+            process.arguments = ["-i", "-t", "png", tempURL.path]
             try? process.run()
             process.waitUntilExit()
+
+            guard process.terminationStatus == 0,
+                  let data = try? Data(contentsOf: tempURL),
+                  !data.isEmpty,
+                  let image = NSImage(data: data) else {
+                return
+            }
+            let hash = ContentClassifier.sha256Hex(data)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.addImageClip(
+                    image,
+                    dataHash: hash,
+                    isScreenshot: true,
+                    sourceAppName: "Screenshot",
+                    sourceAppBundleID: "com.apple.screencaptureui"
+                )
+                self.monitor.suppressNextCapture(for: 0.9)
+                PasteService.copyRawImage(image, pngData: data)
+                self.monitor.suppressNextCapture(for: 0.9)
+            }
         }
     }
 

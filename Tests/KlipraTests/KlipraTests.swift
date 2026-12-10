@@ -1429,4 +1429,31 @@ final class KlipraTests: XCTestCase {
         ])
         XCTAssertEqual(silhouettes.count, 4)
     }
+
+    func testScreenshotDetectionFilenamesTempPathsAndSourceKeywords() {
+        // Simplified Chinese "截图", Traditional "截圖", "截屏", Japanese, English & third-party tools
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("截图 2026-12-10 14.30.01.png"))
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("截屏2026-12-10 14.30.01.jpg"))
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("CleanShot 2026-12-10 at 14.30.01.heic"))
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("PixPin_20261210_143001.webp"))
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("Snipaste_2026-12-10.png"))
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("屏幕快照 2026-12-10.png"))
+        XCTAssertTrue(ScreenshotWatcher.isLikelyScreenshotFilename("MySnap 01.png", customPrefix: "MySnap"))
+        XCTAssertFalse(ScreenshotWatcher.isLikelyScreenshotFilename(".Screenshot 2026-12-10.png"))
+        XCTAssertFalse(ScreenshotWatcher.isLikelyScreenshotFilename("vacation_photo.png"))
+        XCTAssertFalse(ScreenshotWatcher.isLikelyScreenshotFilename("Screenshot notes.txt"))
+
+        // Temporary/cache screenshot file detection (including extensionless temp files)
+        XCTAssertTrue(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/var/folders/ab/cd/T/shot_123")))
+        XCTAssertTrue(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/tmp/wechat_cap.png")))
+        XCTAssertFalse(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/Users/test/Desktop/design.png")))
+        XCTAssertFalse(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/tmp/report.pdf")))
+
+        // Third-party screenshot tool recognition
+        XCTAssertTrue(ClipboardMonitor.isLikelyScreenshotSource(bundleID: "com.apple.screencaptureui", appName: nil))
+        XCTAssertTrue(ClipboardMonitor.isLikelyScreenshotSource(bundleID: "com.tencent.xinWeChat", appName: "WeChat"))
+        XCTAssertTrue(ClipboardMonitor.isLikelyScreenshotSource(bundleID: "com.bytedance.feishu", appName: "Feishu"))
+        XCTAssertTrue(ClipboardMonitor.isLikelyScreenshotSource(bundleID: nil, appName: "PixPin"))
+        XCTAssertFalse(ClipboardMonitor.isLikelyScreenshotSource(bundleID: "com.apple.Safari", appName: "Safari"))
+    }
 }
