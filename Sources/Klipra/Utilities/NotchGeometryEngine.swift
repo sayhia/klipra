@@ -107,9 +107,42 @@ struct NotchLayoutSolution: Equatable {
 }
 
 enum NotchGeometryEngine {
+    /// Top inset reserved inside the expanded shell so interactive content (headers, tabs,
+    /// search inputs, pills, and cards) ALWAYS sits cleanly below the MacBook physical camera notch.
+    static func expandedTopNotchClearance(
+        hasHardwareNotch: Bool,
+        notchBaseHeight: CGFloat,
+        mode: NotchShelfMode
+    ) -> CGFloat {
+        guard hasHardwareNotch else { return 0 }
+        switch mode {
+        case .miniStrip:
+            return notchBaseHeight
+        case .carousel, .commandList, .bentoGrid:
+            return notchBaseHeight + 4
+        }
+    }
+
+    /// Extra expanded shell height needed to accommodate `expandedTopNotchClearance`
+    /// without cramping cards, list rows, or footer controls.
+    static func expandedNotchHeightDelta(
+        hasHardwareNotch: Bool,
+        notchBaseHeight: CGFloat,
+        mode: NotchShelfMode
+    ) -> CGFloat {
+        guard hasHardwareNotch else { return 0 }
+        switch mode {
+        case .miniStrip:
+            // Reserve full hardware notch bezel height above a crisp 56pt pill strip (base is 68pt)
+            return notchBaseHeight - 12
+        case .carousel, .commandList, .bentoGrid:
+            return max(24, notchBaseHeight - 4)
+        }
+    }
+
     static func solve(screen: NotchScreenMetrics, request: NotchLayoutRequest) -> NotchLayoutSolution {
         let hasNotch = screen.hasHardwareNotch
-        let baseHeight: CGFloat = hasNotch ? max(32, min(screen.safeAreaTop, 40)) : 32
+        let baseHeight: CGFloat = hasNotch ? max(32, min(screen.safeAreaTop, 44)) : 32
         let suppressedFullScreen = !request.isExpanded
             && !request.forceShowInFullScreen
             && request.hideInFullScreen
@@ -142,20 +175,25 @@ enum NotchGeometryEngine {
         let preferredExpandedShellWidth = min(desiredExpandedWidth, maxSafeShellWidth)
 
         let queueExtra: CGFloat = request.hasInlineQueueBar ? 32 : 0
+        let notchHeightDelta = expandedNotchHeightDelta(
+            hasHardwareNotch: hasNotch,
+            notchBaseHeight: baseHeight,
+            mode: request.shelfMode
+        )
         let expandedShellHeight: CGFloat = {
             switch request.shelfMode {
             case .carousel:
                 let searchExtra: CGFloat = request.showSearchField ? 38 : 0
                 let styleExtra: CGFloat = request.showStyleDrawer ? 42 : 0
                 let inspectorExtra: CGFloat = request.showInlineInspector ? 124 : 0
-                return request.shelfSize.expandedBaseHeight + (hasNotch ? 2 : 0) + searchExtra + styleExtra + inspectorExtra + queueExtra
+                return request.shelfSize.expandedBaseHeight + notchHeightDelta + searchExtra + styleExtra + inspectorExtra + queueExtra
             case .commandList:
-                return request.shelfMode.baseExpandedHeight + (hasNotch ? 4 : 0) + queueExtra
+                return request.shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
             case .miniStrip:
-                return request.shelfMode.baseExpandedHeight + (hasNotch ? 4 : 0)
+                return request.shelfMode.baseExpandedHeight + notchHeightDelta
             case .bentoGrid:
                 let searchExtra: CGFloat = request.showSearchField ? 36 : 0
-                return request.shelfMode.baseExpandedHeight + (hasNotch ? 4 : 0) + searchExtra + queueExtra
+                return request.shelfMode.baseExpandedHeight + notchHeightDelta + searchExtra + queueExtra
             }
         }()
 

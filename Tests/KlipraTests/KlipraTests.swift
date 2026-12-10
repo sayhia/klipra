@@ -1411,8 +1411,62 @@ final class KlipraTests: XCTestCase {
         let miniStrip = solve(.miniStrip)
         let bentoGrid = solve(.bentoGrid)
 
-        // Mini Strip is ultra-slim (< 80pt tall)
-        XCTAssertLessThan(miniStrip.shellHeight, 80)
+        // On a hardware-notch MacBook (safeAreaTop == 37), Mini Strip reserves the full 37pt
+        // camera notch clearance above its 56pt pill strip so center pills are NEVER occluded!
+        let miniClearance = NotchGeometryEngine.expandedTopNotchClearance(
+            hasHardwareNotch: true,
+            notchBaseHeight: 37,
+            mode: .miniStrip
+        )
+        XCTAssertGreaterThanOrEqual(miniClearance, 37)
+        XCTAssertGreaterThanOrEqual(miniStrip.shellHeight - miniClearance, 54)
+        XCTAssertLessThan(miniStrip.shellHeight, 100)
+
+        // On an external non-notched monitor (safeAreaTop == 0), Mini Strip stays ultra-slim (< 80pt)
+        let externalDisplay = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: NSRect(x: 0, y: 0, width: 2560, height: 1415),
+            safeAreaTop: 0,
+            hardwareNotchWidth: 0
+        )
+        let externalMini = NotchGeometryEngine.solve(
+            screen: externalDisplay,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                shelfMode: .miniStrip,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertLessThan(externalMini.shellHeight, 80)
+
+        // Every mode on a notched MacBook reserves >= safeAreaTop clearance above its interactive UI
+        for mode in NotchShelfMode.allCases {
+            XCTAssertGreaterThanOrEqual(
+                NotchGeometryEngine.expandedTopNotchClearance(
+                    hasHardwareNotch: true,
+                    notchBaseHeight: 37,
+                    mode: mode
+                ),
+                37,
+                "\(mode) must clear the physical camera notch on notched MacBooks"
+            )
+            XCTAssertEqual(
+                NotchGeometryEngine.expandedTopNotchClearance(
+                    hasHardwareNotch: false,
+                    notchBaseHeight: 32,
+                    mode: mode
+                ),
+                0
+            )
+        }
+
         // Command Pod is narrow (< 460pt wide) and tall (> 300pt tall)
         XCTAssertLessThan(commandPod.shellWidth, 460)
         XCTAssertGreaterThan(commandPod.shellHeight, 300)

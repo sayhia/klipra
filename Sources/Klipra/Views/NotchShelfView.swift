@@ -528,20 +528,25 @@ struct NotchShelfView: View {
     private var shellHeight: CGFloat {
         if notchModel.isExpanded {
             let queueExtra: CGFloat = hasInlineQueueBar ? 32 : 0
+            let notchHeightDelta = NotchGeometryEngine.expandedNotchHeightDelta(
+                hasHardwareNotch: notchModel.hasHardwareNotch,
+                notchBaseHeight: notchModel.notchBaseHeight,
+                mode: shelfMode
+            )
             switch shelfMode {
             case .carousel:
-                let baseExpanded = shelfSize.expandedBaseHeight + (notchModel.hasHardwareNotch ? 2 : 0)
+                let baseExpanded = shelfSize.expandedBaseHeight + notchHeightDelta
                 let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
                 let styleExtra: CGFloat = notchModel.showStyleDrawer ? 42 : 0
                 let inspectorExtra: CGFloat = notchModel.showInlineInspector ? 124 : 0
                 return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
             case .commandList:
-                return shelfMode.baseExpandedHeight + (notchModel.hasHardwareNotch ? 4 : 0) + queueExtra
+                return shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
             case .miniStrip:
-                return shelfMode.baseExpandedHeight + (notchModel.hasHardwareNotch ? 4 : 0)
+                return shelfMode.baseExpandedHeight + notchHeightDelta
             case .bentoGrid:
                 let searchExtra: CGFloat = notchModel.showSearchField ? 36 : 0
-                return shelfMode.baseExpandedHeight + (notchModel.hasHardwareNotch ? 4 : 0) + searchExtra + queueExtra
+                return shelfMode.baseExpandedHeight + notchHeightDelta + searchExtra + queueExtra
             }
         }
         if notchModel.capturePulseClip != nil {
@@ -1540,7 +1545,12 @@ struct NotchShelfView: View {
                 .background(.black.opacity(0.84), in: Capsule())
                 .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.65), lineWidth: 0.9))
                 .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-                .padding(.top, shelfMode == .miniStrip ? 8 : 42)
+                .padding(
+                    .top,
+                    notchModel.hasHardwareNotch
+                        ? notchModel.notchBaseHeight + 8
+                        : (shelfMode == .miniStrip ? 8 : 42)
+                )
                 .transition(.scale(scale: 0.88).combined(with: .opacity))
             }
         }
@@ -1566,7 +1576,16 @@ struct NotchShelfView: View {
         return VStack(spacing: 0) {
             expandedHeaderBar
                 .padding(.horizontal, 24)
-                .padding(.top, notchModel.hasHardwareNotch ? 10 : 11)
+                .padding(
+                    .top,
+                    notchModel.hasHardwareNotch
+                        ? NotchGeometryEngine.expandedTopNotchClearance(
+                            hasHardwareNotch: true,
+                            notchBaseHeight: notchModel.notchBaseHeight,
+                            mode: .carousel
+                        )
+                        : 11
+                )
                 .padding(.bottom, 6)
 
             // Smooth slide-down search & quick-type filter bar (never crowds header!)
@@ -1710,7 +1729,16 @@ struct NotchShelfView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, notchModel.hasHardwareNotch ? 12 : 11)
+            .padding(
+                .top,
+                notchModel.hasHardwareNotch
+                    ? NotchGeometryEngine.expandedTopNotchClearance(
+                        hasHardwareNotch: true,
+                        notchBaseHeight: notchModel.notchBaseHeight,
+                        mode: .commandList
+                    )
+                    : 11
+            )
             .padding(.bottom, 8)
 
             Rectangle()
@@ -2061,6 +2089,14 @@ struct NotchShelfView: View {
             }
         }
         .padding(.horizontal, 16)
+        .padding(
+            .top,
+            NotchGeometryEngine.expandedTopNotchClearance(
+                hasHardwareNotch: notchModel.hasHardwareNotch,
+                notchBaseHeight: notchModel.notchBaseHeight,
+                mode: .miniStrip
+            )
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -2223,7 +2259,16 @@ struct NotchShelfView: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.top, notchModel.hasHardwareNotch ? 11 : 10)
+            .padding(
+                .top,
+                notchModel.hasHardwareNotch
+                    ? NotchGeometryEngine.expandedTopNotchClearance(
+                        hasHardwareNotch: true,
+                        notchBaseHeight: notchModel.notchBaseHeight,
+                        mode: .bentoGrid
+                    )
+                    : 10
+            )
             .padding(.bottom, 6)
 
             if notchModel.showSearchField {
