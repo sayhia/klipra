@@ -883,11 +883,16 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 18, 19, 20, 21, 23, 22, 26, 28, 25: // Cmd+1..9 -> Instant paste slot; Opt+Cmd+1..9 -> Toggle in queue
+        case 18, 19, 20, 21, 23, 22, 26, 28, 25: // Cmd+1..9 -> Instant paste slot (Bento Grid maps Cmd+1..6 to active page!)
             if modifiers == .command || modifiers == [.command, .option] {
                 let map: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8]
                 if let idx = map[event.keyCode] {
-                    let list = notchModel.items(from: store)
+                    let list: [ClipItem]
+                    if store.settings.notchShelfMode == .bentoGrid {
+                        list = notchModel.bentoPageInfo(in: store, pageSize: 6).pageItems
+                    } else {
+                        list = notchModel.items(from: store)
+                    }
                     if idx < list.count {
                         let target = list[idx]
                         notchModel.selectedItemID = target.id
@@ -1022,11 +1027,12 @@ final class NotchShelfController: NSObject {
             return false
         }
 
-        // In Command Pod mode, vertical scroll smoothly moves row selection up/down without collapsing
+        // In Command Pod & Bento Grid modes, vertical scroll browses rows / flips pages without collapsing
         let mode = store.settings.notchShelfMode
 
-        // Decisive upward two-finger trackpad flick collapses expanded shelf smoothly (mirrors pull-down to open!)
+        // Decisive upward two-finger trackpad flick collapses expanded shelf smoothly (only in Carousel/Mini Strip)
         if mode != .commandList,
+           mode != .bentoGrid,
            event.hasPreciseScrollingDeltas,
            event.momentumPhase.isEmpty,
            dy > 14,
@@ -1045,21 +1051,35 @@ final class NotchShelfController: NSObject {
 
         guard abs(dominantDelta) > 0.01 else { return true }
 
+        let applyScrollStep: (Int) -> Void = { [weak self] step in
+            guard let self else { return }
+            let prev = self.notchModel.selectedItemID
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                if mode == .bentoGrid {
+                    let pageInfo = self.notchModel.bentoPageInfo(in: self.store, pageSize: 6)
+                    if pageInfo.totalPages > 1 {
+                        self.notchModel.jumpToBentoPage(pageInfo.page + step, in: self.store)
+                    } else {
+                        self.notchModel.moveSelection(by: step, in: self.store)
+                    }
+                } else {
+                    self.notchModel.moveSelection(by: step, in: self.store)
+                }
+            }
+            if self.notchModel.selectedItemID != prev {
+                self.performHaptic(.alignment)
+            }
+        }
+
         if !event.hasPreciseScrollingDeltas {
-            // Discrete mouse wheel: each notch shifts one card left/right
+            // Discrete mouse wheel: shifts one card (or flips one Bento page)
             let now = Date()
-            guard now.timeIntervalSince(lastDiscreteScrollAt) >= 0.055 else {
+            let minInterval: TimeInterval = (mode == .bentoGrid) ? 0.16 : 0.055
+            guard now.timeIntervalSince(lastDiscreteScrollAt) >= minInterval else {
                 return true
             }
             lastDiscreteScrollAt = now
-            let step = dominantDelta < 0 ? 1 : -1
-            let prev = notchModel.selectedItemID
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
-                notchModel.moveSelection(by: step, in: store)
-            }
-            if notchModel.selectedItemID != prev {
-                performHaptic(.alignment)
-            }
+            applyScrollStep(dominantDelta < 0 ? 1 : -1)
             return true
         }
 
@@ -1069,16 +1089,9 @@ final class NotchShelfController: NSObject {
         }
 
         scrollAccumulator += dominantDelta
-        let threshold: CGFloat = 32
+        let threshold: CGFloat = (mode == .bentoGrid) ? 44 : 32
         if abs(scrollAccumulator) >= threshold {
-            let step = scrollAccumulator < 0 ? 1 : -1
-            let prev = notchModel.selectedItemID
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
-                notchModel.moveSelection(by: step, in: store)
-            }
-            if notchModel.selectedItemID != prev {
-                performHaptic(.alignment)
-            }
+            applyScrollStep(scrollAccumulator < 0 ? 1 : -1)
             scrollAccumulator = 0
         }
         return true

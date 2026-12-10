@@ -222,7 +222,29 @@ final class NotchShelfModel: ObservableObject {
         }
         let parsed = ParsedSearchQuery.parse(searchQuery)
         let filtered = parsed.isEmpty ? base : base.filter { parsed.matches($0) }
-        return Array(filtered.prefix(24))
+        return Array(filtered.prefix(36))
+    }
+
+    func bentoPageInfo(in store: ClipboardStore, pageSize: Int = 6) -> (page: Int, totalPages: Int, pageItems: [ClipItem], pageStart: Int) {
+        let all = items(from: store)
+        guard !all.isEmpty else { return (0, 1, [], 0) }
+        let totalPages = max(1, (all.count + pageSize - 1) / pageSize)
+        let selectedIdx = all.firstIndex(where: { $0.id == selectedItemID }) ?? 0
+        let page = min(totalPages - 1, max(0, selectedIdx / pageSize))
+        let start = page * pageSize
+        let end = min(all.count, start + pageSize)
+        return (page, totalPages, Array(all[start..<end]), start)
+    }
+
+    func jumpToBentoPage(_ targetPage: Int, in store: ClipboardStore, pageSize: Int = 6) {
+        let all = items(from: store)
+        guard !all.isEmpty else { return }
+        let totalPages = max(1, (all.count + pageSize - 1) / pageSize)
+        let clampedPage = min(totalPages - 1, max(0, targetPage))
+        let start = clampedPage * pageSize
+        if start < all.count {
+            selectedItemID = all[start].id
+        }
     }
 
     func count(for tab: NotchTab, in store: ClipboardStore) -> Int {
@@ -1631,7 +1653,7 @@ struct NotchShelfView: View {
     // MARK: - Mode 2: Command Pod (Raycast / Spotlight Tall Vertical Search List)
 
     private var commandPodExpandedLayout: some View {
-        let items = Array(shelfItems.prefix(12))
+        let items = shelfItems
         return VStack(spacing: 0) {
             // Integrated instant search + tab switcher header
             HStack(spacing: 7) {
@@ -1896,20 +1918,40 @@ struct NotchShelfView: View {
         }
     }
 
-    // MARK: - Mode 3: Mini Strip (Ultra-Slim 68pt Single-Row Speed Bar)
+    // MARK: - Mode 3: Mini Strip (Ultra-Slim 68pt Single-Row Scrollable Speed Bar)
 
     private var miniStripExpandedLayout: some View {
-        let items = Array(shelfItems.prefix(6))
-        return HStack(spacing: 8) {
-            // Leading Mode Switcher Pill
-            NotchToolbarIconButton(
-                systemName: shelfMode.systemImage,
-                isActive: true,
-                activeTint: ambientAccent,
-                tooltip: store.t(.notchCycleModeTooltip),
-                isCircular: true
-            ) {
-                cycleShelfModeLive()
+        let items = shelfItems
+        let selectedIndex = items.firstIndex(where: { $0.id == notchModel.selectedItemID }) ?? 0
+        let canStepLeft = selectedIndex > 0
+        let canStepRight = selectedIndex < items.count - 1
+
+        return HStack(spacing: 7) {
+            // Leading Mode Switcher + Tab Cycler
+            HStack(spacing: 4) {
+                NotchToolbarIconButton(
+                    systemName: shelfMode.systemImage,
+                    isActive: true,
+                    activeTint: ambientAccent,
+                    tooltip: store.t(.notchCycleModeTooltip),
+                    isCircular: true
+                ) {
+                    cycleShelfModeLive()
+                }
+
+                if items.count > 4 {
+                    NotchToolbarIconButton(
+                        systemName: "chevron.left",
+                        isActive: false,
+                        activeTint: .white,
+                        tooltip: "←",
+                        isCircular: true
+                    ) {
+                        stepSelection(by: -1)
+                    }
+                    .opacity(canStepLeft ? 1.0 : 0.35)
+                    .disabled(!canStepLeft)
+                }
             }
 
             if items.isEmpty {
@@ -1918,18 +1960,65 @@ struct NotchShelfView: View {
                     .foregroundStyle(.white.opacity(0.50))
                     .frame(maxWidth: .infinity)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            miniStripChip(item: item, index: index)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                miniStripChip(item: item, index: index)
+                                    .id(item.id)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
+                    }
+                    .mask(
+                        HStack(spacing: 0) {
+                            if canStepLeft {
+                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 14)
+                            }
+                            Color.black
+                            if canStepRight {
+                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 18)
+                            }
+                        }
+                    )
+                    .onChange(of: notchModel.selectedItemID) { _, newID in
+                        if let newID {
+                            withAnimation(motionAnim) {
+                                proxy.scrollTo(newID, anchor: .center)
+                            }
                         }
                     }
-                    .padding(.vertical, 4)
                 }
             }
 
-            // Trailing compact action controls
+            // Trailing stepper, counter & compact action controls
             HStack(spacing: 4) {
+                if items.count > 4 {
+                    NotchToolbarIconButton(
+                        systemName: "chevron.right",
+                        isActive: false,
+                        activeTint: .white,
+                        tooltip: "→",
+                        isCircular: true
+                    ) {
+                        stepSelection(by: 1)
+                    }
+                    .opacity(canStepRight ? 1.0 : 0.35)
+                    .disabled(!canStepRight)
+
+                    Text("\(selectedIndex + 1)/\(items.count)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.58))
+                        .contentTransition(.numericText())
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
                 if !store.pasteQueueIDs.isEmpty {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
@@ -1971,7 +2060,7 @@ struct NotchShelfView: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -2035,10 +2124,13 @@ struct NotchShelfView: View {
         }
     }
 
-    // MARK: - Mode 4: Bento Grid (3×2 Spatial Moodboard with 2D ↑↓←→ Navigation)
+    // MARK: - Mode 4: Bento Grid (Paged 3×2 Spatial Moodboard with 2D ↑↓←→ & Wheel Page Flip)
 
     private var bentoGridExpandedLayout: some View {
-        let items = Array(shelfItems.prefix(6))
+        let pageInfo = notchModel.bentoPageInfo(in: store, pageSize: 6)
+        let items = pageInfo.pageItems
+        let currentPage = pageInfo.page
+        let totalPages = pageInfo.totalPages
         let gridCols = [
             GridItem(.flexible(), spacing: 9),
             GridItem(.flexible(), spacing: 9),
@@ -2146,7 +2238,7 @@ struct NotchShelfView: View {
                     .padding(.bottom, 5)
             }
 
-            // 3×2 Spatial Bento Tiles (Zero Scrolling!)
+            // 3×2 Spatial Bento Tiles (Auto-Paged across all items!)
             if items.isEmpty {
                 emptyShelfPlaceholder
                     .padding(.horizontal, 20)
@@ -2207,13 +2299,15 @@ struct NotchShelfView: View {
                         )
                     }
                 }
+                .id("bento_\(notchModel.activeTab.rawValue)_\(currentPage)")
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 .padding(.horizontal, 20)
                 .padding(.vertical, 4)
             }
 
             Spacer(minLength: 2)
 
-            // Bottom Horizontal Stash Strip + 2D Navigation Hint
+            // Bottom Horizontal Stash Strip + Interactive Page Switcher + 2D Navigation Hint
             HStack(spacing: 10) {
                 Button {
                     openStashFilePicker()
@@ -2237,6 +2331,67 @@ struct NotchShelfView: View {
                     )
                 }
                 .buttonStyle(NotchTactileButtonStyle())
+
+                Spacer()
+
+                if totalPages > 1 {
+                    HStack(spacing: 5) {
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(motionAnim) {
+                                notchModel.jumpToBentoPage(currentPage - 1, in: store)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white.opacity(currentPage > 0 ? 0.88 : 0.28))
+                                .frame(width: 20, height: 20)
+                                .background(Color.white.opacity(0.09), in: Circle())
+                        }
+                        .buttonStyle(NotchTactileButtonStyle())
+                        .disabled(currentPage == 0)
+
+                        HStack(spacing: 4) {
+                            ForEach(0..<totalPages, id: \.self) { pageIdx in
+                                Button {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                    withAnimation(motionAnim) {
+                                        notchModel.jumpToBentoPage(pageIdx, in: store)
+                                    }
+                                } label: {
+                                    Capsule()
+                                        .fill(pageIdx == currentPage ? ambientAccent : Color.white.opacity(0.26))
+                                        .frame(width: pageIdx == currentPage ? 14 : 5, height: 5)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 3)
+
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(motionAnim) {
+                                notchModel.jumpToBentoPage(currentPage + 1, in: store)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white.opacity(currentPage < totalPages - 1 ? 0.88 : 0.28))
+                                .frame(width: 20, height: 20)
+                                .background(Color.white.opacity(0.09), in: Circle())
+                        }
+                        .buttonStyle(NotchTactileButtonStyle())
+                        .disabled(currentPage >= totalPages - 1)
+
+                        Text("\(currentPage + 1)/\(totalPages)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .contentTransition(.numericText())
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+                }
 
                 Spacer()
 

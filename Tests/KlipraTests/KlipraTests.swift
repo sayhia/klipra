@@ -1456,4 +1456,44 @@ final class KlipraTests: XCTestCase {
         XCTAssertTrue(ClipboardMonitor.isLikelyScreenshotSource(bundleID: nil, appName: "PixPin"))
         XCTAssertFalse(ClipboardMonitor.isLikelyScreenshotSource(bundleID: "com.apple.Safari", appName: "Safari"))
     }
+
+    @MainActor
+    func testNotchBentoPaginationAndFullItemBrowsingUpTo36() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraBentoPages_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        for i in 1...15 {
+            _ = store.addTextClip("Clip item #\(i)")
+        }
+
+        let model = NotchShelfModel()
+        model.ensureValidSelection(from: store)
+        XCTAssertEqual(model.items(from: store).count, 15)
+
+        // Page 1 (items 0..5)
+        let p0 = model.bentoPageInfo(in: store, pageSize: 6)
+        XCTAssertEqual(p0.page, 0)
+        XCTAssertEqual(p0.totalPages, 3)
+        XCTAssertEqual(p0.pageItems.count, 6)
+
+        // Jump to Page 2 (items 6..11)
+        model.jumpToBentoPage(1, in: store, pageSize: 6)
+        let p1 = model.bentoPageInfo(in: store, pageSize: 6)
+        XCTAssertEqual(p1.page, 1)
+        XCTAssertEqual(p1.pageStart, 6)
+        XCTAssertEqual(p1.pageItems.count, 6)
+
+        // Jump to Page 3 (remaining 3 items: 12..14)
+        model.jumpToBentoPage(2, in: store, pageSize: 6)
+        let p2 = model.bentoPageInfo(in: store, pageSize: 6)
+        XCTAssertEqual(p2.page, 2)
+        XCTAssertEqual(p2.pageStart, 12)
+        XCTAssertEqual(p2.pageItems.count, 3)
+
+        // Clamping past last page stays cleanly on last page
+        model.jumpToBentoPage(99, in: store, pageSize: 6)
+        XCTAssertEqual(model.bentoPageInfo(in: store, pageSize: 6).page, 2)
+    }
 }
