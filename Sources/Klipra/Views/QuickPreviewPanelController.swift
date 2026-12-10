@@ -266,11 +266,17 @@ final class QuickPreviewPanelController: NSObject {
                 return nil
             }
 
-        case 8: // Cmd+C -> Copy previewed clip to clipboard without closing preview
-            if modifiers == .command && !isEditingText, let item = store.previewClip {
-                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                store.copyClipWithoutClosing(item)
-                return nil
+        case 8: // Cmd+C -> Copy previewed clip; Cmd+Shift+C -> Copy Plain Text / OCR
+            if !isEditingText, let item = store.previewClip {
+                if modifiers == .command {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    store.copyClipWithoutClosing(item, asPlainText: false)
+                    return nil
+                } else if modifiers == [.command, .shift] {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    store.copyClipWithoutClosing(item, asPlainText: true)
+                    return nil
+                }
             }
 
         case 1: // Cmd+S -> Save / Export previewed clip to disk

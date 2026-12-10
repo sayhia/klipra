@@ -571,16 +571,16 @@ struct NotchShelfView: View {
 
     private var ambientAccent: Color {
         if notchModel.dropSucceeded {
-            return Color(hex: "#10B981") ?? .green
+            return Color(nsColor: .systemGreen)
         }
         if notchModel.isDropTargeted {
-            return store.settings.notchAccentTint.fixedColor ?? (Color(hex: "#818CF8") ?? .indigo)
+            return store.settings.notchAccentTint.fixedColor ?? Color.accentColor
         }
         if store.isQueueRecording {
-            return Color(hex: "#EF4444") ?? .red
+            return Color(nsColor: .systemRed)
         }
         if notchModel.isPinnedOpen && notchModel.isExpanded {
-            return Color(hex: "#F59E0B") ?? .orange
+            return Color(nsColor: .systemOrange)
         }
         if let fixedAccent = store.settings.notchAccentTint.fixedColor {
             return fixedAccent
@@ -591,7 +591,7 @@ struct NotchShelfView: View {
         if let selected = selectedItem {
             return accentColor(for: selected)
         }
-        return Color(hex: "#818CF8") ?? .indigo
+        return Color.accentColor
     }
 
     private func accentColor(for item: ClipItem) -> Color {
@@ -4106,6 +4106,7 @@ private struct NotchDropZoneTile: View {
     let isTargeted: Bool
     let dropSucceeded: Bool
     let onClickToPickFiles: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
     @State private var dashPhase: CGFloat = 0
 
@@ -4200,7 +4201,7 @@ private struct NotchDropZoneTile: View {
             onClickToPickFiles()
         }
         .onChange(of: isTargeted) { _, targeted in
-            if targeted {
+            if targeted && !reduceMotion {
                 dashPhase = 0
                 withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
                     dashPhase = -18

@@ -16,6 +16,7 @@ struct ClipCardView: View {
     @State private var showDataURIPopover: Bool = false
     @State private var revealSecretInline: Bool = false
     @State private var showPasteFlash: Bool = false
+    @State private var pasteFlashToken: Int = 0
 
     private var isSensitiveSecret: Bool {
         guard store.settings.maskSensitiveTokens,
@@ -83,6 +84,11 @@ struct ClipCardView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isMultiSelected ? Color.accentColor.opacity(0.05) : Color.clear)
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
                         (isSelected || isMultiSelected)
                             ? Color.accentColor
@@ -107,11 +113,14 @@ struct ClipCardView: View {
             isHovered = hovering
         }
         .onTapGesture(count: 2) {
-            withAnimation(.spring(response: 0.20, dampingFraction: 0.72)) {
+            pasteFlashToken += 1
+            let expected = pasteFlashToken
+            withAnimation(.easeOut(duration: 0.14)) {
                 showPasteFlash = true
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                withAnimation(.easeOut(duration: 0.18)) {
+                guard pasteFlashToken == expected else { return }
+                withAnimation(.easeOut(duration: 0.16)) {
                     showPasteFlash = false
                 }
             }
@@ -139,6 +148,9 @@ struct ClipCardView: View {
         .contextMenu {
             contextMenuItems
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.type.localizedName(in: store.language)): \(item.displayTitle)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Header
@@ -1088,14 +1100,18 @@ private struct ColorCardCopyChip: View {
 
     @State private var isHovering = false
     @State private var didCopy = false
+    @State private var copyToken = 0
 
     var body: some View {
         Button {
             action()
-            withAnimation(.spring(response: 0.2, dampingFraction: 0.78)) {
+            copyToken += 1
+            let expected = copyToken
+            withAnimation(.easeOut(duration: 0.14)) {
                 didCopy = true
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+                guard copyToken == expected else { return }
                 withAnimation(.easeOut(duration: 0.15)) {
                     didCopy = false
                 }

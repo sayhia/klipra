@@ -305,6 +305,18 @@ final class QuickPastePanelController: NSObject {
             }
             return nil
 
+        case 13: // Cmd+W -> Close timeline panel
+            if modifiers == .command {
+                hide()
+                return nil
+            }
+
+        case 125: // Down arrow while typing in Search -> focus card deck for immediate keyboard navigation
+            if isEditingTextField {
+                panel?.makeFirstResponder(nil)
+                return nil
+            }
+
         case 0: // Cmd+A -> Select all visible cards (when not editing search text)
             if modifiers == .command && !isEditingTextField {
                 store.selectAllFiltered()
@@ -454,6 +466,7 @@ final class QuickPastePanelController: NSObject {
 
         case 14: // Cmd+E -> Toggle selected clip in Paste Queue
             if modifiers == .command, let selected = store.selectedClip {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.toggleInPasteQueue(selected)
                 return nil
             }
@@ -475,7 +488,7 @@ final class QuickPastePanelController: NSObject {
                 return nil
             }
 
-        case 3: // Cmd+F -> Focus search field
+        case 3, 37: // Cmd+F / Cmd+L -> Focus search field
             if modifiers == .command {
                 store.searchFocusTrigger = UUID()
                 return nil
@@ -500,8 +513,9 @@ final class QuickPastePanelController: NSObject {
                 return nil
             }
 
-        case 51: // Cmd+Backspace -> Delete selected (or multi-selected) clips
-            if modifiers == .command {
+        case 51: // Cmd+Backspace -> Delete selected (or multi-selected) clips (only when not editing search text)
+            if modifiers == .command && !isEditingTextField {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                 if store.hasMultiSelection {
                     store.deleteMultiSelected()
                     return nil

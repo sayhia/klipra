@@ -179,6 +179,7 @@ final class PasteQueueFloatingController: NSObject {
 
 struct PasteQueueFloatingView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var widgetState: PasteQueueWidgetState
     let onOpenTimeline: () -> Void
     @State private var recPulse: Bool = false
@@ -188,9 +189,9 @@ struct PasteQueueFloatingView: View {
     }
 
     private var borderTint: Color {
-        if store.isQueueRecording { return .red }
-        if store.isQueuePaused { return Color(hex: "#F59E0B") ?? .orange }
-        return Color(hex: "#10B981") ?? .green
+        if store.isQueueRecording { return Color(nsColor: .systemRed) }
+        if store.isQueuePaused { return Color(nsColor: .systemOrange) }
+        return Color(nsColor: .systemGreen)
     }
 
     var body: some View {
@@ -208,11 +209,11 @@ struct PasteQueueFloatingView: View {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         )
-        .animation(.spring(response: 0.24, dampingFraction: 0.84), value: store.pasteQueueIDs)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: store.pasteQueueIDs)
         .animation(.easeOut(duration: 0.16), value: store.isQueueRecording)
         .animation(.easeOut(duration: 0.16), value: store.isQueuePaused)
         .onAppear {
-            if store.isQueueRecording {
+            if store.isQueueRecording && !reduceMotion {
                 withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
                     recPulse = true
                 }
@@ -221,7 +222,7 @@ struct PasteQueueFloatingView: View {
             }
         }
         .onChange(of: store.isQueueRecording) { _, recording in
-            if recording {
+            if recording && !reduceMotion {
                 withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
                     recPulse = true
                 }
@@ -249,11 +250,11 @@ struct PasteQueueFloatingView: View {
                 .frame(width: 14, height: 14)
             } else {
                 Text("#1")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2.5)
-                    .background(Color(hex: "#10B981") ?? .green, in: Capsule())
+                    .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
 
             if let head = queued.first {
@@ -263,7 +264,7 @@ struct PasteQueueFloatingView: View {
                         .lineLimit(1)
                     Text("\(store.t(.queueReadyCommandV)) • \(store.tf(.pasteQueueLabel, queued.count))")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                        .foregroundStyle(Color(nsColor: .systemGreen))
                 }
             } else {
                 Text(store.t(.queueRecordingBadge))
@@ -274,39 +275,33 @@ struct PasteQueueFloatingView: View {
             Spacer(minLength: 4)
 
             if !queued.isEmpty {
-                Button {
+                QueueMiniIconButton(
+                    systemName: "forward.end.fill",
+                    tooltip: store.t(.queueSkipNext),
+                    disabled: false
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.skipNextQueuedItem()
-                } label: {
-                    Image(systemName: "forward.end.fill")
-                        .font(.system(size: 10.5))
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.08), in: Circle())
                 }
-                .buttonStyle(.plain)
-                .help(store.t(.queueSkipNext))
             }
 
-            Button {
+            QueueMiniIconButton(
+                systemName: "chevron.down",
+                tooltip: store.t(.pasteQueueLabel),
+                disabled: false
+            ) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 widgetState.isCompact = false
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(width: 24, height: 24)
-                    .background(Color.primary.opacity(0.08), in: Circle())
             }
-            .buttonStyle(.plain)
 
-            Button {
+            QueueMiniIconButton(
+                systemName: "xmark",
+                tooltip: store.t(.clearQueue),
+                disabled: false
+            ) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.clearPasteQueue()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Color.primary.opacity(0.06), in: Circle())
             }
-            .buttonStyle(.plain)
-            .help(store.t(.clearQueue))
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -363,28 +358,23 @@ struct PasteQueueFloatingView: View {
                 .buttonStyle(.plain)
                 .help(store.t(.queueRecordTooltip))
 
-                Button {
+                QueueMiniIconButton(
+                    systemName: "chevron.up",
+                    tooltip: store.t(.close),
+                    disabled: false
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     widgetState.isCompact = true
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.07), in: Circle())
                 }
-                .buttonStyle(.plain)
 
-                Button {
+                QueueMiniIconButton(
+                    systemName: "xmark",
+                    tooltip: store.t(.clearQueue),
+                    disabled: false
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.clearPasteQueue()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.07), in: Circle())
                 }
-                .buttonStyle(.plain)
-                .help(store.t(.clearQueue))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -402,7 +392,7 @@ struct PasteQueueFloatingView: View {
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.08))
                             Capsule()
-                                .fill(Color(hex: "#10B981") ?? .green)
+                                .fill(Color(nsColor: .systemGreen))
                                 .frame(width: max(4, geo.size.width * progress))
                         }
                     }
@@ -410,7 +400,7 @@ struct PasteQueueFloatingView: View {
 
                     Text("\(store.queueSessionCompleted)/\(total) · \(percent)%")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                        .foregroundStyle(Color(nsColor: .systemGreen))
                         .contentTransition(.numericText())
                         .monospacedDigit()
                 }
@@ -423,15 +413,15 @@ struct PasteQueueFloatingView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text("#1")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(Color(hex: "#10B981") ?? .green, in: Capsule())
+                            .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                         Text(store.t(.queueUpNext))
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: .systemGreen))
 
                         Spacer()
 
@@ -439,12 +429,12 @@ struct PasteQueueFloatingView: View {
                              ? store.t(.queuePausedBadge)
                              : (store.isQueueCommandVMonitorActive ? store.t(.queueReadyCommandV) : "⌃⌘P"))
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(store.isQueuePaused ? .secondary : (store.isQueueCommandVMonitorActive ? (Color(hex: "#10B981") ?? .green) : .orange))
+                            .foregroundStyle(store.isQueuePaused ? .secondary : (store.isQueueCommandVMonitorActive ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange)))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
-                                (store.isQueuePaused ? Color.secondary : (store.isQueueCommandVMonitorActive ? (Color(hex: "#10B981") ?? .green) : Color.orange)).opacity(0.14),
-                                in: Capsule()
+                                (store.isQueuePaused ? Color.secondary : (store.isQueueCommandVMonitorActive ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))).opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                             )
                     }
 

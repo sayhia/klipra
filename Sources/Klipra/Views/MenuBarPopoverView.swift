@@ -38,6 +38,7 @@ struct MenuBarPopoverView: View {
     @State private var quickSearch: String = ""
     @State private var activeTab: MenuBarTab = .recent
     @State private var confirmingClearUnpinned: Bool = false
+    @State private var clearConfirmToken: Int = 0
     @State private var isHoveringTimelineBtn: Bool = false
     @State private var isHoveringUpdateBanner: Bool = false
 
@@ -268,8 +269,8 @@ struct MenuBarPopoverView: View {
 
                 MenuBarToolbarIconButton(
                     systemName: store.isQueueRecording ? "record.circle.fill" : "list.number",
-                    tint: store.isQueueRecording ? .red : (!store.pasteQueueIDs.isEmpty ? (Color(hex: "#10B981") ?? .green) : .primary),
-                    activeTint: store.isQueueRecording ? .red : nil,
+                    tint: store.isQueueRecording ? Color(nsColor: .systemRed) : (!store.pasteQueueIDs.isEmpty ? Color(nsColor: .systemGreen) : .primary),
+                    activeTint: store.isQueueRecording ? Color(nsColor: .systemRed) : nil,
                     tooltip: store.t(.queueRecordTooltip)
                 ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -313,15 +314,15 @@ struct MenuBarPopoverView: View {
                             .frame(width: 7, height: 7)
                     } else {
                         Image(systemName: "list.number")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: .systemGreen))
                     }
                     Text(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count))
                         .font(.system(size: 11.5, weight: .semibold))
                     if store.isQueueRecording {
                         Text(store.t(.queueRecordingBadge))
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color(nsColor: .systemRed))
                     }
                     Spacer()
                     if !store.pasteQueueIDs.isEmpty {
@@ -330,7 +331,6 @@ struct MenuBarPopoverView: View {
                             store.pasteNextFromQueue()
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color(hex: "#10B981") ?? .green)
                         .controlSize(.mini)
                     }
 
@@ -345,7 +345,7 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background((Color(hex: "#10B981") ?? .green).opacity(0.10))
+                .background(Color.primary.opacity(0.05))
             }
 
             Divider()
@@ -353,12 +353,22 @@ struct MenuBarPopoverView: View {
             // Recent Clips List
             if recentItems.isEmpty {
                 VStack(spacing: 7) {
-                    Image(systemName: activeTab.systemImage)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.secondary.opacity(0.5))
+                    Image(systemName: quickSearch.isEmpty ? activeTab.systemImage : "magnifyingglass")
+                        .font(.system(size: 19, weight: .light))
+                        .foregroundStyle(.secondary.opacity(0.55))
                     Text(store.t(.noRecentClips))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
+                    if !quickSearch.isEmpty {
+                        Button(store.t(.resetFilters)) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                quickSearch = ""
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 120)
@@ -412,14 +422,18 @@ struct MenuBarPopoverView: View {
                 ) {
                     if confirmingClearUnpinned {
                         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                        clearConfirmToken += 1
                         confirmingClearUnpinned = false
                         store.clearHistory(keepPinned: true)
                     } else {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        clearConfirmToken += 1
+                        let expectedToken = clearConfirmToken
                         withAnimation(.easeOut(duration: 0.16)) {
                             confirmingClearUnpinned = true
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                            guard clearConfirmToken == expectedToken else { return }
                             withAnimation(.easeOut(duration: 0.16)) {
                                 confirmingClearUnpinned = false
                             }
@@ -452,6 +466,7 @@ private struct MenuBarClipRow: View {
     let onPreview: () -> Void
     @State private var isHovered = false
     @State private var didCopyFlash = false
+    @State private var copyFlashToken = 0
 
     private var safeTitle: String {
         if store.settings.maskSensitiveTokens,
@@ -494,10 +509,13 @@ private struct MenuBarClipRow: View {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyClipWithoutClosing(item)
-                        withAnimation(.spring(response: 0.2, dampingFraction: 0.78)) {
+                        copyFlashToken += 1
+                        let expected = copyFlashToken
+                        withAnimation(.easeOut(duration: 0.14)) {
                             didCopyFlash = true
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            guard copyFlashToken == expected else { return }
                             withAnimation(.easeOut(duration: 0.15)) {
                                 didCopyFlash = false
                             }
@@ -505,10 +523,10 @@ private struct MenuBarClipRow: View {
                     } label: {
                         Image(systemName: didCopyFlash ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 10, weight: didCopyFlash ? .bold : .regular))
-                            .foregroundStyle(didCopyFlash ? (Color(hex: "#10B981") ?? .green) : .primary.opacity(0.82))
+                            .foregroundStyle(didCopyFlash ? Color(nsColor: .systemGreen) : .primary.opacity(0.82))
                             .frame(width: 21, height: 21)
                             .background(
-                                (didCopyFlash ? (Color(hex: "#10B981") ?? .green).opacity(0.16) : Color.primary.opacity(0.08)),
+                                (didCopyFlash ? Color(nsColor: .systemGreen).opacity(0.16) : Color.primary.opacity(0.08)),
                                 in: Circle()
                             )
                     }
@@ -535,7 +553,7 @@ private struct MenuBarClipRow: View {
                         let inQueue = store.queuePosition(for: item.id) != nil
                         Image(systemName: inQueue ? "checkmark.circle.fill" : "text.badge.plus")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(inQueue ? (Color(hex: "#10B981") ?? .green) : .primary.opacity(0.82))
+                            .foregroundStyle(inQueue ? Color(nsColor: .systemGreen) : .primary.opacity(0.82))
                             .frame(width: 21, height: 21)
                             .background(Color.primary.opacity(0.08), in: Circle())
                     }
@@ -571,11 +589,12 @@ private struct MenuBarClipRow: View {
             } else {
                 if let qPos = store.queuePosition(for: item.id) {
                     Text("#\(qPos)")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color(hex: "#10B981") ?? .green, in: Capsule())
+                        .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                 }
 
                 if item.isPinned {

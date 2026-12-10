@@ -1930,4 +1930,116 @@ final class KlipraTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Rounds 151–200 Regression Tests (v2.1.0)
+
+    @MainActor
+    func testClipTextEditingReclassifiesAndPreservesMetadata() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraV210Edit_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let original = store.addTextClip("Plain draft note", sourceAppName: "Notes", isPinned: true)
+        store.addTag("important", to: original.id)
+
+        // Edit into a URL -> type reclassifies to .link while preserving ID, pin & tags
+        store.updateClipText("https://klipra.app/changelog", for: original.id)
+        let asLink = store.clips.first { $0.id == original.id }
+        XCTAssertEqual(asLink?.type, .link)
+        XCTAssertEqual(asLink?.characterCount, "https://klipra.app/changelog".count)
+        XCTAssertEqual(asLink?.isPinned, true)
+        XCTAssertEqual(asLink?.tags, ["important"])
+
+        // Edit into a hex color -> type reclassifies to .color with normalized colorHex
+        store.updateClipText("#0A84FF", for: original.id)
+        let asColor = store.clips.first { $0.id == original.id }
+        XCTAssertEqual(asColor?.type, .color)
+        XCTAssertEqual(asColor?.colorHex, "#0A84FF")
+
+        // Updating a nonexistent clip ID is a safe no-op
+        store.updateClipText("Ghost", for: UUID())
+        XCTAssertEqual(store.clips.count, 1)
+    }
+
+    @MainActor
+    func testPasteQueueRecordingReorderPromotePauseAndClearInvariants() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraV210Queue_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let c1 = store.addTextClip("First item")
+        let c2 = store.addTextClip("Second item")
+        let c3 = store.addTextClip("Third item")
+
+        store.toggleInPasteQueue(c1)
+        store.toggleInPasteQueue(c2)
+        store.toggleInPasteQueue(c3)
+        XCTAssertEqual(store.pasteQueueIDs, [c1.id, c2.id, c3.id])
+        XCTAssertEqual(store.queuePosition(for: c2.id), 2)
+
+        // Reorder and promote
+        store.moveQueuedItem(at: 0, by: 1)
+        XCTAssertEqual(store.pasteQueueIDs, [c2.id, c1.id, c3.id])
+        store.promoteQueuedItemToFront(c3.id)
+        XCTAssertEqual(store.pasteQueueIDs, [c3.id, c2.id, c1.id])
+
+        // Reverse, recording & pause flags
+        store.reversePasteQueue()
+        XCTAssertEqual(store.pasteQueueIDs, [c1.id, c2.id, c3.id])
+        store.toggleQueueRecording()
+        XCTAssertTrue(store.isQueueRecording)
+        store.toggleQueuePause()
+        XCTAssertTrue(store.isQueuePaused)
+
+        // Skip head and clear resets every flag cleanly
+        store.skipNextQueuedItem()
+        XCTAssertEqual(store.pasteQueueIDs, [c2.id, c3.id])
+        store.clearPasteQueue()
+        XCTAssertTrue(store.pasteQueueIDs.isEmpty)
+        XCTAssertFalse(store.isQueueRecording)
+        XCTAssertFalse(store.isQueuePaused)
+        XCTAssertEqual(store.queueSessionCompleted, 0)
+    }
+
+    func testUpdateStatusUpToDateTimestampAndAppSettingsFullRoundTrip() throws {
+        let checkedDate = Date(timeIntervalSince1970: 1_765_432_100)
+        let s1 = UpdateStatus.upToDate(checkedAt: checkedDate)
+        let s2 = UpdateStatus.upToDate(checkedAt: checkedDate)
+        let s3 = UpdateStatus.upToDate(checkedAt: checkedDate.addingTimeInterval(60))
+        XCTAssertEqual(s1, s2)
+        XCTAssertNotEqual(s1, s3)
+        if case .upToDate(let ts) = s1 {
+            XCTAssertEqual(ts.timeIntervalSince1970, checkedDate.timeIntervalSince1970, accuracy: 0.001)
+        } else {
+            XCTFail("Expected .upToDate case")
+        }
+
+        // Full AppSettings round-trip across preferences
+        var settings = AppSettings()
+        settings.language = .ja
+        settings.cardDensity = .compact
+        settings.historyLimit = 750
+        settings.autoCheckUpdates = false
+        settings.notchShelfMode = .bentoGrid
+        settings.notchVisualStyle = .titanium
+        settings.notchExternalDisplayMode = .belowMenuBar
+        settings.notchTriggerMode = .hoverInstant
+        settings.notchCollapseDelay = .relaxed
+        settings.ignoredBundleIDs = ["com.1password.1password", "com.bitwarden.desktop"]
+
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        XCTAssertEqual(decoded.language, .ja)
+        XCTAssertEqual(decoded.cardDensity, .compact)
+        XCTAssertEqual(decoded.historyLimit, 750)
+        XCTAssertEqual(decoded.autoCheckUpdates, false)
+        XCTAssertEqual(decoded.notchShelfMode, .bentoGrid)
+        XCTAssertEqual(decoded.notchVisualStyle, .titanium)
+        XCTAssertEqual(decoded.notchExternalDisplayMode, .belowMenuBar)
+        XCTAssertEqual(decoded.notchTriggerMode, .hoverInstant)
+        XCTAssertEqual(decoded.notchCollapseDelay, .relaxed)
+        XCTAssertEqual(decoded.ignoredBundleIDs, ["com.1password.1password", "com.bitwarden.desktop"])
+    }
 }

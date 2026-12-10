@@ -48,6 +48,7 @@ struct SettingsView: View {
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var diskUsageText: String = "—"
     @State private var copiedBrewCommand: Bool = false
+    @State private var copiedBrewToken: Int = 0
 
     init(initialSectionRawValue: String? = nil) {
         let initial = initialSectionRawValue.flatMap(SettingsSection.init(rawValue:)) ?? .general
@@ -95,6 +96,9 @@ struct SettingsView: View {
             accessibilityGranted = PasteService.hasAccessibilityPermission
             launchAtLogin = LaunchAtLoginService.isEnabled
             refreshDiskUsage()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityGranted = PasteService.hasAccessibilityPermission
         }
         .onReceive(NotificationCenter.default.publisher(for: AppCoordinator.selectSettingsSectionNotification)) { note in
             if let raw = note.object as? String,
@@ -553,7 +557,7 @@ struct SettingsView: View {
 
     private func notchStudioBackdropColors(for style: NotchVisualStyle, enabled: Bool) -> [Color] {
         guard enabled else {
-            return [(Color(hex: "#6366F1") ?? .indigo).opacity(0.08), (Color(hex: "#06B6D4") ?? .cyan).opacity(0.04)]
+            return [Color(white: 0.14).opacity(0.65), Color(white: 0.10).opacity(0.65)]
         }
         switch style {
         case .cyberNeon:
@@ -732,12 +736,13 @@ struct SettingsView: View {
                 shortcutRow(store.t(.shortcutResetFilters), keys: "⌘ ⇧ R")
                 shortcutRow(store.t(.shortcutPreviewSave), keys: "⌘ S")
                 shortcutRow(store.t(.shortcutNewSnippet), keys: "⌘ N")
-                shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F")
+                shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F / ⌘ L")
                 shortcutRow(store.t(.shortcutPinSelected), keys: "⌘ P")
                 shortcutRow(store.t(.shortcutDeleteSelected), keys: "⌘ ⌫")
                 shortcutRow(store.t(.shortcutUndoDelete), keys: "⌘ Z")
                 shortcutRow(store.t(.shortcutSelectAll), keys: "⌘ A / ⌘Click / ⇧Click")
                 shortcutRow(store.t(.settings), keys: "⌘ ,")
+                shortcutRow(store.t(.close), keys: "Esc / ⌘ W")
             }
 
             Section(store.t(.tabNotchShelf)) {
@@ -822,6 +827,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.red.opacity(0.85))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(store.t(.delete))
                     }
                 }
 
@@ -1143,10 +1149,13 @@ struct SettingsView: View {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyRawValue("brew update && brew upgrade --cask sayhia/tap/klipra", label: "Homebrew")
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                        copiedBrewToken += 1
+                        let expected = copiedBrewToken
+                        withAnimation(.easeOut(duration: 0.14)) {
                             copiedBrewCommand = true
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                            guard copiedBrewToken == expected else { return }
                             withAnimation(.easeOut(duration: 0.16)) {
                                 copiedBrewCommand = false
                             }
@@ -1239,12 +1248,15 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
-        case .upToDate:
+        case .upToDate(let checkedAt):
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(Color(nsColor: .systemGreen))
                 Text("\(store.t(.updateUpToDateStatus)) (\(appVersionLabel))")
                     .font(.system(size: 12, weight: .medium))
+                Text("· \(checkedAt.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
         case .available(let release):
             HStack(spacing: 6) {

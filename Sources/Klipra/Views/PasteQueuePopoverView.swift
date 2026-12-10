@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PasteQueuePopoverView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recPulse: Bool = false
     @State private var isHoveringPasteNext: Bool = false
 
@@ -23,6 +24,7 @@ struct PasteQueuePopoverView: View {
 
                 Text(store.tf(.pasteQueueLabel, items.count))
                     .font(.system(size: 13.5, weight: .semibold))
+                    .monospacedDigit()
                     .contentTransition(.numericText())
 
                 Spacer()
@@ -236,10 +238,23 @@ struct PasteQueuePopoverView: View {
         }
         .padding(14)
         .frame(width: 326)
-        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: store.pasteQueueIDs)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: store.pasteQueueIDs)
         .onAppear {
+            syncRecPulse(recording: store.isQueueRecording)
+        }
+        .onChange(of: store.isQueueRecording) { _, recording in
+            syncRecPulse(recording: recording)
+        }
+    }
+
+    private func syncRecPulse(recording: Bool) {
+        if recording && !reduceMotion {
             withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
                 recPulse = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.14)) {
+                recPulse = false
             }
         }
     }

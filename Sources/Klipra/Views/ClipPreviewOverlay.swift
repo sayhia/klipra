@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ClipPreviewOverlay: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let onClose: () -> Void
 
@@ -18,6 +19,9 @@ struct ClipPreviewOverlay: View {
     @State private var newTagText: String = ""
     @State private var copiedCodeFeedback: Bool = false
     @State private var copiedHeroHexFeedback: Bool = false
+    @State private var copiedCodeToken: Int = 0
+    @State private var copiedHeroHexToken: Int = 0
+    @FocusState private var isTextEditorFocused: Bool
 
     private var parsedColor: ParsedColor? {
         guard item.type == .color, let raw = item.colorHex ?? item.textContent else { return nil }
@@ -523,7 +527,7 @@ struct ClipPreviewOverlay: View {
                             imageZoom = imageZoom > 1.05 ? 1.0 : 2.0
                         }
                     }
-                    .animation(.spring(response: 0.26, dampingFraction: 0.84), value: imageZoom)
+                    .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: imageZoom)
                     .overlay(alignment: .bottomLeading) {
                         if !extractedPalette.isEmpty {
                             HStack(spacing: 5) {
@@ -567,6 +571,7 @@ struct ClipPreviewOverlay: View {
                         }
                         .padding(12)
                         .frame(width: 245)
+                        .background(Color.primary.opacity(0.025))
                     }
                 }
             }
@@ -581,10 +586,13 @@ struct ClipPreviewOverlay: View {
                             Button {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                 store.copyRawValue(color.hexString, label: "HEX")
-                                withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                                copiedHeroHexToken += 1
+                                let expected = copiedHeroHexToken
+                                withAnimation(.easeOut(duration: 0.16)) {
                                     copiedHeroHexFeedback = true
                                 }
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                    guard copiedHeroHexToken == expected else { return }
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         copiedHeroHexFeedback = false
                                     }
@@ -756,10 +764,13 @@ struct ClipPreviewOverlay: View {
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                             store.copyRawValue(svgText, label: "SVG")
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                            copiedCodeToken += 1
+                            let expected = copiedCodeToken
+                            withAnimation(.easeOut(duration: 0.16)) {
                                 copiedCodeFeedback = true
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                guard copiedCodeToken == expected else { return }
                                 withAnimation(.easeOut(duration: 0.16)) {
                                     copiedCodeFeedback = false
                                 }
@@ -841,10 +852,13 @@ struct ClipPreviewOverlay: View {
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                             store.copyRawValue(code, label: lang)
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+                            copiedCodeToken += 1
+                            let expected = copiedCodeToken
+                            withAnimation(.easeOut(duration: 0.16)) {
                                 copiedCodeFeedback = true
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                guard copiedCodeToken == expected else { return }
                                 withAnimation(.easeOut(duration: 0.16)) {
                                     copiedCodeFeedback = false
                                 }
@@ -1197,6 +1211,32 @@ struct ClipPreviewOverlay: View {
                     }
 
                     Spacer()
+                    if !isEditingText && !rawText.isEmpty {
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyRawValue(rawText, label: store.t(.copied))
+                            copiedCodeToken += 1
+                            let expected = copiedCodeToken
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                copiedCodeFeedback = true
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                guard copiedCodeToken == expected else { return }
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    copiedCodeFeedback = false
+                                }
+                            }
+                        } label: {
+                            Label(
+                                copiedCodeFeedback ? store.t(.copied) : store.t(.copy),
+                                systemImage: copiedCodeFeedback ? "checkmark.circle.fill" : "doc.on.doc"
+                            )
+                            .foregroundStyle(copiedCodeFeedback ? Color(nsColor: .systemGreen) : .primary)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
                     Button {
                         store.exportSingleClipToFile(item)
                     } label: {
@@ -1206,11 +1246,26 @@ struct ClipPreviewOverlay: View {
                     .controlSize(.small)
                     .help(store.t(.exportClipFile))
 
+                    if isEditingText {
+                        Button(store.t(.cancel)) {
+                            editedText = item.textContent ?? ""
+                            isEditingText = false
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
                     Button(store.t(isEditingText ? .saveChanges : .editText)) {
                         if isEditingText {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             store.updateClipText(editedText, for: item.id)
+                            isEditingText = false
+                        } else {
+                            isEditingText = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                isTextEditorFocused = true
+                            }
                         }
-                        isEditingText.toggle()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -1220,6 +1275,7 @@ struct ClipPreviewOverlay: View {
 
                 if isEditingText {
                     TextEditor(text: $editedText)
+                        .focused($isTextEditorFocused)
                         .font(.system(size: 13))
                         .padding(10)
                 } else {
@@ -1603,6 +1659,7 @@ private struct CopyableFormatRow: View {
 
     @State private var isHovering = false
     @State private var didCopy = false
+    @State private var copyToken = 0
 
     var body: some View {
         HStack {
@@ -1618,10 +1675,13 @@ private struct CopyableFormatRow: View {
             Button {
                 NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                 onCopy()
-                withAnimation(.spring(response: 0.2, dampingFraction: 0.8)) {
+                copyToken += 1
+                let expected = copyToken
+                withAnimation(.easeOut(duration: 0.14)) {
                     didCopy = true
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                    guard copyToken == expected else { return }
                     withAnimation(.easeOut(duration: 0.16)) {
                         didCopy = false
                     }

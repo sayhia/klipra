@@ -10,6 +10,8 @@ struct QRCodePopoverView: View {
 
     @State private var copiedImageFeedback = false
     @State private var copiedTextFeedback = false
+    @State private var imageFeedbackToken = 0
+    @State private var textFeedbackToken = 0
     @State private var correctionLevel: String = "M"
     @State private var cachedQRImage: NSImage? = nil
     @State private var isHoveringCopy = false
@@ -198,16 +200,22 @@ struct QRCodePopoverView: View {
 
     private func triggerImageFeedback() {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        imageFeedbackToken += 1
+        let expected = imageFeedbackToken
         copiedImageFeedback = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            guard imageFeedbackToken == expected else { return }
             copiedImageFeedback = false
         }
     }
 
     private func triggerTextFeedback() {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        textFeedbackToken += 1
+        let expected = textFeedbackToken
         copiedTextFeedback = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+            guard textFeedbackToken == expected else { return }
             copiedTextFeedback = false
         }
     }
@@ -256,6 +264,7 @@ struct DataURIPopoverView: View {
     @Namespace private var formatNamespace
     @State private var selectedFormat: DataURIFormat = .dataURI
     @State private var copiedFeedback = false
+    @State private var copyFeedbackToken = 0
     @State private var cachedPayload: DataURIPayload? = nil
     @State private var isHoveringCopy = false
 
@@ -364,8 +373,11 @@ struct DataURIPopoverView: View {
             Button {
                 NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                 store.copyAsDataURI(item, format: selectedFormat)
+                copyFeedbackToken += 1
+                let expected = copyFeedbackToken
                 copiedFeedback = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    guard copyFeedbackToken == expected else { return }
                     copiedFeedback = false
                 }
             } label: {

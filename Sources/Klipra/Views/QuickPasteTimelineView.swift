@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct QuickPasteTimelineView: View {
     @EnvironmentObject private var store: ClipboardStore
     @ObservedObject private var updater = UpdateService.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onToggleNotch: () -> Void
     let onOpenSettings: () -> Void
     let onDismiss: () -> Void
@@ -33,6 +34,7 @@ struct QuickPasteTimelineView: View {
                 topToolbar
                 Divider().opacity(0.45)
                 timelineCarousel
+                Divider().opacity(0.38)
                 bottomShortcutHintBar
             }
         }
@@ -183,6 +185,8 @@ struct QuickPasteTimelineView: View {
                     .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 1)
             )
             .animation(.easeOut(duration: 0.14), value: isSearchFocused)
+
+            pillDivider
 
             // Filter pills + Collections
             ScrollView(.horizontal, showsIndicators: false) {
@@ -643,8 +647,12 @@ struct QuickPasteTimelineView: View {
                         }
                         .onChange(of: store.selectedClipID) { _, newID in
                             if let newID {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                if reduceMotion {
                                     proxy.scrollTo(newID, anchor: .center)
+                                } else {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                        proxy.scrollTo(newID, anchor: .center)
+                                    }
                                 }
                             }
                         }
@@ -810,15 +818,15 @@ struct QuickPasteTimelineView: View {
                                     .frame(width: 6, height: 6)
                             } else {
                                 Image(systemName: "list.number")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Color(nsColor: .systemGreen))
                             }
                             Text(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count))
                                 .font(.system(size: 10.5, weight: .semibold))
                             if store.isQueueRecording {
                                 Text(store.t(.queueRecordingBadge))
                                     .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(Color(nsColor: .systemRed))
                             }
                         }
                     }
@@ -830,19 +838,21 @@ struct QuickPasteTimelineView: View {
 
                     if !store.pasteQueueIDs.isEmpty {
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                             store.pasteNextFromQueue()
                         } label: {
                             Text("\(store.t(.pasteNextQueue)) ⌘V")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(Color(hex: "#10B981") ?? .green, in: Capsule())
+                                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
 
                     Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.clearPasteQueue()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -854,7 +864,7 @@ struct QuickPasteTimelineView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background((Color(hex: "#10B981") ?? .green).opacity(0.12), in: Capsule())
+                .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 Text(store.t(.queueOptionClickHint))
                     .font(.system(size: 10))

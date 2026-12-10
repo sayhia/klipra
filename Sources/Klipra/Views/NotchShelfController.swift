@@ -696,8 +696,15 @@ final class NotchShelfController: NSObject {
         let isEditingText = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-        // Cmd+F or '/' (when not typing) -> Toggle & focus inline Notch search bar
-        if (modifiers == .command && event.charactersIgnoringModifiers?.lowercased() == "f")
+        // Cmd+W -> Collapse Notch Shelf cleanly (standard macOS panel close)
+        if modifiers == .command && event.keyCode == 13 {
+            notchModel.isPinnedOpen = false
+            collapse(force: true)
+            return nil
+        }
+
+        // Cmd+F, Cmd+L, or '/' (when not typing) -> Toggle & focus inline Notch search bar
+        if (modifiers == .command && (event.charactersIgnoringModifiers?.lowercased() == "f" || event.charactersIgnoringModifiers?.lowercased() == "l"))
             || (!isEditingText && modifiers.isEmpty && event.charactersIgnoringModifiers == "/") {
             withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
                 if store.settings.notchShelfMode != .commandList {
@@ -992,8 +999,9 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 35: // P -> Pin/Unpin selected item
-            if !isEditingText, modifiers.isEmpty, let selected = notchModel.selectedItem(in: store) {
+        case 35: // P (when not typing) or Cmd+P -> Pin/Unpin selected item
+            if ((!isEditingText && modifiers.isEmpty) || modifiers == .command),
+               let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.alignment)
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
                     store.togglePin(selected)
@@ -1011,8 +1019,9 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 51: // Backspace (when not typing) or Cmd+Backspace (anywhere) -> Delete selected item
-            let canDelete = (!isEditingText && modifiers.isEmpty) || modifiers == .command
+        case 51: // Backspace (when not typing) or Cmd+Backspace (when not editing non-empty search text) -> Delete selected item
+            let canDelete = (!isEditingText && modifiers.isEmpty)
+                || (modifiers == .command && (!isEditingText || notchModel.searchQuery.isEmpty))
             if canDelete, let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.generic)
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
