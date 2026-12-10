@@ -153,6 +153,7 @@ final class AppCoordinator: ObservableObject {
             rootView: SettingsView()
                 .environmentObject(store)
         )
+        hosting.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 570, height: 470),
             styleMask: [.titled, .closable, .miniaturizable],

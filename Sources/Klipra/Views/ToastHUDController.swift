@@ -78,6 +78,7 @@ final class ToastHUDController: NSObject {
             rootView: ToastHUDView()
                 .environmentObject(store)
         )
+        hosting.sizingOptions = []
         let newPanel = ToastHUDPanel(
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 68),
             styleMask: [.borderless, .nonactivatingPanel],

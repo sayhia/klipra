@@ -94,6 +94,7 @@ final class QuickPreviewPanelController: NSObject {
             .environmentObject(store)
 
         let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
         let newPanel = QuickPreviewPanel(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
             styleMask: [.borderless, .fullSizeContentView],

@@ -115,6 +115,7 @@ final class PasteQueueFloatingController: NSObject {
         .environmentObject(store)
 
         let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
         let newPanel = PasteQueueFloatingPanel(
             contentRect: NSRect(x: 0, y: 0, width: 312, height: 180),
             styleMask: [.borderless, .nonactivatingPanel],

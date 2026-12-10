@@ -130,6 +130,7 @@ final class QuickPastePanelController: NSObject {
         .environmentObject(store)
 
         let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
         let newPanel = QuickPastePanel(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 360),
             styleMask: [.borderless, .fullSizeContentView],

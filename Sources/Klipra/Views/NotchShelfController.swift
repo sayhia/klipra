@@ -351,6 +351,11 @@ final class NotchShelfController: NSObject {
         )
 
         let hosting = HoverTrackingHostingView(rootView: rootView)
+        // Prevent NSHostingView from mutating window min/max constraints inside updateConstraints(),
+        // which triggers an infinite constraint-update exception on macOS 15+ when resizing custom panels.
+        hosting.sizingOptions = []
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        hosting.autoresizingMask = [.width, .height]
         hosting.onHoverChanged = { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.evaluateCursorHoverState()
