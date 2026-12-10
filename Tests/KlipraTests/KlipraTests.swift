@@ -1358,4 +1358,75 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(NotchTab.visuals.orderIndex, 1)
         XCTAssertEqual(NotchTab.pinned.orderIndex, 2)
     }
+
+    func testNotchFourDifferentiatedFormModesGeometryAndBackwardsCompat() throws {
+        // Legacy JSON without notchShelfMode defaults cleanly to .carousel
+        let legacyJSON = #"{"notchShelfEnabled":true,"notchVisualStyle":"obsidian"}"#
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.notchShelfMode, .carousel)
+
+        // Round-trip every NotchShelfMode & verify full cycling
+        var modeCursor = NotchShelfMode.carousel
+        var seen: [NotchShelfMode] = []
+        for _ in 0..<NotchShelfMode.allCases.count {
+            seen.append(modeCursor)
+            var s = AppSettings()
+            s.notchShelfMode = modeCursor
+            let rt = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+            XCTAssertEqual(rt.notchShelfMode, modeCursor)
+            modeCursor = modeCursor.next
+        }
+        XCTAssertEqual(Set(seen), Set(NotchShelfMode.allCases))
+        XCTAssertEqual(modeCursor, .carousel)
+        XCTAssertEqual(NotchShelfMode.allCases.count, 4)
+        XCTAssertEqual(NotchVisualStyle.curatedPrimary.count, 4)
+
+        // Verify all 4 modes produce genuinely distinct physical silhouettes & proportions!
+        let screen = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
+            safeAreaTop: 37,
+            hardwareNotchWidth: 196
+        )
+        func solve(_ mode: NotchShelfMode) -> NotchLayoutSolution {
+            NotchGeometryEngine.solve(
+                screen: screen,
+                request: NotchLayoutRequest(
+                    isExpanded: true,
+                    isPulsing: false,
+                    showSearchField: false,
+                    hasInlineQueueBar: false,
+                    isHoveringPill: false,
+                    shelfMode: mode,
+                    externalDisplayMode: .autoHideEdge,
+                    shelfSize: .standard,
+                    hideInFullScreen: true,
+                    forceShowInFullScreen: false
+                )
+            )
+        }
+
+        let carousel = solve(.carousel)
+        let commandPod = solve(.commandList)
+        let miniStrip = solve(.miniStrip)
+        let bentoGrid = solve(.bentoGrid)
+
+        // Mini Strip is ultra-slim (< 80pt tall)
+        XCTAssertLessThan(miniStrip.shellHeight, 80)
+        // Command Pod is narrow (< 460pt wide) and tall (> 300pt tall)
+        XCTAssertLessThan(commandPod.shellWidth, 460)
+        XCTAssertGreaterThan(commandPod.shellHeight, 300)
+        // Bento Grid is medium width and taller than Visual Deck carousel
+        XCTAssertGreaterThan(bentoGrid.shellWidth, commandPod.shellWidth)
+        XCTAssertLessThan(bentoGrid.shellWidth, carousel.shellWidth)
+        XCTAssertGreaterThan(bentoGrid.shellHeight, carousel.shellHeight)
+        // All 4 modes have distinct (width, height) silhouettes
+        let silhouettes = Set([
+            "\(Int(carousel.shellWidth))x\(Int(carousel.shellHeight))",
+            "\(Int(commandPod.shellWidth))x\(Int(commandPod.shellHeight))",
+            "\(Int(miniStrip.shellWidth))x\(Int(miniStrip.shellHeight))",
+            "\(Int(bentoGrid.shellWidth))x\(Int(bentoGrid.shellHeight))"
+        ])
+        XCTAssertEqual(silhouettes.count, 4)
+    }
 }

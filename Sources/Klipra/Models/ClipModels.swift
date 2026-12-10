@@ -467,6 +467,66 @@ enum CardDensity: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
+    case carousel
+    case commandList
+    case miniStrip
+    case bentoGrid
+
+    var id: String { rawValue }
+
+    var preferredWidth: CGFloat {
+        switch self {
+        case .carousel: return 788
+        case .commandList: return 436
+        case .miniStrip: return 660
+        case .bentoGrid: return 588
+        }
+    }
+
+    var baseExpandedHeight: CGFloat {
+        switch self {
+        case .carousel: return 220
+        case .commandList: return 318
+        case .miniStrip: return 68
+        case .bentoGrid: return 288
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .carousel: return "rectangle.split.3x1.fill"
+        case .commandList: return "list.bullet.rectangle.portrait.fill"
+        case .miniStrip: return "capsule.portrait.tophalf.filled"
+        case .bentoGrid: return "square.grid.3x2.fill"
+        }
+    }
+
+    var next: NotchShelfMode {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .carousel }
+        return all[(idx + 1) % all.count]
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .carousel: return .notchModeCarousel
+        case .commandList: return .notchModeCommandList
+        case .miniStrip: return .notchModeMiniStrip
+        case .bentoGrid: return .notchModeBentoGrid
+        }
+    }
+
+    var subtitleL10nKey: L10nKey {
+        switch self {
+        case .carousel: return .notchModeCarouselDesc
+        case .commandList: return .notchModeCommandListDesc
+        case .miniStrip: return .notchModeMiniStripDesc
+        case .bentoGrid: return .notchModeBentoGridDesc
+        }
+    }
+}
+
 enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
     case obsidian
     case frostedGlass
@@ -476,6 +536,9 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
     case cyberNeon
     case sunsetGlow
     case emeraldGlass
+
+    /// Curated primary styles shown in the streamlined Settings UI (keeps full 8-case decoding compatibility).
+    static let curatedPrimary: [NotchVisualStyle] = [.obsidian, .frostedGlass, .aurora, .minimal]
 
     var id: String { rawValue }
 
@@ -796,6 +859,7 @@ struct AppSettings: Codable, Equatable {
     var pasteAsPlainTextByDefault: Bool = false
     var notchShelfEnabled: Bool = true
     var notchHoverToOpen: Bool = true
+    var notchShelfMode: NotchShelfMode = .carousel
     var notchVisualStyle: NotchVisualStyle = .obsidian
     var notchAccentTint: NotchAccentTint = .dynamic
     var notchCardStyle: NotchCardStyle = .richVisual
@@ -841,6 +905,7 @@ struct AppSettings: Codable, Equatable {
         pasteAsPlainTextByDefault = try container.decodeIfPresent(Bool.self, forKey: .pasteAsPlainTextByDefault) ?? defaults.pasteAsPlainTextByDefault
         notchShelfEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchShelfEnabled) ?? defaults.notchShelfEnabled
         notchHoverToOpen = try container.decodeIfPresent(Bool.self, forKey: .notchHoverToOpen) ?? defaults.notchHoverToOpen
+        notchShelfMode = try container.decodeIfPresent(NotchShelfMode.self, forKey: .notchShelfMode) ?? defaults.notchShelfMode
         notchVisualStyle = try container.decodeIfPresent(NotchVisualStyle.self, forKey: .notchVisualStyle) ?? defaults.notchVisualStyle
         notchAccentTint = try container.decodeIfPresent(NotchAccentTint.self, forKey: .notchAccentTint) ?? defaults.notchAccentTint
         notchCardStyle = try container.decodeIfPresent(NotchCardStyle.self, forKey: .notchCardStyle) ?? defaults.notchCardStyle

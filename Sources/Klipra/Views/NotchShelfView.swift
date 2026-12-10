@@ -471,6 +471,10 @@ struct NotchShelfView: View {
         notchModel.selectedItem(in: store)
     }
 
+    private var shelfMode: NotchShelfMode {
+        store.settings.notchShelfMode
+    }
+
     private var shelfSize: NotchShelfSize {
         store.settings.notchShelfSize
     }
@@ -501,12 +505,22 @@ struct NotchShelfView: View {
 
     private var shellHeight: CGFloat {
         if notchModel.isExpanded {
-            let baseExpanded = shelfSize.expandedBaseHeight + (notchModel.hasHardwareNotch ? 2 : 0)
-            let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
-            let styleExtra: CGFloat = notchModel.showStyleDrawer ? 42 : 0
-            let inspectorExtra: CGFloat = notchModel.showInlineInspector ? 124 : 0
             let queueExtra: CGFloat = hasInlineQueueBar ? 32 : 0
-            return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
+            switch shelfMode {
+            case .carousel:
+                let baseExpanded = shelfSize.expandedBaseHeight + (notchModel.hasHardwareNotch ? 2 : 0)
+                let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
+                let styleExtra: CGFloat = notchModel.showStyleDrawer ? 42 : 0
+                let inspectorExtra: CGFloat = notchModel.showInlineInspector ? 124 : 0
+                return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
+            case .commandList:
+                return shelfMode.baseExpandedHeight + (notchModel.hasHardwareNotch ? 4 : 0) + queueExtra
+            case .miniStrip:
+                return shelfMode.baseExpandedHeight + (notchModel.hasHardwareNotch ? 4 : 0)
+            case .bentoGrid:
+                let searchExtra: CGFloat = notchModel.showSearchField ? 36 : 0
+                return shelfMode.baseExpandedHeight + (notchModel.hasHardwareNotch ? 4 : 0) + searchExtra + queueExtra
+            }
         }
         if notchModel.capturePulseClip != nil {
             return max(38, notchModel.notchBaseHeight + 4)
@@ -779,6 +793,7 @@ struct NotchShelfView: View {
         .animation(.easeInOut(duration: 0.20), value: notchModel.isDropTargeted)
         .animation(.easeInOut(duration: 0.22), value: store.settings.notchVisualStyle)
         .animation(.easeInOut(duration: 0.20), value: store.settings.notchAccentTint)
+        .animation(motionAnim, value: store.settings.notchShelfMode)
         .animation(motionAnim, value: store.settings.notchCardStyle)
         .animation(motionAnim, value: store.settings.notchShelfSize)
         .animation(motionAnim, value: hasInlineQueueBar)
@@ -1352,8 +1367,22 @@ struct NotchShelfView: View {
 
         Button(store.t(.notchTimelineButton)) { onOpenTimeline() }
 
+        Menu(store.t(.notchSwitchModeMenu)) {
+            ForEach(NotchShelfMode.allCases) { mode in
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    store.settings.notchShelfMode = mode
+                } label: {
+                    Label(
+                        store.t(mode.l10nKey),
+                        systemImage: store.settings.notchShelfMode == mode ? "checkmark" : mode.systemImage
+                    )
+                }
+            }
+        }
+
         Menu(store.t(.notchSwitchStyleMenu)) {
-            ForEach(NotchVisualStyle.allCases) { style in
+            ForEach(NotchVisualStyle.curatedPrimary) { style in
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.settings.notchVisualStyle = style
@@ -1375,35 +1404,6 @@ struct NotchShelfView: View {
                     Label(
                         store.t(mode.l10nKey),
                         systemImage: store.settings.notchExternalDisplayMode == mode ? "checkmark" : "display"
-                    )
-                }
-            }
-        }
-
-        Menu(store.t(.notchSwitchTriggerMenu)) {
-            ForEach(NotchTriggerMode.allCases) { mode in
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.settings.notchTriggerMode = mode
-                    store.settings.notchHoverToOpen = (mode != .clickOnly)
-                } label: {
-                    Label(
-                        store.t(mode.l10nKey),
-                        systemImage: store.settings.notchTriggerMode == mode ? "checkmark" : "cursorarrow.click"
-                    )
-                }
-            }
-        }
-
-        Menu(store.t(.notchSwitchSizeMenu)) {
-            ForEach(NotchShelfSize.allCases) { size in
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.settings.notchShelfSize = size
-                } label: {
-                    Label(
-                        store.t(size.l10nKey),
-                        systemImage: store.settings.notchShelfSize == size ? "checkmark" : "arrow.left.and.right"
                     )
                 }
             }
@@ -1489,9 +1489,57 @@ struct NotchShelfView: View {
         }
     }
 
-    // MARK: - Expanded Notch Shelf Content
+    // MARK: - Expanded Notch Shelf Content (4 Radically Differentiated Modes)
 
     private var expandedShelfContent: some View {
+        Group {
+            switch shelfMode {
+            case .carousel:
+                carouselExpandedLayout
+            case .commandList:
+                commandPodExpandedLayout
+            case .miniStrip:
+                miniStripExpandedLayout
+            case .bentoGrid:
+                bentoGridExpandedLayout
+            }
+        }
+        .overlay(alignment: .top) {
+            if let banner = notchModel.styleSwitchBanner {
+                HStack(spacing: 5) {
+                    Image(systemName: shelfMode.systemImage)
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(banner)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4)
+                .background(.black.opacity(0.84), in: Capsule())
+                .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.65), lineWidth: 0.9))
+                .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+                .padding(.top, shelfMode == .miniStrip ? 8 : 42)
+                .transition(.scale(scale: 0.88).combined(with: .opacity))
+            }
+        }
+    }
+
+    private func cycleShelfModeLive() {
+        let next = store.settings.notchShelfMode.next
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        withAnimation(motionAnim) {
+            store.settings.notchShelfMode = next
+            notchModel.showInlineInspector = false
+            notchModel.showStyleDrawer = false
+        }
+        notchModel.triggerStyleSwitchBanner(
+            store.tf(.notchModeSwitchedFormat, store.t(next.l10nKey))
+        )
+    }
+
+    // MARK: - Mode 1: Visual Deck (Horizontal Carousel)
+
+    private var carouselExpandedLayout: some View {
         let stripHeight = shelfSize.tileHeight + 16
         return VStack(spacing: 0) {
             expandedHeaderBar
@@ -1578,23 +1626,631 @@ struct NotchShelfView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 10)
         }
-        .overlay(alignment: .top) {
-            if let banner = notchModel.styleSwitchBanner {
-                HStack(spacing: 5) {
-                    Image(systemName: visualStyle.systemImage)
-                        .font(.system(size: 9.5, weight: .bold))
-                    Text(banner)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+    }
+
+    // MARK: - Mode 2: Command Pod (Raycast / Spotlight Tall Vertical Search List)
+
+    private var commandPodExpandedLayout: some View {
+        let items = Array(shelfItems.prefix(12))
+        return VStack(spacing: 0) {
+            // Integrated instant search + tab switcher header
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ambientAccent)
+
+                TextField(store.t(.notchCommandSearchPlaceholder), text: $notchModel.searchQuery)
+                    .textFieldStyle(.plain)
+                    .focused($isSearchFocused)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+
+                if !notchModel.searchQuery.isEmpty {
+                    Button {
+                        notchModel.searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 4)
-                .background(.black.opacity(0.84), in: Capsule())
-                .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.65), lineWidth: 0.9))
-                .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-                .padding(.top, 42)
-                .transition(.scale(scale: 0.88).combined(with: .opacity))
+
+                // Compact Tab cycler pill
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(motionAnim) {
+                        notchModel.activeTab = notchModel.activeTab.next
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: notchModel.activeTab.systemImage)
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text(store.t(notchModel.activeTab.l10nKey))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+
+                NotchToolbarIconButton(
+                    systemName: shelfMode.systemImage,
+                    isActive: true,
+                    activeTint: ambientAccent,
+                    tooltip: store.t(.notchCycleModeTooltip),
+                    isCircular: true
+                ) {
+                    cycleShelfModeLive()
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, notchModel.hasHardwareNotch ? 12 : 11)
+            .padding(.bottom, 8)
+
+            Rectangle()
+                .fill(palette.dividerTint)
+                .frame(height: 0.7)
+                .padding(.horizontal, 14)
+
+            if hasInlineQueueBar {
+                inlineQueueStrip
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+            }
+
+            // Vertical Keyboard-First Command List
+            if items.isEmpty {
+                emptyShelfPlaceholder
+                    .padding(14)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 3) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                commandPodRow(item: item, index: index)
+                                    .id(item.id)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                    }
+                    .onChange(of: notchModel.selectedItemID) { _, newID in
+                        if let newID {
+                            withAnimation(motionAnim) {
+                                proxy.scrollTo(newID, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle()
+                .fill(palette.dividerTint)
+                .frame(height: 0.7)
+                .padding(.horizontal, 14)
+
+            // Crisp Command Pod Footer
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    shortcutHintBadge(key: "↑↓", label: store.t(.notchFooterSwitch)) {
+                        stepSelection(by: 1)
+                    }
+                    shortcutHintBadge(key: "⏎", label: store.t(.notchFooterPaste)) {
+                        if let item = selectedItem {
+                            notchModel.triggerPastedFeedback(for: item.id)
+                            store.pasteClip(item)
+                        }
+                    }
+                    shortcutHintBadge(key: "⌘M", label: store.t(shelfMode.next.l10nKey)) {
+                        cycleShelfModeLive()
+                    }
+                }
+                Spacer()
+                Button {
+                    onOpenTimeline()
+                } label: {
+                    Image(systemName: "rectangle.stack.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+                .help(store.t(.notchTimelineButton))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func commandPodRow(item: ClipItem, index: Int) -> some View {
+        let isSelected = notchModel.selectedItemID == item.id
+        let isPasted = notchModel.recentlyPastedID == item.id
+        let isSecret = store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+        let rowAccent = accentColor(for: item)
+
+        return HStack(spacing: 9) {
+            // Leading 26x26 mini visual badge
+            ZStack {
+                if (item.type == .image || item.type == .screenshot),
+                   let thumb = store.storage.loadThumbnail(item: item) {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 26, height: 26)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else if item.type == .color,
+                          let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(parsed.swiftUIColor)
+                        .frame(width: 26, height: 26)
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.7))
+                } else if item.type == .file, let path = item.filePaths?.first {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(rowAccent.opacity(0.20))
+                        .frame(width: 26, height: 26)
+                    Image(systemName: isSecret ? "lock.shield.fill" : item.type.systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isSecret ? (Color(hex: "#FBBF24") ?? .orange) : rowAccent)
+                }
+            }
+
+            // Title + subtle metadata subtitle
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(isSecret ? "••••••••••••" : item.displayTitle)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.86))
+                    .lineLimit(1)
+
+                HStack(spacing: 4) {
+                    if let app = item.sourceAppName, !app.isEmpty {
+                        Text(app)
+                            .lineLimit(1)
+                        Text("·")
+                    }
+                    Text(item.localizedRelativeTimestamp(in: store.settings.language))
+                    if let res = item.resolutionText {
+                        Text("·")
+                        Text(res)
+                    } else if let chars = item.characterCount, chars > 0 {
+                        Text("·")
+                        Text(store.tf(.charsCountFormat, chars))
+                    }
+                }
+                .font(.system(size: 9.2))
+                .foregroundStyle(.white.opacity(0.46))
+            }
+
+            Spacer(minLength: 6)
+
+            if isPasted {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
+            } else {
+                HStack(spacing: 4) {
+                    if item.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
+                    }
+                    if let qPos = store.queuePosition(for: item.id) {
+                        Text("#\(qPos)")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1.5)
+                            .background((Color(hex: "#10B981") ?? .green).opacity(0.85), in: Capsule())
+                    }
+                    if index < 9 {
+                        Text("⌘\(index + 1)")
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(isSelected ? 0.85 : 0.36))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(isSelected ? 0.16 : 0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isSelected ? ambientAccent.opacity(0.24) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isSelected ? ambientAccent.opacity(0.55) : Color.clear, lineWidth: 0.8)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                notchModel.selectedItemID = item.id
+            }
+        }
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            if flags.contains(.option) {
+                store.toggleInPasteQueue(item)
+                return
+            }
+            if flags.contains(.command) {
+                notchModel.triggerPastedFeedback(for: item.id)
+                store.copyClipWithoutClosing(item)
+                return
+            }
+            notchModel.selectedItemID = item.id
+            notchModel.triggerPastedFeedback(for: item.id)
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            store.pasteClip(item, asPlainText: flags.contains(.shift))
+        }
+    }
+
+    // MARK: - Mode 3: Mini Strip (Ultra-Slim 68pt Single-Row Speed Bar)
+
+    private var miniStripExpandedLayout: some View {
+        let items = Array(shelfItems.prefix(6))
+        return HStack(spacing: 8) {
+            // Leading Mode Switcher Pill
+            NotchToolbarIconButton(
+                systemName: shelfMode.systemImage,
+                isActive: true,
+                activeTint: ambientAccent,
+                tooltip: store.t(.notchCycleModeTooltip),
+                isCircular: true
+            ) {
+                cycleShelfModeLive()
+            }
+
+            if items.isEmpty {
+                Text(store.t(.notchDropHint))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.50))
+                    .frame(maxWidth: .infinity)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            miniStripChip(item: item, index: index)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            // Trailing compact action controls
+            HStack(spacing: 4) {
+                if !store.pasteQueueIDs.isEmpty {
+                    Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                        store.pasteNextFromQueue()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 7.5, weight: .bold))
+                            Text("\(store.pasteQueueIDs.count)")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .frame(height: 24)
+                        .background((Color(hex: "#10B981") ?? .green).opacity(0.45), in: Capsule())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle())
+                    .help(store.t(.notchQueuePasteNext))
+                }
+
+                NotchToolbarIconButton(
+                    systemName: "rectangle.stack.fill",
+                    isActive: false,
+                    activeTint: ambientAccent,
+                    tooltip: store.t(.notchTimelineButton),
+                    isCircular: true
+                ) {
+                    onOpenTimeline()
+                }
+
+                NotchToolbarIconButton(
+                    systemName: "chevron.up",
+                    isActive: false,
+                    activeTint: .white,
+                    tooltip: "Esc",
+                    isCircular: true
+                ) {
+                    onCollapseRequest()
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func miniStripChip(item: ClipItem, index: Int) -> some View {
+        let isSelected = notchModel.selectedItemID == item.id
+        let isPasted = notchModel.recentlyPastedID == item.id
+        let isSecret = store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+        let chipAccent = accentColor(for: item)
+
+        return HStack(spacing: 6) {
+            if isPasted {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
+            } else if isSecret {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
+            } else {
+                miniPulseMediaBadge(for: item)
+            }
+
+            Text(isPasted ? store.t(.notchPastedBadge) : (isSecret ? "••••" : item.displayTitle))
+                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.86))
+                .lineLimit(1)
+                .frame(maxWidth: 96, alignment: .leading)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 32)
+        .background(
+            Capsule().fill(
+                isPasted
+                    ? (Color(hex: "#10B981") ?? .green).opacity(0.32)
+                    : (isSelected ? chipAccent.opacity(0.28) : Color.white.opacity(0.09))
+            )
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                isPasted
+                    ? (Color(hex: "#34D399") ?? .green)
+                    : (isSelected ? chipAccent.opacity(0.85) : Color.white.opacity(0.14)),
+                lineWidth: isSelected ? 1.2 : 0.7
+            )
+        )
+        .scaleEffect(isSelected ? 1.03 : 1.0)
+        .animation(motionAnim, value: isSelected)
+        .contentShape(Capsule())
+        .onHover { hovering in
+            if hovering {
+                notchModel.selectedItemID = item.id
+            }
+        }
+        .onTapGesture {
+            notchModel.selectedItemID = item.id
+            notchModel.triggerPastedFeedback(for: item.id)
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            store.pasteClip(item, asPlainText: NSEvent.modifierFlags.contains(.shift))
+        }
+    }
+
+    // MARK: - Mode 4: Bento Grid (3×2 Spatial Moodboard with 2D ↑↓←→ Navigation)
+
+    private var bentoGridExpandedLayout: some View {
+        let items = Array(shelfItems.prefix(6))
+        let gridCols = [
+            GridItem(.flexible(), spacing: 9),
+            GridItem(.flexible(), spacing: 9),
+            GridItem(.flexible(), spacing: 9)
+        ]
+
+        return VStack(spacing: 0) {
+            // Compact Grid Header
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    ForEach(NotchTab.allCases) { tab in
+                        let active = notchModel.activeTab == tab
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(motionAnim) {
+                                notchModel.activeTab = tab
+                            }
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text(store.t(tab.l10nKey))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(active ? .white : .white.opacity(0.56))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background {
+                                if active {
+                                    Capsule().fill(palette.activeTabFill)
+                                        .matchedGeometryEffect(id: "bentoTab", in: tabNamespace)
+                                }
+                            }
+                        }
+                        .buttonStyle(NotchTactileButtonStyle())
+                    }
+                }
+                .padding(2.5)
+                .background(palette.tabContainerFill, in: Capsule())
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    NotchToolbarIconButton(
+                        systemName: "magnifyingglass",
+                        isActive: notchModel.showSearchField,
+                        activeTint: ambientAccent,
+                        tooltip: "\(store.t(.notchSearchPlaceholder)) (⌘F /)"
+                    ) {
+                        withAnimation(motionAnim) {
+                            notchModel.showSearchField.toggle()
+                            if notchModel.showSearchField { notchModel.searchFocusTick += 1 }
+                        }
+                    }
+
+                    NotchToolbarIconButton(
+                        systemName: shelfMode.systemImage,
+                        isActive: true,
+                        activeTint: ambientAccent,
+                        tooltip: store.t(.notchCycleModeTooltip)
+                    ) {
+                        cycleShelfModeLive()
+                    }
+
+                    NotchToolbarIconButton(
+                        systemName: notchModel.isPinnedOpen ? "pin.fill" : "pin",
+                        isActive: notchModel.isPinnedOpen,
+                        activeTint: Color(hex: "#FBBF24") ?? .orange,
+                        tooltip: store.t(.notchKeepOpenTooltip)
+                    ) {
+                        withAnimation(motionAnim) {
+                            notchModel.isPinnedOpen.toggle()
+                        }
+                    }
+
+                    NotchTimelineActionButton(title: store.t(.notchTimelineButton), accent: ambientAccent) {
+                        onOpenTimeline()
+                    }
+
+                    NotchToolbarIconButton(
+                        systemName: "chevron.up",
+                        isActive: false,
+                        activeTint: .white,
+                        tooltip: "Esc",
+                        isCircular: true
+                    ) {
+                        onCollapseRequest()
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, notchModel.hasHardwareNotch ? 11 : 10)
+            .padding(.bottom, 6)
+
+            if notchModel.showSearchField {
+                slideDownSearchDrawer
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+            }
+
+            if hasInlineQueueBar {
+                inlineQueueStrip
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 5)
+            }
+
+            // 3×2 Spatial Bento Tiles (Zero Scrolling!)
+            if items.isEmpty {
+                emptyShelfPlaceholder
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+            } else {
+                LazyVGrid(columns: gridCols, spacing: 9) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        NotchClipTile(
+                            item: item,
+                            tileWidth: 174,
+                            tileHeight: 92,
+                            cardStyle: store.settings.notchCardStyle,
+                            cardBaseFill: palette.cardFill,
+                            accentOverride: store.settings.notchAccentTint.fixedColor,
+                            searchHighlightQuery: notchModel.searchQuery,
+                            isSelected: notchModel.selectedItemID == item.id,
+                            isRecentlyPasted: notchModel.recentlyPastedID == item.id,
+                            isPinSparkling: notchModel.pinnedSparkleID == item.id,
+                            queuePosition: store.queuePosition(for: item.id),
+                            quickSlotNumber: index + 1,
+                            onSelect: {
+                                withAnimation(motionAnim) {
+                                    notchModel.selectedItemID = item.id
+                                }
+                            },
+                            onTap: {
+                                let flags = NSEvent.modifierFlags
+                                if flags.contains(.option) {
+                                    store.toggleInPasteQueue(item)
+                                    return
+                                }
+                                if flags.contains(.command) {
+                                    notchModel.triggerPastedFeedback(for: item.id)
+                                    store.copyClipWithoutClosing(item)
+                                    return
+                                }
+                                notchModel.selectedItemID = item.id
+                                notchModel.triggerPastedFeedback(for: item.id)
+                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                store.pasteClip(item, asPlainText: flags.contains(.shift))
+                            },
+                            onPastePlain: {
+                                notchModel.triggerPastedFeedback(for: item.id)
+                                store.pasteClip(item, asPlainText: true)
+                            },
+                            onPreview: {
+                                store.selectedClipID = item.id
+                                store.previewClipID = item.id
+                                onOpenTimeline()
+                            },
+                            onTogglePin: {
+                                withAnimation(motionAnim) { store.togglePin(item) }
+                                notchModel.triggerPinSparkle(for: item.id)
+                            },
+                            onToggleQueue: {
+                                withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 4)
+            }
+
+            Spacer(minLength: 2)
+
+            // Bottom Horizontal Stash Strip + 2D Navigation Hint
+            HStack(spacing: 10) {
+                Button {
+                    openStashFilePicker()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: notchModel.dropSucceeded ? "checkmark.circle.fill" : "tray.and.arrow.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(notchModel.dropSucceeded ? (Color(hex: "#34D399") ?? .green) : ambientAccent)
+                        Text(notchModel.dropSucceeded ? store.t(.notchDroppedSaved) : store.t(.notchGridDropHint))
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.74))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(notchModel.isDropTargeted ? 0.18 : 0.07), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            style: StrokeStyle(lineWidth: 0.8, dash: notchModel.dropSucceeded ? [] : [4, 3])
+                        )
+                        .foregroundStyle(notchModel.isDropTargeted ? ambientAccent : Color.white.opacity(0.20))
+                    )
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    shortcutHintBadge(key: "↑↓←→", label: store.t(.notchGridFooterNav)) {
+                        stepSelection(by: 1)
+                    }
+                    shortcutHintBadge(key: "⌘M", label: store.t(shelfMode.next.l10nKey)) {
+                        cycleShelfModeLive()
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
         }
     }
 
@@ -2141,6 +2797,16 @@ struct NotchShelfView: View {
                     tooltip: store.t(.takeScreenshotTooltip)
                 ) {
                     store.captureInteractiveScreenshot()
+                }
+
+                // 1-Click Notch Form Mode Switcher (Visual Deck / Command Pod / Mini Strip / Bento Grid)
+                NotchToolbarIconButton(
+                    systemName: shelfMode.systemImage,
+                    isActive: true,
+                    activeTint: ambientAccent,
+                    tooltip: store.t(.notchCycleModeTooltip)
+                ) {
+                    cycleShelfModeLive()
                 }
 
                 // Live In-Notch Quick Style & Card Ribbon Drawer Toggle (Right-click or Cmd+S cycles directly!)

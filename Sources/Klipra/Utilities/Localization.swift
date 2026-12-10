@@ -572,6 +572,22 @@ enum L10nKey: String, CaseIterable {
     case notchEmptyPickColor
     case notchEmptyPinLatest
     case notchModifierClickHint
+    case notchModeSectionLabel
+    case notchModeCarousel
+    case notchModeCarouselDesc
+    case notchModeCommandList
+    case notchModeCommandListDesc
+    case notchModeMiniStrip
+    case notchModeMiniStripDesc
+    case notchModeBentoGrid
+    case notchModeBentoGridDesc
+    case notchSwitchModeMenu
+    case notchCycleModeTooltip
+    case notchModeSwitchedFormat
+    case notchAdvancedOptionsLabel
+    case notchCommandSearchPlaceholder
+    case notchGridDropHint
+    case notchGridFooterNav
 }
 
 enum L10n {
@@ -1102,7 +1118,23 @@ enum L10n {
         .notchEmptyTakeScreenshot: "Screenshot",
         .notchEmptyPickColor: "Pick Color",
         .notchEmptyPinLatest: "Pin Latest",
-        .notchModifierClickHint: "⇧Click Plain · ⌘Click Copy · ⌥Click Queue"
+        .notchModifierClickHint: "⇧Click Plain · ⌘Click Copy · ⌥Click Queue",
+        .notchModeSectionLabel: "Form & Interaction Mode",
+        .notchModeCarousel: "Visual Deck",
+        .notchModeCarouselDesc: "Wide horizontal cards, drop zone & inline inspect",
+        .notchModeCommandList: "Command Pod",
+        .notchModeCommandListDesc: "Tall vertical search list with ↑↓ keyboard flow",
+        .notchModeMiniStrip: "Mini Strip",
+        .notchModeMiniStripDesc: "Ultra-slim single-row chips, zero distraction",
+        .notchModeBentoGrid: "Bento Grid",
+        .notchModeBentoGridDesc: "3×2 spatial tile grid with 2D ↑↓←→ navigation",
+        .notchSwitchModeMenu: "Notch Form Mode",
+        .notchCycleModeTooltip: "Switch Notch Form Mode (⌘M)",
+        .notchModeSwitchedFormat: "Mode: %@",
+        .notchAdvancedOptionsLabel: "Advanced Options",
+        .notchCommandSearchPlaceholder: "Type to filter clips...",
+        .notchGridDropHint: "Drop files or click to stash",
+        .notchGridFooterNav: "2D Navigate"
     ]
 
     // MARK: - Simplified Chinese (简体中文)
@@ -1613,7 +1645,23 @@ enum L10n {
         .notchEmptyTakeScreenshot: "框选截屏",
         .notchEmptyPickColor: "屏幕取色",
         .notchEmptyPinLatest: "置顶最新一条",
-        .notchModifierClickHint: "⇧点纯文本 · ⌘点仅复制 · ⌥点入队列"
+        .notchModifierClickHint: "⇧点纯文本 · ⌘点仅复制 · ⌥点入队列",
+        .notchModeSectionLabel: "形态与交互模式",
+        .notchModeCarousel: "视觉工作台",
+        .notchModeCarouselDesc: "宽幅横向大卡轮播、拖放区与原地快览",
+        .notchModeCommandList: "极简命令舱",
+        .notchModeCommandListDesc: "窄高纵向列表、内嵌搜索与 ↑↓ 键盘速选",
+        .notchModeMiniStrip: "极速微胶囊",
+        .notchModeMiniStripDesc: "68pt 超薄单行芯片，零打扰单击即贴",
+        .notchModeBentoGrid: "灵感磁贴盘",
+        .notchModeBentoGridDesc: "3×2 空间九宫格，免滚动与 2D 方向键选格",
+        .notchSwitchModeMenu: "切换刘海形态",
+        .notchCycleModeTooltip: "切换刘海形态与交互 (⌘M)",
+        .notchModeSwitchedFormat: "已切换形态：%@",
+        .notchAdvancedOptionsLabel: "高级选项",
+        .notchCommandSearchPlaceholder: "直接输入关键词筛选记录...",
+        .notchGridDropHint: "拖入文件或点击快速暂存",
+        .notchGridFooterNav: "2D 选格"
     ]
 
     // MARK: - Traditional Chinese (繁體中文)
@@ -2124,7 +2172,23 @@ enum L10n {
         .notchEmptyTakeScreenshot: "框選截圖",
         .notchEmptyPickColor: "螢幕取色",
         .notchEmptyPinLatest: "釘選最新一筆",
-        .notchModifierClickHint: "⇧點純文字 · ⌘點僅複製 · ⌥點入佇列"
+        .notchModifierClickHint: "⇧點純文字 · ⌘點僅複製 · ⌥點入佇列",
+        .notchModeSectionLabel: "形態與互動模式",
+        .notchModeCarousel: "視覺工作台",
+        .notchModeCarouselDesc: "寬幅橫向大卡輪播、拖放區與原地快覽",
+        .notchModeCommandList: "極簡命令艙",
+        .notchModeCommandListDesc: "窄高縱向清單、內嵌搜尋與 ↑↓ 鍵盤速選",
+        .notchModeMiniStrip: "極速微膠囊",
+        .notchModeMiniStripDesc: "68pt 超薄單行晶片，零打擾單擊即貼",
+        .notchModeBentoGrid: "靈感磁貼盤",
+        .notchModeBentoGridDesc: "3×2 空間格線，免捲動與 2D 方向鍵選格",
+        .notchSwitchModeMenu: "切換瀏海形態",
+        .notchCycleModeTooltip: "切換瀏海形態與互動 (⌘M)",
+        .notchModeSwitchedFormat: "已切換形態：%@",
+        .notchAdvancedOptionsLabel: "進階選項",
+        .notchCommandSearchPlaceholder: "直接輸入關鍵字篩選記錄...",
+        .notchGridDropHint: "拖入檔案或點擊快速暫存",
+        .notchGridFooterNav: "2D 選格"
     ]
 
     // MARK: - Japanese (日本語)
@@ -2635,6 +2699,22 @@ enum L10n {
         .notchEmptyTakeScreenshot: "スクリーンショット",
         .notchEmptyPickColor: "カラーピック",
         .notchEmptyPinLatest: "最新をピン留め",
-        .notchModifierClickHint: "⇧クリック純文 · ⌘コピー · ⌥キュー"
+        .notchModifierClickHint: "⇧クリック純文 · ⌘コピー · ⌥キュー",
+        .notchModeSectionLabel: "フォーム & 操作モード",
+        .notchModeCarousel: "ビジュアルデッキ",
+        .notchModeCarouselDesc: "ワイド横型カード、ドロップゾーン、原地プレビュー",
+        .notchModeCommandList: "コマンドポッド",
+        .notchModeCommandListDesc: "縦型検索リスト＆ ↑↓ キーボード高速操作",
+        .notchModeMiniStrip: "ミニストリップ",
+        .notchModeMiniStripDesc: "68pt 超薄1行チップで邪魔せず即ペースト",
+        .notchModeBentoGrid: "ベントーグリッド",
+        .notchModeBentoGridDesc: "3×2 空間タイル一覧＆ 2D ↑↓←→ 移動",
+        .notchSwitchModeMenu: "ノッチ形態切替",
+        .notchCycleModeTooltip: "ノッチ形態を切替 (⌘M)",
+        .notchModeSwitchedFormat: "モード：%@",
+        .notchAdvancedOptionsLabel: "詳細オプション",
+        .notchCommandSearchPlaceholder: "キーワードで絞り込み...",
+        .notchGridDropHint: "ファイルをドロップまたはクリックで保存",
+        .notchGridFooterNav: "2D 移動"
     ]
 }

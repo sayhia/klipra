@@ -56,6 +56,7 @@ struct NotchLayoutRequest: Equatable {
     let showInlineInspector: Bool
     let hasInlineQueueBar: Bool
     let isHoveringPill: Bool
+    let shelfMode: NotchShelfMode
     let externalDisplayMode: NotchExternalDisplayMode
     let shelfSize: NotchShelfSize
     let hideInFullScreen: Bool
@@ -69,6 +70,7 @@ struct NotchLayoutRequest: Equatable {
         showInlineInspector: Bool = false,
         hasInlineQueueBar: Bool,
         isHoveringPill: Bool,
+        shelfMode: NotchShelfMode = .carousel,
         externalDisplayMode: NotchExternalDisplayMode,
         shelfSize: NotchShelfSize,
         hideInFullScreen: Bool,
@@ -81,6 +83,7 @@ struct NotchLayoutRequest: Equatable {
         self.showInlineInspector = showInlineInspector
         self.hasInlineQueueBar = hasInlineQueueBar
         self.isHoveringPill = isHoveringPill
+        self.shelfMode = shelfMode
         self.externalDisplayMode = externalDisplayMode
         self.shelfSize = shelfSize
         self.hideInFullScreen = hideInFullScreen
@@ -129,19 +132,32 @@ enum NotchGeometryEngine {
             && request.externalDisplayMode == .autoHideEdge
 
         // Clamp expanded width cleanly for narrow or portrait external monitors (e.g. 720px / 900px)
-        let maxSafeShellWidth = max(460, screen.frame.width - 36)
-        let preferredExpandedShellWidth = min(request.shelfSize.preferredShellWidth, maxSafeShellWidth)
+        let maxSafeShellWidth = max(400, screen.frame.width - 36)
+        let desiredExpandedWidth: CGFloat = {
+            switch request.shelfMode {
+            case .carousel: return request.shelfSize.preferredShellWidth
+            case .commandList, .miniStrip, .bentoGrid: return request.shelfMode.preferredWidth
+            }
+        }()
+        let preferredExpandedShellWidth = min(desiredExpandedWidth, maxSafeShellWidth)
 
-        let searchExtra: CGFloat = request.showSearchField ? 38 : 0
-        let styleExtra: CGFloat = request.showStyleDrawer ? 42 : 0
-        let inspectorExtra: CGFloat = request.showInlineInspector ? 124 : 0
         let queueExtra: CGFloat = request.hasInlineQueueBar ? 32 : 0
-        let expandedShellHeight: CGFloat = request.shelfSize.expandedBaseHeight
-            + (hasNotch ? 2 : 0)
-            + searchExtra
-            + styleExtra
-            + inspectorExtra
-            + queueExtra
+        let expandedShellHeight: CGFloat = {
+            switch request.shelfMode {
+            case .carousel:
+                let searchExtra: CGFloat = request.showSearchField ? 38 : 0
+                let styleExtra: CGFloat = request.showStyleDrawer ? 42 : 0
+                let inspectorExtra: CGFloat = request.showInlineInspector ? 124 : 0
+                return request.shelfSize.expandedBaseHeight + (hasNotch ? 2 : 0) + searchExtra + styleExtra + inspectorExtra + queueExtra
+            case .commandList:
+                return request.shelfMode.baseExpandedHeight + (hasNotch ? 4 : 0) + queueExtra
+            case .miniStrip:
+                return request.shelfMode.baseExpandedHeight + (hasNotch ? 4 : 0)
+            case .bentoGrid:
+                let searchExtra: CGFloat = request.showSearchField ? 36 : 0
+                return request.shelfMode.baseExpandedHeight + (hasNotch ? 4 : 0) + searchExtra + queueExtra
+            }
+        }()
 
         let shellWidth: CGFloat
         let shellHeight: CGFloat

@@ -238,19 +238,30 @@ final class NotchShelfController: NSObject {
             }
             .store(in: &cancellables)
 
-        // React instantaneously when user switches any Notch appearance, display, size or trigger setting
+        struct NotchObservedSettings: Equatable {
+            let mode: NotchShelfMode
+            let displayMode: NotchExternalDisplayMode
+            let visualStyle: NotchVisualStyle
+            let triggerMode: NotchTriggerMode
+            let shelfSize: NotchShelfSize
+            let hideInFullScreen: Bool
+            let whisperStyle: NotchWhisperStyle
+        }
+
+        // React instantaneously when user switches any Notch mode, appearance, display, size or trigger setting
         store.$settings
             .map {
-                (
-                    $0.notchExternalDisplayMode,
-                    $0.notchVisualStyle,
-                    $0.notchTriggerMode,
-                    $0.notchShelfSize,
-                    $0.notchHideInFullScreen,
-                    $0.notchWhisperStyle
+                NotchObservedSettings(
+                    mode: $0.notchShelfMode,
+                    displayMode: $0.notchExternalDisplayMode,
+                    visualStyle: $0.notchVisualStyle,
+                    triggerMode: $0.notchTriggerMode,
+                    shelfSize: $0.notchShelfSize,
+                    hideInFullScreen: $0.notchHideInFullScreen,
+                    whisperStyle: $0.notchWhisperStyle
                 )
             }
-            .removeDuplicates { $0 == $1 }
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, self.store.settings.notchShelfEnabled else { return }
@@ -556,6 +567,7 @@ final class NotchShelfController: NSObject {
             showInlineInspector: notchModel.showInlineInspector,
             hasInlineQueueBar: !store.pasteQueueIDs.isEmpty,
             isHoveringPill: notchModel.isHoveringPill,
+            shelfMode: store.settings.notchShelfMode,
             externalDisplayMode: store.settings.notchExternalDisplayMode,
             shelfSize: store.settings.notchShelfSize,
             hideInFullScreen: store.settings.notchHideInFullScreen,
@@ -680,6 +692,23 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
+        // Cmd+M -> Cycle Notch Form & Interaction Mode live (Carousel / Command Pod / Mini Strip / Bento Grid)
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "m" {
+            let nextMode = store.settings.notchShelfMode.next
+            performHaptic(.alignment)
+            withAnimation(store.settings.notchAnimationStyle.expandAnimation(
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )) {
+                store.settings.notchShelfMode = nextMode
+                notchModel.showInlineInspector = false
+                notchModel.showStyleDrawer = false
+            }
+            notchModel.triggerStyleSwitchBanner(
+                store.tf(.notchModeSwitchedFormat, store.t(nextMode.l10nKey))
+            )
+            return nil
+        }
+
         // Cmd+S -> Cycle Notch Visual Style live with subtle confirmation banner
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "s" {
             let nextStyle = store.settings.notchVisualStyle.next
@@ -777,10 +806,51 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 125: // Down arrow while typing -> move focus to tiles
-            if isEditingText {
+        case 125: // Down arrow: Command Pod moves row down (even while searching!), Bento Grid moves 1 row down (+3)
+            let mode = store.settings.notchShelfMode
+            if mode == .commandList {
+                let prev = notchModel.selectedItemID
+                withAnimation(selAnim) {
+                    notchModel.moveSelection(by: 1, in: store)
+                }
+                if notchModel.selectedItemID != prev {
+                    performHaptic(.alignment)
+                }
+                return nil
+            } else if mode == .bentoGrid && !isEditingText {
+                let prev = notchModel.selectedItemID
+                withAnimation(selAnim) {
+                    notchModel.moveSelection(by: 3, in: store)
+                }
+                if notchModel.selectedItemID != prev {
+                    performHaptic(.alignment)
+                }
+                return nil
+            } else if isEditingText {
                 panel?.makeFirstResponder(nil)
                 notchModel.ensureValidSelection(from: store)
+                return nil
+            }
+
+        case 126: // Up arrow: Command Pod moves row up (even while searching!), Bento Grid moves 1 row up (-3)
+            let mode = store.settings.notchShelfMode
+            if mode == .commandList {
+                let prev = notchModel.selectedItemID
+                withAnimation(selAnim) {
+                    notchModel.moveSelection(by: -1, in: store)
+                }
+                if notchModel.selectedItemID != prev {
+                    performHaptic(.alignment)
+                }
+                return nil
+            } else if mode == .bentoGrid && !isEditingText {
+                let prev = notchModel.selectedItemID
+                withAnimation(selAnim) {
+                    notchModel.moveSelection(by: -3, in: store)
+                }
+                if notchModel.selectedItemID != prev {
+                    performHaptic(.alignment)
+                }
                 return nil
             }
 
@@ -939,8 +1009,12 @@ final class NotchShelfController: NSObject {
             return false
         }
 
+        // In Command Pod mode, vertical scroll smoothly moves row selection up/down without collapsing
+        let mode = store.settings.notchShelfMode
+
         // Decisive upward two-finger trackpad flick collapses expanded shelf smoothly (mirrors pull-down to open!)
-        if event.hasPreciseScrollingDeltas,
+        if mode != .commandList,
+           event.hasPreciseScrollingDeltas,
            event.momentumPhase.isEmpty,
            dy > 14,
            abs(dy) > abs(dx) * 2.2,
@@ -949,7 +1023,7 @@ final class NotchShelfController: NSObject {
             return true
         }
 
-        let dominantDelta = abs(dx) > abs(dy) ? dx : dy
+        let dominantDelta = mode == .commandList ? dy : (abs(dx) > abs(dy) ? dx : dy)
 
         if event.phase == .ended || event.phase == .cancelled {
             scrollAccumulator = 0
