@@ -203,17 +203,10 @@ struct PasteQueueFloatingView: View {
                 expandedCardView
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.24), borderTint.opacity(0.45), borderTint.opacity(0.25)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.2
-                )
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         )
         .animation(.spring(response: 0.24, dampingFraction: 0.84), value: store.pasteQueueIDs)
         .animation(.easeOut(duration: 0.16), value: store.isQueueRecording)
@@ -395,13 +388,7 @@ struct PasteQueueFloatingView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(
-                LinearGradient(
-                    colors: [borderTint.opacity(0.10), Color.clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+            .background(Color.primary.opacity(0.025))
 
             Divider().opacity(0.45)
 

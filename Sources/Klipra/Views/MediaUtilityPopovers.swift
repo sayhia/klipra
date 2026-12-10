@@ -10,10 +10,8 @@ struct QRCodePopoverView: View {
 
     @State private var copiedImageFeedback = false
     @State private var copiedTextFeedback = false
-    @State private var reticleGlow = false
     @State private var correctionLevel: String = "M"
     @State private var cachedQRImage: NSImage? = nil
-    @State private var isHoveringQR = false
     @State private var isHoveringCopy = false
     @State private var isHoveringSave = false
 
@@ -30,17 +28,11 @@ struct QRCodePopoverView: View {
             // Header
             HStack(spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: "#6366F1") ?? .accentColor, Color(hex: "#EC4899") ?? .pink],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
                     Image(systemName: "qrcode")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.82))
                 }
                 .frame(width: 24, height: 24)
 
@@ -96,20 +88,14 @@ struct QRCodePopoverView: View {
 
                 ScannerReticleOverlay()
                     .stroke(
-                        (Color(hex: "#6366F1") ?? .accentColor).opacity(reticleGlow ? 0.78 : 0.42),
-                        style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
+                        Color.black.opacity(0.14),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
                     )
-                    .padding(7)
+                    .padding(8)
             }
             .frame(width: 224, height: 224)
-            .scaleEffect(isHoveringQR ? 1.018 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isHoveringQR)
-            .onHover { isHoveringQR = $0 }
             .onAppear {
                 refreshQRCode()
-                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                    reticleGlow = true
-                }
             }
             .onChange(of: correctionLevel) { _, _ in
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -168,13 +154,12 @@ struct QRCodePopoverView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(copiedImageFeedback ? Color.green : Color.accentColor)
-                            .brightness(isHoveringCopy ? 0.06 : 0)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(copiedImageFeedback ? Color(nsColor: .systemGreen) : Color.accentColor)
+                            .brightness(isHoveringCopy ? 0.04 : 0)
                     )
                     .foregroundStyle(.white)
-                    .scaleEffect(isHoveringCopy ? 1.015 : 1.0)
-                    .animation(.easeOut(duration: 0.13), value: isHoveringCopy)
+                    .animation(.easeOut(duration: 0.12), value: isHoveringCopy)
                 }
                 .buttonStyle(.plain)
                 .onHover { isHoveringCopy = $0 }
@@ -194,11 +179,10 @@ struct QRCodePopoverView: View {
                     .padding(.horizontal, 11)
                     .padding(.vertical, 7)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color.primary.opacity(isHoveringSave ? 0.13 : 0.08))
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(isHoveringSave ? 0.12 : 0.07))
                     )
-                    .scaleEffect(isHoveringSave ? 1.015 : 1.0)
-                    .animation(.easeOut(duration: 0.13), value: isHoveringSave)
+                    .animation(.easeOut(duration: 0.12), value: isHoveringSave)
                 }
                 .buttonStyle(.plain)
                 .onHover { isHoveringSave = $0 }
@@ -284,17 +268,11 @@ struct DataURIPopoverView: View {
             // Header
             HStack(spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: "#06B6D4") ?? .cyan, Color(hex: "#3B82F6") ?? .blue],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
                     Image(systemName: "curlybraces")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.82))
                 }
                 .frame(width: 24, height: 24)
 
@@ -305,11 +283,11 @@ struct DataURIPopoverView: View {
 
                 if let payload {
                     Text(payload.mimeType)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
-                        .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.14), in: Capsule())
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                     Text(payload.formattedByteSize)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -402,13 +380,12 @@ struct DataURIPopoverView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(copiedFeedback ? Color.green : Color.accentColor)
-                        .brightness(isHoveringCopy ? 0.06 : 0)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(copiedFeedback ? Color(nsColor: .systemGreen) : Color.accentColor)
+                        .brightness(isHoveringCopy ? 0.04 : 0)
                 )
                 .foregroundStyle(.white)
-                .scaleEffect(isHoveringCopy ? 1.012 : 1.0)
-                .animation(.easeOut(duration: 0.13), value: isHoveringCopy)
+                .animation(.easeOut(duration: 0.12), value: isHoveringCopy)
             }
             .buttonStyle(.plain)
             .onHover { isHoveringCopy = $0 }

@@ -69,23 +69,18 @@ struct MenuBarPopoverView: View {
             // Header
             HStack {
                 HStack(spacing: 7) {
-                    ZStack {
-                        Circle()
-                            .fill((Color(hex: "#6366F1") ?? .accentColor).opacity(0.18))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: "doc.on.clipboard.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color(hex: "#6366F1") ?? .accentColor)
-                    }
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                     Text(store.t(.appName))
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text(store.tf(.todayStatsFormat, store.todayClipCount))
                         .font(.system(size: 10, weight: .medium))
                         .contentTransition(.numericText())
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6.5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
 
                 Spacer()
@@ -223,11 +218,12 @@ struct MenuBarPopoverView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4.5)
-                            .foregroundStyle(selected ? .white : .secondary)
+                            .foregroundStyle(selected ? .primary : .secondary)
                             .background {
                                 if selected {
-                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                        .fill(Color.accentColor)
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color(nsColor: .controlBackgroundColor))
+                                        .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                                         .matchedGeometryEffect(id: "menuBarActiveTab", in: tabNamespace)
                                 }
                             }
@@ -262,15 +258,10 @@ struct MenuBarPopoverView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(isHoveringTimelineBtn ? 0.22 : 0.14))
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(isHoveringTimelineBtn ? 0.11 : 0.065))
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(isHoveringTimelineBtn ? 0.38 : 0.16), lineWidth: 0.8)
-                    )
-                    .scaleEffect(isHoveringTimelineBtn ? 1.01 : 1.0)
-                    .animation(.easeOut(duration: 0.13), value: isHoveringTimelineBtn)
+                    .animation(.easeOut(duration: 0.12), value: isHoveringTimelineBtn)
                 }
                 .buttonStyle(.plain)
                 .onHover { isHoveringTimelineBtn = $0 }
@@ -603,12 +594,8 @@ private struct MenuBarClipRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered ? Color.accentColor.opacity(0.13) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(isHovered ? item.type.accentColor.opacity(0.24) : Color.clear, lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
         )
         .contentShape(Rectangle())
         .animation(.easeOut(duration: 0.14), value: isHovered)
@@ -659,21 +646,13 @@ private struct MenuBarToolbarIconButton: View {
                 .foregroundStyle(tint)
                 .frame(width: 28, height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(
                             activeTint != nil
-                                ? activeTint!.opacity(isHovering ? 0.22 : 0.14)
-                                : Color.primary.opacity(isHovering ? 0.13 : 0.07)
+                                ? activeTint!.opacity(isHovering ? 0.18 : 0.12)
+                                : Color.primary.opacity(isHovering ? 0.11 : 0.06)
                         )
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            isHovering ? (activeTint ?? Color.primary).opacity(0.18) : Color.clear,
-                            lineWidth: 0.75
-                        )
-                )
-                .scaleEffect(isHovering ? 1.05 : 1.0)
                 .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)

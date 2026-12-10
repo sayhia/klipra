@@ -78,56 +78,32 @@ struct ClipCardView: View {
                 height: store.settings.cardDensity.cardHeight
             )
             .background(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.90))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.94))
             )
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.24), .clear, .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
                         (isSelected || isMultiSelected)
-                            ? (item.type == .color ? headerAccent : Color.accentColor)
+                            ? Color.accentColor
                             : (store.queuePosition(for: item.id) != nil
-                                ? (Color(hex: "#10B981") ?? .green).opacity(0.75)
-                                : (isHovered ? Color.primary.opacity(0.24) : Color.primary.opacity(0.10))),
-                        lineWidth: (isSelected || isMultiSelected) ? 2.2 : (store.queuePosition(for: item.id) != nil ? 1.8 : 1)
+                                ? Color(nsColor: .systemGreen).opacity(0.75)
+                                : (isHovered ? Color.primary.opacity(0.22) : Color.primary.opacity(0.10))),
+                        lineWidth: (isSelected || isMultiSelected) ? 2.0 : (store.queuePosition(for: item.id) != nil ? 1.5 : 0.8)
                     )
             )
             .shadow(
-                color: (isSelected || isMultiSelected)
-                    ? (item.type == .color ? headerAccent : Color.accentColor).opacity(0.28)
-                    : Color.black.opacity(isHovered ? 0.22 : 0.12),
-                radius: (isSelected || isMultiSelected) ? 12 : (isHovered ? 8 : 4),
-                y: (isSelected || isMultiSelected) ? 5 : 2
+                color: Color.black.opacity(isSelected ? 0.18 : (isHovered ? 0.14 : 0.08)),
+                radius: isSelected ? 8 : (isHovered ? 6 : 3),
+                y: isSelected ? 3 : 1.5
             )
-
-            if isSelected && !showPasteFlash {
-                let anchorColor = item.type == .color ? headerAccent : Color.accentColor
-                Capsule()
-                    .fill(anchorColor)
-                    .frame(width: 28, height: 2.5)
-                    .shadow(color: anchorColor.opacity(0.85), radius: 4)
-                    .offset(y: 1)
-                    .transition(.scale(scale: 0.4).combined(with: .opacity))
-            }
         }
-        .scaleEffect(showPasteFlash ? 0.97 : (isHovered ? 1.018 : 1.0))
-        .offset(y: isSelected ? -2.5 : 0)
-        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
-        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isSelected)
+        .scaleEffect(showPasteFlash ? 0.98 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .animation(.easeOut(duration: 0.14), value: isSelected)
         .animation(.easeOut(duration: 0.14), value: isMultiSelected)
-        .animation(.spring(response: 0.20, dampingFraction: 0.72), value: showPasteFlash)
+        .animation(.easeOut(duration: 0.14), value: showPasteFlash)
         .onHover { hovering in
             isHovered = hovering
         }
@@ -179,10 +155,10 @@ struct ClipCardView: View {
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(headerAccent.opacity(0.22))
+                        .fill(Color.primary.opacity(0.08))
                     Image(systemName: item.type.systemImage)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(headerAccent)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
                 .frame(width: 20, height: 20)
             }
@@ -239,17 +215,20 @@ struct ClipCardView: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
         .background(headerBackground)
+        .overlay(alignment: .bottom) {
+            if item.type != .color {
+                Divider().opacity(0.45)
+            }
+        }
     }
 
+    @ViewBuilder
     private var headerBackground: some View {
-        LinearGradient(
-            colors: [
-                headerAccent.opacity(item.type == .color ? 0.92 : 0.20),
-                headerAccent.opacity(item.type == .color ? 0.80 : 0.10)
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        if item.type == .color {
+            headerAccent.opacity(0.92)
+        } else {
+            Color.primary.opacity(0.03)
+        }
     }
 
     private var headerTextColor: Color {
@@ -324,8 +303,6 @@ struct ClipCardView: View {
                         width: store.settings.cardDensity.cardWidth,
                         height: store.settings.cardDensity.cardHeight - 70
                     )
-                    .scaleEffect(isHovered ? 1.032 : 1.0)
-                    .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isHovered)
                     .clipped()
             } else {
                 VStack(spacing: 6) {
@@ -439,16 +416,16 @@ struct ClipCardView: View {
 
                     HStack(spacing: 4) {
                         Text(lang.uppercased())
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
-                        Text("\(lineCount)L")
                             .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
+                        Text("\(lineCount)L")
+                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.tertiary)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
                     .padding(7)
                 }
             }
@@ -498,35 +475,27 @@ struct ClipCardView: View {
         let parsed = URL(string: rawURL)
         let host = parsed?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? rawURL
         let query = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let brandColor = Color(hex: SmartDataDetector.domainAccentHex(for: host)) ?? .blue
         let monogram = String(host.prefix(1)).uppercased()
         let pathText = parsed?.path ?? ""
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [brandColor.opacity(0.95), brandColor.opacity(0.68)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
                     if monogram.isEmpty {
                         Image(systemName: "globe")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
                     } else {
                         Text(monogram)
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary.opacity(0.82))
                     }
                 }
-                .frame(width: 34, height: 34)
-                .shadow(color: brandColor.opacity(0.32), radius: 5, y: 2)
+                .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(query.isEmpty ? AttributedString(host) : SyntaxHighlighter.highlightSearchMatches(in: host, query: query))
@@ -536,12 +505,12 @@ struct ClipCardView: View {
                     HStack(spacing: 4) {
                         if parsed?.scheme?.lowercased() == "https" {
                             Image(systemName: "lock.fill")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                .font(.system(size: 7.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
                         }
                         Text(parsed?.scheme?.uppercased() ?? "URL")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(brandColor)
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
                         if !pathText.isEmpty && pathText != "/" {
                             Text(pathText)
                                 .font(.system(size: 9.5, design: .monospaced))
@@ -684,103 +653,93 @@ struct ClipCardView: View {
                         store.copyRawValue(ts.localFormatted, label: store.t(.localTimeLabel))
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "clock.badge.checkmark")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
+                            Image(systemName: "clock")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
                             Text(ts.localFormatted)
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.primary.opacity(0.85))
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.13), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.6))
+                        .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .help("\(store.t(.copy)) \(ts.localFormatted)")
                 } else if hasTemplate {
                     HStack(spacing: 4) {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                        Image(systemName: "curlybraces")
+                            .font(.system(size: 9, weight: .medium))
                         Text(store.t(.templateBadge))
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                            .font(.system(size: 9.5, weight: .medium))
                     }
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.14), in: Capsule())
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if hasBase64 {
                     HStack(spacing: 4) {
-                        Image(systemName: "curlybraces")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 9, weight: .medium))
                         Text("Base64")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     }
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.14), in: Capsule())
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if let cronDesc = detectedCron {
                     HStack(spacing: 4) {
                         Image(systemName: "calendar.badge.clock")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                            .font(.system(size: 9.5, weight: .medium))
                         Text(cronDesc)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                            .font(.system(size: 9.5, weight: .medium))
                             .lineLimit(1)
                     }
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.14), in: Capsule())
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if hasJWT {
                     HStack(spacing: 4) {
-                        Image(systemName: "key.viewfinder")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                        Image(systemName: "key")
+                            .font(.system(size: 9.5, weight: .medium))
                         Text("JWT")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     }
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.14), in: Capsule())
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if let math = detectedMath {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyRawValue(math.formatted, label: "=")
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "equal.circle.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#10B981") ?? .green)
                             Text("= \(math.formatted)")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.primary.opacity(0.88))
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background((Color(hex: "#10B981") ?? .green).opacity(0.15), in: Capsule())
-                        .overlay(Capsule().strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.28), lineWidth: 0.6))
+                        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .help("\(store.t(.copy)) \(math.formatted)")
                 } else if let curl = detectedCurl {
                     HStack(spacing: 4) {
-                        Image(systemName: "terminal.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#6366F1") ?? .indigo)
+                        Image(systemName: "terminal")
+                            .font(.system(size: 9, weight: .medium))
                         Text("cURL · \(curl.method)")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#6366F1") ?? .indigo)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .lineLimit(1)
                     }
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background((Color(hex: "#6366F1") ?? .indigo).opacity(0.14), in: Capsule())
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
             }
             .padding(11)
@@ -792,18 +751,15 @@ struct ClipCardView: View {
 
     private var cardFooter: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 Image(systemName: item.type.systemImage)
                     .font(.system(size: 9))
                 Text(item.type == .code
                      ? SyntaxHighlighter.detectLanguage(item.textContent ?? "")
                      : item.type.localizedName(in: store.language))
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 9.5, weight: .medium))
             }
-            .foregroundStyle(item.type.accentColor)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(item.type.accentColor.opacity(0.12), in: Capsule())
+            .foregroundStyle(.secondary)
 
             if let firstTag = item.tags.first {
                 Text("#\(firstTag)")
@@ -1099,15 +1055,14 @@ private struct CardFooterIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(activeColor)
                 .frame(width: 20, height: 20)
                 .background(
-                    Circle()
-                        .fill(isHovering ? activeColor.opacity(0.14) : Color.clear)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isHovering ? Color.primary.opacity(0.09) : Color.clear)
                 )
-                .scaleEffect(isHovering ? 1.08 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .animation(.easeOut(duration: 0.10), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -1156,10 +1111,9 @@ private struct ColorCardCopyChip: View {
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(fg.opacity(isHovering || didCopy ? 0.40 : 0.22), lineWidth: 0.65)
+                    .strokeBorder(fg.opacity(isHovering || didCopy ? 0.36 : 0.20), lineWidth: 0.6)
             )
-            .scaleEffect(isHovering ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(.easeOut(duration: 0.10), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

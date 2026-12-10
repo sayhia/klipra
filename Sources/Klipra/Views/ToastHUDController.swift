@@ -158,57 +158,34 @@ private struct ToastHUDView: View {
             Spacer(minLength: 0)
             if let message = store.toastMessage {
                 let style = toastStyle(for: message)
-                HStack(spacing: 8.5) {
-                    ZStack {
-                        Circle()
-                            .fill(style.tint.opacity(0.20))
-                            .frame(width: 20, height: 20)
-                        Image(systemName: style.icon)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(style.tint)
-                    }
+                HStack(spacing: 8) {
+                    Image(systemName: style.icon)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(style.tint)
 
                     Text(message)
-                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.96))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.95))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .padding(.leading, 11)
-                .padding(.trailing, 16)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 8.5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.05, green: 0.05, blue: 0.075).opacity(0.94),
-                                    Color(red: 0.09, green: 0.095, blue: 0.13).opacity(0.94)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
+                        .fill(Color(white: 0.11).opacity(0.93))
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.26), style.tint.opacity(0.36), Color.white.opacity(0.10)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
-                        )
+                        .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.8)
                 )
-                .shadow(color: Color.black.opacity(0.42), radius: 14, y: 6)
-                .shadow(color: style.tint.opacity(0.20), radius: 8, y: 2)
+                .shadow(color: Color.black.opacity(0.28), radius: 10, y: 4)
                 .id(message)
-                .transition(.scale(scale: 0.93).combined(with: .opacity))
+                .transition(.opacity)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: store.toastMessage)
+        .animation(.easeOut(duration: 0.16), value: store.toastMessage)
     }
 }

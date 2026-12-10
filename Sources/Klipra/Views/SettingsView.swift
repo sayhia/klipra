@@ -60,7 +60,6 @@ struct SettingsView: View {
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var diskUsageText: String = "—"
     @State private var copiedBrewCommand: Bool = false
-    @State private var updateDotPulse: Bool = false
 
     init(initialSectionRawValue: String? = nil) {
         let initial = initialSectionRawValue.flatMap(SettingsSection.init(rawValue:)) ?? .general
@@ -130,55 +129,35 @@ struct SettingsView: View {
                         selectedSection = section
                     }
                 } label: {
-                    HStack(spacing: 9) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(section.iconColor.opacity(isSelected ? 1.0 : 0.16))
-                            Image(systemName: section.systemImage)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(isSelected ? .white : section.iconColor)
-                        }
-                        .frame(width: 22, height: 22)
+                    HStack(spacing: 8.5) {
+                        Image(systemName: section.systemImage)
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .frame(width: 18, alignment: .center)
 
                         Text(store.t(section.l10nKey))
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.80))
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.78))
                             .lineLimit(1)
 
                         Spacer(minLength: 0)
 
                         if section == .about && updater.status.hasUpdateAvailable {
-                            ZStack {
-                                Circle()
-                                    .fill((Color(hex: "#10B981") ?? .green).opacity(updateDotPulse ? 0.08 : 0.42))
-                                    .frame(width: updateDotPulse ? 14 : 7, height: updateDotPulse ? 14 : 7)
-                                Circle()
-                                    .fill(Color(hex: "#10B981") ?? .green)
-                                    .frame(width: 7, height: 7)
-                                    .shadow(color: (Color(hex: "#10B981") ?? .green).opacity(0.65), radius: 3)
-                            }
-                            .frame(width: 14, height: 14)
-                            .onAppear {
-                                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-                                    updateDotPulse = true
-                                }
-                            }
+                            Circle()
+                                .fill(Color(nsColor: .systemGreen))
+                                .frame(width: 6.5, height: 6.5)
                         }
                     }
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 6.5)
                     .background {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.16))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.8)
-                                )
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(0.09))
                                 .matchedGeometryEffect(id: "settingsSidebarSelection", in: sidebarNamespace)
                         } else if isHovered {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.primary.opacity(0.06))
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
                         }
                     }
                     .contentShape(Rectangle())
@@ -598,7 +577,7 @@ struct SettingsView: View {
         case .emeraldGlass:
             return [(Color(hex: "#10B981") ?? .green).opacity(0.30), (Color(hex: "#0D9488") ?? .teal).opacity(0.22)]
         default:
-            return [(Color(hex: "#6366F1") ?? .indigo).opacity(0.22), (Color(hex: "#06B6D4") ?? .cyan).opacity(0.16)]
+            return [Color(white: 0.16).opacity(0.92), Color(white: 0.10).opacity(0.96)]
         }
     }
 
@@ -1250,22 +1229,15 @@ struct SettingsView: View {
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(hex: "#6366F1") ?? .indigo,
-                                Color(hex: "#A855F7") ?? .purple,
-                                Color(hex: "#EC4899") ?? .pink
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                    .fill(Color.primary.opacity(0.08))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
                     )
-                Image(systemName: "doc.on.clipboard.fill")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(.white)
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.82))
             }
-            .shadow(color: (Color(hex: "#6366F1") ?? .indigo).opacity(0.32), radius: 8, y: 3)
         }
     }
 
@@ -1365,16 +1337,12 @@ private struct InsightsKPICard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                Circle()
-                    .fill(tint.opacity(isHovering ? 0.24 : 0.16))
-                    .frame(width: 24, height: 24)
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(tint)
-            }
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
             Text(value)
-                .font(.system(size: 21, weight: .bold, design: .rounded))
+                .font(.system(size: 21, weight: .semibold, design: .rounded))
+                .monospacedDigit()
                 .contentTransition(.numericText())
             Text(title)
                 .font(.system(size: 10.5, weight: .medium))
@@ -1384,21 +1352,14 @@ private struct InsightsKPICard: View {
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [tint.opacity(isHovering ? 0.12 : 0.07), Color.primary.opacity(0.035)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(isHovering ? 0.065 : 0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(tint.opacity(isHovering ? 0.34 : 0.16), lineWidth: isHovering ? 1.1 : 0.9)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isHovering ? 0.14 : 0.08), lineWidth: 0.8)
         )
-        .scaleEffect(isHovering ? 1.02 : 1.0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovering)
+        .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { isHovering = $0 }
     }
 }
@@ -1412,38 +1373,25 @@ private struct InsightsActivityBar: View {
     var body: some View {
         VStack(spacing: 4) {
             Text(point.count > 0 ? "\(point.count)" : "")
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                .foregroundStyle((point.isToday || isHovering) ? Color.accentColor : .secondary)
-                .scaleEffect(isHovering ? 1.1 : 1.0)
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle((point.isToday || isHovering) ? Color.primary : .secondary)
                 .frame(height: 12)
 
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(
                     point.isToday
-                        ? LinearGradient(
-                            colors: [Color(hex: "#818CF8") ?? .accentColor, Color(hex: "#6366F1") ?? .accentColor],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        : LinearGradient(
-                            colors: [
-                                Color.accentColor.opacity(isHovering ? 0.72 : 0.45),
-                                Color.accentColor.opacity(isHovering ? 0.45 : 0.25)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                        ? Color.accentColor
+                        : Color.primary.opacity(isHovering ? 0.36 : 0.20)
                 )
-                .frame(height: max(5, 58 * CGFloat(point.count) / CGFloat(maxCount)))
-                .brightness(isHovering ? 0.07 : 0)
-                .animation(.spring(response: 0.42, dampingFraction: 0.80), value: point.count)
+                .frame(height: max(4, 58 * CGFloat(point.count) / CGFloat(maxCount)))
+                .animation(.easeOut(duration: 0.25), value: point.count)
 
             Text(point.label)
-                .font(.system(size: 9.5, weight: (point.isToday || isHovering) ? .bold : .medium, design: .monospaced))
+                .font(.system(size: 9.5, weight: (point.isToday || isHovering) ? .semibold : .regular, design: .monospaced))
                 .foregroundStyle((point.isToday || isHovering) ? .primary : .secondary)
         }
         .frame(maxWidth: .infinity)
-        .animation(.easeOut(duration: 0.14), value: isHovering)
+        .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { isHovering = $0 }
     }
 }
@@ -1538,14 +1486,13 @@ private struct NotchModeOptionCard<Wireframe: View>: View {
                     .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovering ? 0.075 : 0.04))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
                         selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
                         lineWidth: selected ? 1.4 : 0.8
                     )
             )
-            .scaleEffect(isHovering ? 1.018 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
@@ -1580,18 +1527,17 @@ private struct NotchMaterialOptionCard: View {
             .padding(6)
             .frame(maxWidth: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovering ? 0.075 : 0.04))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(isHovering ? 0.07 : 0.04))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
                         selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
                         lineWidth: selected ? 1.4 : 0.8
                     )
             )
-            .scaleEffect(isHovering ? 1.02 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

@@ -42,14 +42,10 @@ struct ClipPreviewOverlay: View {
             // Top bar
             HStack(spacing: 9) {
                 Image(systemName: item.type.systemImage)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(item.type.accentColor)
-                    .frame(width: 28, height: 28)
-                    .background(item.type.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(item.type.accentColor.opacity(0.28), lineWidth: 0.7)
-                    )
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
 
                 TextField(store.t(.addCustomTitlePlaceholder), text: $editedTitle)
                     .textFieldStyle(.plain)
@@ -134,13 +130,7 @@ struct ClipPreviewOverlay: View {
                 .accessibilityLabel(store.t(.close))
             }
             .padding(14)
-            .background(
-                LinearGradient(
-                    colors: [item.type.accentColor.opacity(0.10), Color.clear],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
+            .background(Color.primary.opacity(0.025))
 
             Divider().opacity(0.55)
 
@@ -252,17 +242,10 @@ struct ClipPreviewOverlay: View {
         .background(
             VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.28), Color.white.opacity(0.12), Color.white.opacity(0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.13), lineWidth: 1)
         )
         .onAppear {
             editedTitle = item.title ?? ""
@@ -842,11 +825,11 @@ struct ClipPreviewOverlay: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text(lang)
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#7C3AED") ?? .purple)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background((Color(hex: "#7C3AED") ?? .purple).opacity(0.14), in: Capsule())
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                     Text(store.tf(.linesCountFormat, lines.count))
                         .font(.system(size: 11, design: .monospaced))
@@ -1265,17 +1248,17 @@ struct ClipPreviewOverlay: View {
                                     colorFormatRow(label: store.t(.utcTimeLabel), value: ts.iso8601UTC)
                                 }
                                 .padding(12)
-                                .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20), lineWidth: 0.7))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let math = mathResult {
                                 HStack(spacing: 8) {
-                                    Label(store.t(.mathResultTitle), systemImage: "equal.circle.fill")
+                                    Label(store.t(.mathResultTitle), systemImage: "equal.circle")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                        .foregroundStyle(.secondary)
                                     Text("= \(math.formatted)")
-                                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     Button(store.t(.copy)) {
@@ -1286,8 +1269,8 @@ struct ClipPreviewOverlay: View {
                                     .controlSize(.mini)
                                 }
                                 .padding(11)
-                                .background((Color(hex: "#10B981") ?? .green).opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder((Color(hex: "#10B981") ?? .green).opacity(0.22), lineWidth: 0.7))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let curl = parsedCurl {
@@ -1427,8 +1410,8 @@ struct ClipPreviewOverlay: View {
                                         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                                 }
                                 .padding(12)
-                                .background((Color(hex: "#7C3AED") ?? .purple).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder((Color(hex: "#7C3AED") ?? .purple).opacity(0.20), lineWidth: 0.7))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if let decoded = decodedBase64 {
@@ -1436,7 +1419,7 @@ struct ClipPreviewOverlay: View {
                                     HStack {
                                         Label(store.t(.base64DecodedTitle), systemImage: "curlybraces")
                                             .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                                            .foregroundStyle(.secondary)
                                         Spacer()
                                         Button(store.t(.copy)) {
                                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
@@ -1453,17 +1436,17 @@ struct ClipPreviewOverlay: View {
                                         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                                 }
                                 .padding(12)
-                                .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder((Color(hex: "#06B6D4") ?? .cyan).opacity(0.20), lineWidth: 0.7))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if hasTemplate {
                                 let expanded = SnippetTemplateEngine.expand(rawText)
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
-                                        Label(store.t(.templatePreviewTitle), systemImage: "wand.and.stars")
+                                        Label(store.t(.templatePreviewTitle), systemImage: "curlybraces")
                                             .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                                            .foregroundStyle(.secondary)
                                         Spacer()
                                         Button(store.t(.copy)) {
                                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
@@ -1480,8 +1463,8 @@ struct ClipPreviewOverlay: View {
                                         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                                 }
                                 .padding(12)
-                                .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder((Color(hex: "#8B5CF6") ?? .purple).opacity(0.20), lineWidth: 0.7))
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
                             if !queryParams.isEmpty {

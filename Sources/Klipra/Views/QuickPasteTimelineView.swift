@@ -37,20 +37,6 @@ struct QuickPasteTimelineView: View {
         ZStack {
             VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
 
-            // Subtle dynamic ambient top glow mirroring the selected clip's accent color
-            RadialGradient(
-                colors: [
-                    timelineAmbientColor.opacity(0.11),
-                    timelineAmbientColor.opacity(0.02),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.5, y: 0.0),
-                startRadius: 24,
-                endRadius: 520
-            )
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.35), value: store.selectedClipID)
-
             VStack(spacing: 0) {
                 topToolbar
                 Divider().opacity(0.45)
@@ -58,17 +44,10 @@ struct QuickPasteTimelineView: View {
                 bottomShortcutHintBar
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.28), Color.white.opacity(0.12), Color.white.opacity(0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
         )
         .onChange(of: store.activeFilter) { _, _ in
             store.ensureValidSelection()
@@ -201,19 +180,17 @@ struct QuickPasteTimelineView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
-            .frame(width: (isSearchFocused || !store.searchQuery.isEmpty) ? 256 : 234)
+            .padding(.vertical, 6)
+            .frame(width: 240)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(isSearchFocused ? 0.095 : 0.07))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(isSearchFocused ? 0.085 : 0.06))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.80) : Color.primary.opacity(0.09), lineWidth: isSearchFocused ? 1.2 : 1)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 1)
             )
-            .shadow(color: isSearchFocused ? Color.accentColor.opacity(0.18) : .clear, radius: 6, y: 1)
-            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: isSearchFocused)
-            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: store.searchQuery.isEmpty)
+            .animation(.easeOut(duration: 0.14), value: isSearchFocused)
 
             // Filter pills + Collections
             ScrollView(.horizontal, showsIndicators: false) {
@@ -295,13 +272,11 @@ struct QuickPasteTimelineView: View {
                         showNewCollectionPopover = true
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(isHoveringAddCollection ? .primary : .secondary)
                             .frame(width: 24, height: 24)
-                            .background(Color.primary.opacity(isHoveringAddCollection ? 0.13 : 0.06), in: Circle())
-                            .overlay(Circle().strokeBorder(Color.primary.opacity(isHoveringAddCollection ? 0.16 : 0), lineWidth: 0.7))
-                            .scaleEffect(isHoveringAddCollection ? 1.08 : 1.0)
-                            .animation(.spring(response: 0.2, dampingFraction: 0.75), value: isHoveringAddCollection)
+                            .background(Color.primary.opacity(isHoveringAddCollection ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .animation(.easeOut(duration: 0.12), value: isHoveringAddCollection)
                     }
                     .buttonStyle(.plain)
                     .onHover { isHoveringAddCollection = $0 }
@@ -374,22 +349,12 @@ struct QuickPasteTimelineView: View {
                     .padding(.horizontal, store.selectedSourceApp != nil ? 8 : 0)
                     .frame(minWidth: 28, minHeight: 28)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(store.selectedSourceApp != nil
-                                  ? Color.accentColor.opacity(isHoveringSourceFilter ? 0.22 : 0.14)
-                                  : Color.primary.opacity(isHoveringSourceFilter ? 0.13 : 0.06))
+                                  ? Color.accentColor.opacity(isHoveringSourceFilter ? 0.18 : 0.12)
+                                  : Color.primary.opacity(isHoveringSourceFilter ? 0.10 : 0.05))
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                store.selectedSourceApp != nil
-                                    ? Color.accentColor.opacity(0.32)
-                                    : Color.primary.opacity(isHoveringSourceFilter ? 0.16 : 0),
-                                lineWidth: 0.8
-                            )
-                    )
-                    .scaleEffect(isHoveringSourceFilter ? 1.04 : 1.0)
-                    .animation(.spring(response: 0.2, dampingFraction: 0.76), value: isHoveringSourceFilter)
+                    .animation(.easeOut(duration: 0.12), value: isHoveringSourceFilter)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -523,20 +488,11 @@ struct QuickPasteTimelineView: View {
         let fgColor: Color = isRecording ? .red : (hasItems ? emerald : .primary)
         let fillColor: Color = {
             if isRecording {
-                return Color.red.opacity(isHoveringQueueToggle ? 0.22 : 0.14)
+                return Color.red.opacity(isHoveringQueueToggle ? 0.18 : 0.12)
             } else if hasItems {
-                return emerald.opacity(isHoveringQueueToggle ? 0.24 : 0.16)
+                return emerald.opacity(isHoveringQueueToggle ? 0.20 : 0.13)
             } else {
-                return Color.primary.opacity(isHoveringQueueToggle ? 0.13 : 0.06)
-            }
-        }()
-        let borderColor: Color = {
-            if isRecording {
-                return Color.red.opacity(0.35)
-            } else if hasItems {
-                return emerald.opacity(0.32)
-            } else {
-                return Color.primary.opacity(isHoveringQueueToggle ? 0.16 : 0.0)
+                return Color.primary.opacity(isHoveringQueueToggle ? 0.10 : 0.05)
             }
         }()
         let badgeLabel: String? = {
@@ -571,15 +527,10 @@ struct QuickPasteTimelineView: View {
             .padding(.horizontal, badgeLabel != nil ? 8 : 0)
             .frame(minWidth: 28, minHeight: 28)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(fillColor)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 0.8)
-            )
-            .scaleEffect(isHoveringQueueToggle ? 1.05 : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.76), value: isHoveringQueueToggle)
+            .animation(.easeOut(duration: 0.12), value: isHoveringQueueToggle)
         }
         .buttonStyle(.plain)
         .onHover { isHoveringQueueToggle = $0 }
@@ -637,29 +588,23 @@ struct QuickPasteTimelineView: View {
 
         return Group {
             if items.isEmpty {
-                VStack(spacing: 10) {
-                    ZStack {
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.10))
-                            .frame(width: 58, height: 58)
-                            .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.9))
-                        Image(systemName: store.searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(Color.accentColor.opacity(0.82))
-                    }
+                VStack(spacing: 8) {
+                    Image(systemName: store.searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(.secondary.opacity(0.65))
                     Text(store.searchQuery.isEmpty
                          ? store.t(.emptyTimelineTitle)
                          : store.tf(.emptySearchTitle, store.searchQuery))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.primary.opacity(0.85))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.82))
                     Text(store.t(.emptyTimelineSubtitle))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary.opacity(0.82))
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     if !store.searchQuery.isEmpty || store.activeFilter != .all || store.selectedSourceApp != nil {
                         Button(store.t(.resetFilters)) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            withAnimation(.easeOut(duration: 0.16)) {
                                 store.resetAllFilters()
                             }
                         }
@@ -670,7 +615,7 @@ struct QuickPasteTimelineView: View {
                 }
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .transition(.opacity)
             } else {
                 let selectedIndex = items.firstIndex(where: { $0.id == store.selectedClipID }) ?? 0
                 let canStepLeft = items.count > 1 && selectedIndex > 0
@@ -755,7 +700,7 @@ struct QuickPasteTimelineView: View {
                                     .fill(Color.primary.opacity(0.07))
                                     .frame(height: 2)
                                 Capsule()
-                                    .fill(timelineAmbientColor.opacity(0.75))
+                                    .fill(Color.primary.opacity(0.28))
                                     .frame(width: thumbW, height: 2)
                                     .offset(x: offsetX)
                                     .animation(.spring(response: 0.28, dampingFraction: 0.82), value: selectedIndex)
@@ -981,14 +926,9 @@ struct QuickPasteTimelineView: View {
                         .environmentObject(store)
                 }
 
-                ZStack {
-                    Circle()
-                        .fill((store.isPaused ? Color.orange : Color.green).opacity(0.24))
-                        .frame(width: 11, height: 11)
-                    Circle()
-                        .fill(store.isPaused ? Color.orange : Color.green)
-                        .frame(width: 6.5, height: 6.5)
-                }
+                Circle()
+                    .fill(store.isPaused ? Color.orange : Color.green)
+                    .frame(width: 6, height: 6)
                 Text(store.isPaused
                      ? store.t(.paused)
                      : store.tf(.localFirstStatus, store.clips.count))
@@ -1053,29 +993,25 @@ private struct TimelineFilterPillButton: View {
                         )
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
+            .padding(.horizontal, 9.5)
+            .padding(.vertical, 5)
             .background {
                 if isActive {
-                    Capsule()
-                        .fill(tint)
-                        .shadow(color: tint.opacity(0.28), radius: 5, y: 1.5)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                        )
                         .matchedGeometryEffect(id: "timelineActiveFilter", in: namespace)
                 } else {
-                    Capsule()
-                        .fill(Color.primary.opacity(isHovering ? 0.11 : 0.06))
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(isHovering ? 0.075 : 0.0))
                 }
             }
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isActive ? Color.white.opacity(0.22) : (isHovering ? tint.opacity(0.32) : Color.clear),
-                        lineWidth: 0.75
-                    )
-            )
-            .foregroundStyle(isActive ? .white : Color.primary.opacity(isHovering ? 0.96 : 0.84))
+            .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(isHovering ? 0.90 : 0.68))
             .fixedSize(horizontal: true, vertical: false)
-            .animation(.easeOut(duration: 0.13), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
@@ -1092,17 +1028,16 @@ private struct TimelineCarouselNavButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(isHovering ? accent : .primary)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.primary.opacity(isHovering ? 1.0 : 0.78))
                 .frame(width: 28, height: 28)
-                .background(.ultraThinMaterial, in: Circle())
+                .background(.regularMaterial, in: Circle())
                 .overlay(
                     Circle()
-                        .strokeBorder(isHovering ? accent.opacity(0.45) : Color.primary.opacity(0.14), lineWidth: isHovering ? 1.1 : 0.8)
+                        .strokeBorder(Color.primary.opacity(isHovering ? 0.22 : 0.12), lineWidth: 0.8)
                 )
-                .shadow(color: .black.opacity(isHovering ? 0.30 : 0.20), radius: isHovering ? 8 : 5, y: 2)
-                .scaleEffect(isHovering ? 1.10 : 1.0)
-                .animation(.spring(response: 0.2, dampingFraction: 0.72), value: isHovering)
+                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
@@ -1120,13 +1055,14 @@ private struct BatchActionCapsuleButton: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 10.5, weight: .semibold))
-                .padding(.horizontal, 8.5)
+                .font(.system(size: 10.5, weight: .medium))
+                .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(tint.opacity(isHovering ? 0.24 : 0.15), in: Capsule())
-                .overlay(Capsule().strokeBorder(tint.opacity(isHovering ? 0.45 : 0.22), lineWidth: 0.75))
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(tint.opacity(isHovering ? 0.18 : 0.11))
+                )
                 .foregroundStyle(tint)
-                .scaleEffect(isHovering ? 1.03 : 1.0)
                 .animation(.easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
@@ -1141,15 +1077,10 @@ private struct TimelineIconHoverStyle: ViewModifier {
         content
             .frame(width: 28, height: 28)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(isHovered ? 0.13 : 0.06))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(isHovered ? 0.10 : 0.04))
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.0), lineWidth: 0.8)
-            )
-            .scaleEffect(isHovered ? 1.06 : 1.0)
-            .animation(.spring(response: 0.20, dampingFraction: 0.74), value: isHovered)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
             .onHover { isHovered = $0 }
     }
 }

@@ -59,14 +59,14 @@ enum ClipType: String, Codable, CaseIterable, Identifiable {
 
     var accentColor: Color {
         switch self {
-        case .text: return Color(hex: "#64748B") ?? .gray
-        case .link: return Color(hex: "#2563EB") ?? .blue
-        case .code: return Color(hex: "#7C3AED") ?? .purple
-        case .color: return Color(hex: "#EC4899") ?? .pink
-        case .image: return Color(hex: "#10B981") ?? .green
-        case .screenshot: return Color(hex: "#F59E0B") ?? .orange
-        case .svg: return Color(hex: "#06B6D4") ?? .cyan
-        case .file: return Color(hex: "#4F46E5") ?? .indigo
+        case .text: return Color(nsColor: .secondaryLabelColor)
+        case .link: return Color(nsColor: .systemBlue)
+        case .code: return Color(hex: "#6E7681") ?? .secondary
+        case .color: return Color(nsColor: .systemPink)
+        case .image: return Color(nsColor: .systemGreen)
+        case .screenshot: return Color(nsColor: .systemOrange)
+        case .svg: return Color(nsColor: .systemTeal)
+        case .file: return Color(nsColor: .secondaryLabelColor)
         }
     }
 }
@@ -87,19 +87,19 @@ struct ClipCollection: Identifiable, Codable, Hashable {
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111111") ?? UUID(),
             name: "Snippets",
             icon: "terminal.fill",
-            accentHex: "#8B5CF6"
+            accentHex: "#52525B"
         ),
         ClipCollection(
             id: UUID(uuidString: "22222222-2222-2222-2222-222222222222") ?? UUID(),
             name: "Design",
             icon: "swatchpalette.fill",
-            accentHex: "#EC4899"
+            accentHex: "#B45309"
         ),
         ClipCollection(
             id: UUID(uuidString: "33333333-3333-3333-3333-333333333333") ?? UUID(),
             name: "Links",
             icon: "bookmark.fill",
-            accentHex: "#3B82F6"
+            accentHex: "#2563EB"
         )
     ]
 }

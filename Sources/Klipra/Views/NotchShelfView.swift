@@ -616,34 +616,19 @@ struct NotchShelfView: View {
 
     private var ambientGlowOpacity: Double {
         switch visualStyle {
-        case .minimal:
+        case .minimal, .obsidian, .frostedGlass, .titanium:
             return 0.0
         case .aurora, .sunsetGlow:
-            if notchModel.isExpanded { return 0.30 }
-            if notchModel.capturePulseClip != nil { return 0.42 }
-            if notchModel.isHoveringPill { return 0.28 }
-            return 0.18
-        case .cyberNeon:
-            if notchModel.isExpanded { return 0.28 }
-            if notchModel.capturePulseClip != nil { return 0.38 }
-            if notchModel.isHoveringPill { return 0.26 }
-            return 0.16
-        case .emeraldGlass:
-            if notchModel.isExpanded { return 0.24 }
-            if notchModel.capturePulseClip != nil { return 0.34 }
-            return 0.14
-        case .titanium:
-            if notchModel.isExpanded { return 0.14 }
-            if notchModel.capturePulseClip != nil { return 0.22 }
-            return 0.08
-        case .frostedGlass:
             if notchModel.isExpanded { return 0.18 }
-            if notchModel.capturePulseClip != nil { return 0.26 }
+            if notchModel.capturePulseClip != nil { return 0.24 }
             return 0.10
-        case .obsidian:
-            if notchModel.isExpanded { return 0.20 }
-            if notchModel.capturePulseClip != nil { return 0.30 }
-            if notchModel.isHoveringPill { return 0.18 }
+        case .cyberNeon:
+            if notchModel.isExpanded { return 0.18 }
+            if notchModel.capturePulseClip != nil { return 0.24 }
+            return 0.10
+        case .emeraldGlass:
+            if notchModel.isExpanded { return 0.15 }
+            if notchModel.capturePulseClip != nil { return 0.20 }
             return 0.08
         }
     }
@@ -1804,22 +1789,12 @@ struct NotchShelfView: View {
     private var notchCompactBrandOrb: some View {
         ZStack {
             Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            (Color(hex: "#6366F1") ?? .indigo).opacity(0.95),
-                            (Color(hex: "#EC4899") ?? .pink).opacity(0.85)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(Color.white.opacity(0.11))
                 .frame(width: 18, height: 18)
-                .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.6))
-                .shadow(color: (Color(hex: "#6366F1") ?? .indigo).opacity(0.45), radius: 4, y: 1)
-            Image(systemName: "doc.on.clipboard.fill")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(.white)
+                .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+            Image(systemName: "doc.on.clipboard")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.88))
         }
     }
 
@@ -3228,22 +3203,12 @@ struct NotchShelfView: View {
             HStack(spacing: 8) {
                 ZStack {
                     Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    (Color(hex: "#6366F1") ?? .indigo).opacity(0.92),
-                                    (Color(hex: "#EC4899") ?? .pink).opacity(0.82)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .fill(Color.white.opacity(0.11))
                         .frame(width: 22, height: 22)
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
-                        .shadow(color: (Color(hex: "#6366F1") ?? .indigo).opacity(0.35), radius: 4, y: 1)
-                    Image(systemName: "doc.on.clipboard.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
                 }
 
                 if !notchModel.hasHardwareNotch && shellWidth >= 740 {
@@ -4452,27 +4417,23 @@ private struct NotchClipTile: View {
     }
 
     private var borderStrokeColor: Color {
-        if isRecentlyPasted { return Color(hex: "#34D399") ?? .green }
-        if isPinSparkling { return Color(hex: "#FBBF24") ?? .orange }
-        if isSelected { return tileAccent.opacity(0.95) }
+        if isRecentlyPasted { return Color(nsColor: .systemGreen) }
+        if isPinSparkling { return Color(nsColor: .systemOrange) }
+        if isSelected { return Color.white.opacity(0.55) }
         if cardStyle == .glassMinimal {
-            return Color.white.opacity(isHovered ? 0.30 : 0.08)
+            return Color.white.opacity(isHovered ? 0.24 : 0.08)
         }
-        return Color.white.opacity(isHovered ? 0.38 : 0.11)
+        return Color.white.opacity(isHovered ? 0.28 : 0.11)
     }
 
     private var tileShadowColor: Color {
-        if isRecentlyPasted { return (Color(hex: "#10B981") ?? .green).opacity(0.45) }
-        if isPinSparkling { return (Color(hex: "#F59E0B") ?? .orange).opacity(0.48) }
-        if isSelected { return tileAccent.opacity(0.38) }
-        if isHovered { return Color.black.opacity(0.32) }
+        if isSelected { return Color.black.opacity(0.32) }
+        if isHovered { return Color.black.opacity(0.22) }
         return .clear
     }
 
     private var tileScale: CGFloat {
-        if isRecentlyPasted { return 0.96 }
-        if isSelected { return 1.032 }
-        if isHovered { return 1.02 }
+        if isRecentlyPasted { return 0.97 }
         return 1.0
     }
 
@@ -4485,13 +4446,12 @@ private struct NotchClipTile: View {
 
     private var footerGradient: LinearGradient {
         if isSelected {
-            let secondary = (Color(hex: "#6366F1") ?? .indigo).opacity(0.24)
-            return LinearGradient(colors: [tileAccent.opacity(0.32), secondary], startPoint: .leading, endPoint: .trailing)
+            return LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.12)], startPoint: .leading, endPoint: .trailing)
         }
         if cardStyle == .glassMinimal {
             return LinearGradient(colors: [Color.white.opacity(0.04), Color.white.opacity(0.02)], startPoint: .leading, endPoint: .trailing)
         }
-        return LinearGradient(colors: [Color.white.opacity(0.08), Color.white.opacity(0.06)], startPoint: .leading, endPoint: .trailing)
+        return LinearGradient(colors: [Color.white.opacity(0.07), Color.white.opacity(0.05)], startPoint: .leading, endPoint: .trailing)
     }
 
     var body: some View {
@@ -4504,49 +4464,22 @@ private struct NotchClipTile: View {
             }
             .frame(width: tileWidth, height: tileHeight)
             .background(tileBackgroundFill)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            // Type-tinted specular top glass catch
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                (isSelected ? tileAccent.opacity(0.55) : Color.white.opacity(0.24)),
-                                .clear,
-                                .clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(borderStrokeColor, lineWidth: (isSelected || isRecentlyPasted || isPinSparkling) ? 1.8 : 0.9)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(borderStrokeColor, lineWidth: (isSelected || isRecentlyPasted || isPinSparkling) ? 1.5 : 0.8)
             )
             .shadow(
                 color: tileShadowColor,
-                radius: (isSelected || isRecentlyPasted || isPinSparkling) ? 10 : (isHovered ? 5 : 0),
-                y: isSelected ? 4 : 2
+                radius: isSelected ? 6 : (isHovered ? 4 : 0),
+                y: isSelected ? 2 : 1
             )
-
-            // Crisp active focus anchor bar at the bottom of the selected tile
-            if isSelected && !isRecentlyPasted {
-                Capsule()
-                    .fill(tileAccent)
-                    .frame(width: 26, height: 2.5)
-                    .shadow(color: tileAccent.opacity(0.9), radius: 4)
-                    .offset(y: 1)
-                    .transition(.scale(scale: 0.4).combined(with: .opacity))
-            }
         }
         .scaleEffect(tileScale)
-        .offset(y: isSelected ? -3 : (isHovered ? -1.5 : 0))
-        .animation(.spring(response: 0.24, dampingFraction: 0.76), value: isHovered)
-        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isSelected)
-        .animation(.spring(response: 0.22, dampingFraction: 0.70), value: isRecentlyPasted)
-        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isPinSparkling)
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .animation(.easeOut(duration: 0.14), value: isSelected)
+        .animation(.easeOut(duration: 0.14), value: isRecentlyPasted)
+        .animation(.easeOut(duration: 0.14), value: isPinSparkling)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.type.localizedName(in: store.settings.language)): \(item.displayTitle)")
         .accessibilityHint(store.t(.notchModifierClickHint))
