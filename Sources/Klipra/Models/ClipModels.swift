@@ -883,6 +883,7 @@ struct AppSettings: Codable, Equatable {
     ]
     var playSoundOnCopy: Bool = false
     var showInDock: Bool = true
+    var autoCheckUpdates: Bool = true
 
     init() {}
 
@@ -925,5 +926,6 @@ struct AppSettings: Codable, Equatable {
         ignoredBundleIDs = try container.decodeIfPresent([String].self, forKey: .ignoredBundleIDs) ?? defaults.ignoredBundleIDs
         playSoundOnCopy = try container.decodeIfPresent(Bool.self, forKey: .playSoundOnCopy) ?? defaults.playSoundOnCopy
         showInDock = try container.decodeIfPresent(Bool.self, forKey: .showInDock) ?? defaults.showInDock
+        autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? defaults.autoCheckUpdates
     }
 }

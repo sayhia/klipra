@@ -1718,4 +1718,45 @@ final class KlipraTests: XCTestCase {
         model.moveSelection(by: 99, in: store)
         XCTAssertEqual(model.selectedItemID, model.items(from: store).last?.id)
     }
+
+    // MARK: - Auto-Update & About Tab Tests (v1.6.0)
+
+    func testUpdateServiceSemanticVersionComparisonAssetSelectionAndSettingsCompat() throws {
+        // Semantic version comparisons (with/without leading 'v' and multi-digit minor versions)
+        XCTAssertTrue(UpdateService.isVersion("v1.6.0", newerThan: "1.5.2"))
+        XCTAssertTrue(UpdateService.isVersion("1.10.0", newerThan: "1.9.9"))
+        XCTAssertTrue(UpdateService.isVersion("2.0", newerThan: "1.9.9"))
+        XCTAssertFalse(UpdateService.isVersion("v1.5.2", newerThan: "1.5.2"))
+        XCTAssertFalse(UpdateService.isVersion("1.4.9", newerThan: "1.5.2"))
+        XCTAssertEqual(UpdateService.normalizeVersion("v1.6.0-beta.1"), "1.6.0")
+
+        // Per-architecture ZIP asset matching
+        let assets = [
+            GitHubReleaseAsset(name: "Klipra-1.6.0-macOS-arm64.dmg", browserDownloadURL: "https://example.com/arm64.dmg", size: 100),
+            GitHubReleaseAsset(name: "Klipra-1.6.0-macOS-arm64.zip", browserDownloadURL: "https://example.com/arm64.zip", size: 100),
+            GitHubReleaseAsset(name: "Klipra-1.6.0-macOS-x86_64.zip", browserDownloadURL: "https://example.com/x86_64.zip", size: 100),
+            GitHubReleaseAsset(name: "klipra.rb", browserDownloadURL: "https://example.com/klipra.rb", size: 10)
+        ]
+        XCTAssertEqual(
+            UpdateService.selectMatchingAsset(from: assets, preferArm64: true)?.name,
+            "Klipra-1.6.0-macOS-arm64.zip"
+        )
+        XCTAssertEqual(
+            UpdateService.selectMatchingAsset(from: assets, preferArm64: false)?.name,
+            "Klipra-1.6.0-macOS-x86_64.zip"
+        )
+
+        // Universal ZIP fallback when arch-specific zip is absent
+        let universalOnly = [
+            GitHubReleaseAsset(name: "Klipra-1.6.0-macOS-universal.zip", browserDownloadURL: "https://example.com/univ.zip", size: 200)
+        ]
+        XCTAssertEqual(
+            UpdateService.selectMatchingAsset(from: universalOnly, preferArm64: true)?.name,
+            "Klipra-1.6.0-macOS-universal.zip"
+        )
+
+        // Legacy settings JSON without autoCheckUpdates defaults cleanly to true
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{}"#.utf8))
+        XCTAssertTrue(legacy.autoCheckUpdates)
+    }
 }

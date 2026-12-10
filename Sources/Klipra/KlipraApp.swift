@@ -89,6 +89,9 @@ final class AppCoordinator: ObservableObject {
         setupHotkeys()
         observeActiveApplications()
         observeLanguageForSettingsTitle()
+        UpdateService.shared.startBackgroundScheduler { [weak self] in
+            self?.store.settings.autoCheckUpdates ?? false
+        }
 
         if store.settings.notchShelfEnabled {
             notchShelf.show()

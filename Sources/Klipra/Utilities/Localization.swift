@@ -579,6 +579,22 @@ enum L10nKey: String, CaseIterable {
     case notchModeCommandListDesc
     case notchModeBentoGrid
     case notchModeBentoGridDesc
+    case tabAbout
+    case aboutTagline
+    case sectionSoftwareUpdate
+    case autoCheckUpdatesToggle
+    case checkForUpdatesButton
+    case updateCheckingStatus
+    case updateUpToDateStatus
+    case updateAvailableFormat
+    case updateInstallNowButton
+    case updateViewOnGitHub
+    case updateDownloadingFormat
+    case updateInstallingStatus
+    case updateHomebrewHint
+    case aboutGitHubRepo
+    case aboutReportIssue
+    case aboutLicenseLabel
     case notchSwitchModeMenu
     case notchCycleModeTooltip
     case notchModeSwitchedFormat
@@ -1124,6 +1140,22 @@ enum L10n {
         .notchModeCommandListDesc: "Tall vertical search list with ↑↓ keyboard flow",
         .notchModeBentoGrid: "Bento Grid",
         .notchModeBentoGridDesc: "3×2 spatial tile grid with 2D ↑↓←→ navigation",
+        .tabAbout: "About",
+        .aboutTagline: "Native local-first macOS visual clipboard, Dynamic Island Notch Shelf & paste queue",
+        .sectionSoftwareUpdate: "Software Update",
+        .autoCheckUpdatesToggle: "Automatically check for updates",
+        .checkForUpdatesButton: "Check for Updates",
+        .updateCheckingStatus: "Checking for updates…",
+        .updateUpToDateStatus: "You’re up to date",
+        .updateAvailableFormat: "New version v%@ is available",
+        .updateInstallNowButton: "Download & Install",
+        .updateViewOnGitHub: "View Release",
+        .updateDownloadingFormat: "Downloading update… %d%%",
+        .updateInstallingStatus: "Installing update & relaunching…",
+        .updateHomebrewHint: "Homebrew Upgrade",
+        .aboutGitHubRepo: "GitHub",
+        .aboutReportIssue: "Issues",
+        .aboutLicenseLabel: "Apache-2.0 License",
         .notchSwitchModeMenu: "Notch Form Mode",
         .notchCycleModeTooltip: "Switch Notch Form Mode (⌘M)",
         .notchModeSwitchedFormat: "Mode: %@",
@@ -1649,6 +1681,22 @@ enum L10n {
         .notchModeCommandListDesc: "窄高纵向列表、内嵌搜索与 ↑↓ 键盘速选",
         .notchModeBentoGrid: "灵感磁贴盘",
         .notchModeBentoGridDesc: "3×2 空间九宫格，免滚动与 2D 方向键选格",
+        .tabAbout: "关于",
+        .aboutTagline: "原生本地优先 macOS 视觉剪贴板、灵动岛刘海架与连续粘贴队列",
+        .sectionSoftwareUpdate: "软件更新",
+        .autoCheckUpdatesToggle: "自动检查更新",
+        .checkForUpdatesButton: "检查更新",
+        .updateCheckingStatus: "正在检查更新…",
+        .updateUpToDateStatus: "已是最新版本",
+        .updateAvailableFormat: "发现新版本 v%@",
+        .updateInstallNowButton: "立即下载并安装",
+        .updateViewOnGitHub: "查看发布页",
+        .updateDownloadingFormat: "正在下载更新… %d%%",
+        .updateInstallingStatus: "正在安装更新并重启 Klipra…",
+        .updateHomebrewHint: "Homebrew 升级命令",
+        .aboutGitHubRepo: "GitHub 仓库",
+        .aboutReportIssue: "反馈问题",
+        .aboutLicenseLabel: "Apache-2.0 开源协议",
         .notchSwitchModeMenu: "切换刘海形态",
         .notchCycleModeTooltip: "切换刘海形态与交互 (⌘M)",
         .notchModeSwitchedFormat: "已切换形态：%@",
@@ -2174,6 +2222,22 @@ enum L10n {
         .notchModeCommandListDesc: "窄高縱向清單、內嵌搜尋與 ↑↓ 鍵盤速選",
         .notchModeBentoGrid: "靈感磁貼盤",
         .notchModeBentoGridDesc: "3×2 空間格線，免捲動與 2D 方向鍵選格",
+        .tabAbout: "關於",
+        .aboutTagline: "原生本機優先 macOS 視覺剪貼簿、靈動島瀏海架與連續貼上佇列",
+        .sectionSoftwareUpdate: "軟體更新",
+        .autoCheckUpdatesToggle: "自動檢查更新",
+        .checkForUpdatesButton: "檢查更新",
+        .updateCheckingStatus: "正在檢查更新…",
+        .updateUpToDateStatus: "已是最新版本",
+        .updateAvailableFormat: "發現新版本 v%@",
+        .updateInstallNowButton: "立即下載並安裝",
+        .updateViewOnGitHub: "查看發佈頁",
+        .updateDownloadingFormat: "正在下載更新… %d%%",
+        .updateInstallingStatus: "正在安裝更新並重新啟動 Klipra…",
+        .updateHomebrewHint: "Homebrew 升級指令",
+        .aboutGitHubRepo: "GitHub 儲存庫",
+        .aboutReportIssue: "回報問題",
+        .aboutLicenseLabel: "Apache-2.0 開源授權",
         .notchSwitchModeMenu: "切換瀏海形態",
         .notchCycleModeTooltip: "切換瀏海形態與互動 (⌘M)",
         .notchModeSwitchedFormat: "已切換形態：%@",
@@ -2699,6 +2763,22 @@ enum L10n {
         .notchModeCommandListDesc: "縦型検索リスト＆ ↑↓ キーボード高速操作",
         .notchModeBentoGrid: "ベントーグリッド",
         .notchModeBentoGridDesc: "3×2 空間タイル一覧＆ 2D ↑↓←→ 移動",
+        .tabAbout: "このアプリについて",
+        .aboutTagline: "ネイティブ＆ローカルファーストの macOS ビジュアルクリップボード＆ノッチシェルフ",
+        .sectionSoftwareUpdate: "ソフトウェアアップデート",
+        .autoCheckUpdatesToggle: "自動的にアップデートを確認",
+        .checkForUpdatesButton: "アップデートを確認",
+        .updateCheckingStatus: "アップデートを確認中…",
+        .updateUpToDateStatus: "最新バージョンです",
+        .updateAvailableFormat: "新しいバージョン v%@ が利用可能です",
+        .updateInstallNowButton: "ダウンロードしてインストール",
+        .updateViewOnGitHub: "リリースを見る",
+        .updateDownloadingFormat: "アップデートをダウンロード中… %d%%",
+        .updateInstallingStatus: "インストールして再起動中…",
+        .updateHomebrewHint: "Homebrew アップグレード",
+        .aboutGitHubRepo: "GitHub",
+        .aboutReportIssue: "問題を報告",
+        .aboutLicenseLabel: "Apache-2.0 ライセンス",
         .notchSwitchModeMenu: "ノッチ形態切替",
         .notchCycleModeTooltip: "ノッチ形態を切替 (⌘M)",
         .notchModeSwitchedFormat: "モード：%@",

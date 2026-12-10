@@ -8,6 +8,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     case privacy
     case ocrStorage
     case insights
+    case about
 
     var id: String { rawValue }
 
@@ -19,6 +20,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .privacy: return .tabPrivacy
         case .ocrStorage: return .tabOCRStorage
         case .insights: return .tabInsights
+        case .about: return .tabAbout
         }
     }
 
@@ -30,6 +32,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .privacy: return "hand.raised.fill"
         case .ocrStorage: return "text.viewfinder"
         case .insights: return "chart.bar.xaxis"
+        case .about: return "info.circle.fill"
         }
     }
 
@@ -41,12 +44,14 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .privacy: return Color(hex: "#F59E0B") ?? .orange
         case .ocrStorage: return Color(hex: "#10B981") ?? .green
         case .insights: return Color(hex: "#EC4899") ?? .pink
+        case .about: return Color(hex: "#0EA5E9") ?? .cyan
         }
     }
 }
 
 struct SettingsView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @ObservedObject private var updater = UpdateService.shared
     @Namespace private var sidebarNamespace
     @State private var selectedSection: SettingsSection = .general
     @State private var hoveredSection: SettingsSection? = nil
@@ -82,6 +87,8 @@ struct SettingsView: View {
                     ocrAndStorageTab
                 case .insights:
                     insightsTab
+                case .about:
+                    aboutTab
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,41 +103,6 @@ struct SettingsView: View {
 
     private var settingsSidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
-            // Subtle Brand Header
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(hex: "#6366F1") ?? .indigo,
-                                    Color(hex: "#A855F7") ?? .purple,
-                                    Color(hex: "#EC4899") ?? .pink
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    Image(systemName: "doc.on.clipboard.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 26, height: 26)
-                .shadow(color: (Color(hex: "#6366F1") ?? .indigo).opacity(0.28), radius: 4, y: 1.5)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(store.t(.appName))
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    Text(appVersionLabel)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-
             ForEach(SettingsSection.allCases) { section in
                 let isSelected = selectedSection == section
                 let isHovered = hoveredSection == section
@@ -155,6 +127,13 @@ struct SettingsView: View {
                             .lineLimit(1)
 
                         Spacer(minLength: 0)
+
+                        if section == .about && updater.status.hasUpdateAvailable {
+                            Circle()
+                                .fill(Color(hex: "#10B981") ?? .green)
+                                .frame(width: 7, height: 7)
+                                .shadow(color: (Color(hex: "#10B981") ?? .green).opacity(0.65), radius: 3)
+                        }
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6.5)
@@ -195,6 +174,7 @@ struct SettingsView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
         }
+        .padding(.top, 12)
     }
 
     private func refreshDiskUsage() {
@@ -1166,5 +1146,264 @@ struct SettingsView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(tint.opacity(0.16), lineWidth: 0.9)
         )
+    }
+
+    // MARK: - About & Software Updates
+
+    private var aboutTab: some View {
+        Form {
+            // Relocated Brand Hero Card (Icon + Name + Version + Architecture)
+            Section {
+                HStack(spacing: 14) {
+                    aboutAppIconView
+                        .frame(width: 56, height: 56)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 7) {
+                            Text(store.t(.appName))
+                                .font(.system(size: 19, weight: .bold, design: .rounded))
+
+                            Text(appVersionLabel)
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+
+                            Text(updater.architectureLabel)
+                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+
+                        Text(store.t(.aboutTagline))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+            }
+
+            // Software Update Section (Auto-Check + Live GitHub Releases Self-Updater)
+            Section(store.t(.sectionSoftwareUpdate)) {
+                Toggle(store.t(.autoCheckUpdatesToggle), isOn: $store.settings.autoCheckUpdates)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        updateStatusLabel
+                        Spacer()
+                        updatePrimaryActionControls
+                    }
+
+                    if case .available(let release) = updater.status, !release.releaseNotes.isEmpty {
+                        ScrollView {
+                            Text(release.releaseNotes)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxHeight: 88)
+                        .padding(9)
+                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
+                    if case .downloading(let progress, _) = updater.status {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ProgressView(value: progress)
+                                .progressViewStyle(.linear)
+                            HStack {
+                                Text(store.tf(.updateDownloadingFormat, Int(round(progress * 100))))
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button(store.t(.cancel)) {
+                                    updater.cancelActiveDownload()
+                                }
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+
+                // Convenient 1-click copy Homebrew upgrade command
+                HStack(spacing: 8) {
+                    Text(store.t(.updateHomebrewHint))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("brew upgrade --cask sayhia/tap/klipra")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                        store.copyRawValue("brew update && brew upgrade --cask sayhia/tap/klipra", label: "Homebrew")
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 10.5))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help(store.t(.copy))
+                }
+            }
+
+            // Links & Open Source Info
+            Section {
+                HStack(spacing: 10) {
+                    Button {
+                        NSWorkspace.shared.open(UpdateService.repoWebURL)
+                    } label: {
+                        Label(store.t(.aboutGitHubRepo), systemImage: "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        NSWorkspace.shared.open(UpdateService.issuesWebURL)
+                    } label: {
+                        Label(store.t(.aboutReportIssue), systemImage: "exclamationmark.bubble")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    Button {
+                        NSWorkspace.shared.open(UpdateService.licenseWebURL)
+                    } label: {
+                        Text(store.t(.aboutLicenseLabel))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var aboutAppIconView: some View {
+        if let appIcon = NSApp.applicationIconImage, updater.isRunningFromAppBundle {
+            Image(nsImage: appIcon)
+                .resizable()
+                .scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(hex: "#6366F1") ?? .indigo,
+                                Color(hex: "#A855F7") ?? .purple,
+                                Color(hex: "#EC4899") ?? .pink
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "doc.on.clipboard.fill")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .shadow(color: (Color(hex: "#6366F1") ?? .indigo).opacity(0.32), radius: 8, y: 3)
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusLabel: some View {
+        switch updater.status {
+        case .idle:
+            Label(appVersionLabel, systemImage: "sparkles")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(store.t(.updateCheckingStatus))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        case .upToDate:
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                Text("\(store.t(.updateUpToDateStatus)) (\(appVersionLabel))")
+                    .font(.system(size: 12, weight: .medium))
+            }
+        case .available(let release):
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                Text(store.tf(.updateAvailableFormat, release.version))
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+        case .downloading(let progress, _):
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(store.tf(.updateDownloadingFormat, Int(round(progress * 100))))
+                    .font(.system(size: 12, weight: .medium))
+            }
+        case .installing:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(store.t(.updateInstallingStatus))
+                    .font(.system(size: 12, weight: .medium))
+            }
+        case .failed(let message):
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var updatePrimaryActionControls: some View {
+        switch updater.status {
+        case .available(let release):
+            HStack(spacing: 6) {
+                Button(store.t(.updateViewOnGitHub)) {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+                .controlSize(.small)
+
+                Button(store.t(.updateInstallNowButton)) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    updater.downloadAndInstallUpdate {
+                        store.flushPendingPersistence()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        case .checking, .downloading, .installing:
+            EmptyView()
+        default:
+            Button(store.t(.checkForUpdatesButton)) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                updater.checkForUpdates(userInitiated: true)
+            }
+            .controlSize(.small)
+        }
     }
 }

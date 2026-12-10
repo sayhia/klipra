@@ -27,6 +27,7 @@ private enum MenuBarTab: String, CaseIterable, Identifiable {
 
 struct MenuBarPopoverView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @ObservedObject private var updater = UpdateService.shared
     @Environment(\.dismiss) private var dismiss
     let onOpenTimeline: () -> Void
     let onToggleNotch: () -> Void
@@ -342,8 +343,15 @@ struct MenuBarPopoverView: View {
                 Button {
                     onOpenSettings()
                 } label: {
-                    Label(store.t(.settingsEllipsis), systemImage: "gearshape")
-                        .font(.system(size: 11.5, weight: .medium))
+                    HStack(spacing: 5) {
+                        Label(store.t(.settingsEllipsis), systemImage: "gearshape")
+                            .font(.system(size: 11.5, weight: .medium))
+                        if updater.status.hasUpdateAvailable {
+                            Circle()
+                                .fill(Color(hex: "#10B981") ?? .green)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
 
