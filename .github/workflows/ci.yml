@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      target_arch:
+        description: 'Target macOS architecture(s)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - arm64
+          - x86_64
+          - universal
+      runner:
+        description: 'GitHub macOS runner label'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-26
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (macOS arm64 + x86_64)
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-${{ runner.arch }}-spm-${{ hashFiles('Package.swift', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-spm-
+
+      - name: Run unit tests & package per-platform builds (arm64 + x86_64)
+        env:
+          APP_VERSION: "1.0.0"
+          APP_BUILD: ${{ github.run_number }}
+          TARGET_ARCH: ${{ inputs.target_arch || 'all' }}
+          SKIP_TESTS: "0"
+          STYLE_DMG: "1"
+        run: |
+          chmod +x scripts/build_app.sh scripts/package_release.sh
+          ./scripts/package_release.sh
+
+      - name: Validate bundle metadata & signature
+        run: |
+          test -x build/Klipra.app/Contents/MacOS/Klipra
+          test -f build/Klipra.app/Contents/Info.plist
+          test -f build/Klipra.app/Contents/Resources/AppIcon.icns
+          plutil -lint build/Klipra.app/Contents/Info.plist
+          codesign --verify --deep --strict --verbose=2 build/Klipra.app
+
+      - name: Upload Apple Silicon (arm64) artifact
+        if: ${{ (inputs.target_arch || 'all') == 'all' || inputs.target_arch == 'arm64' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Klipra-macOS-arm64-${{ github.run_number }}
+          path: |
+            dist/*-macOS-arm64.dmg
+            dist/*-macOS-arm64.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Upload Intel (x86_64) artifact
+        if: ${{ (inputs.target_arch || 'all') == 'all' || inputs.target_arch == 'x86_64' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Klipra-macOS-x86_64-${{ github.run_number }}
+          path: |
+            dist/*-macOS-x86_64.dmg
+            dist/*-macOS-x86_64.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Upload Universal artifact (when selected)
+        if: ${{ inputs.target_arch == 'universal' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Klipra-macOS-Universal-${{ github.run_number }}
+          path: |
+            dist/*-macOS-Universal.dmg
+            dist/*-macOS-Universal.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14

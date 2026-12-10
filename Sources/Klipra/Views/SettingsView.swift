@@ -1,0 +1,609 @@
+import AppKit
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: ClipboardStore
+    @State private var newIgnoredBundleID: String = ""
+    @State private var accessibilityGranted: Bool = PasteService.hasAccessibilityPermission
+    @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
+    @State private var diskUsageText: String = "—"
+
+    var body: some View {
+        TabView {
+            generalTab
+                .tabItem {
+                    Label(store.t(.tabGeneral), systemImage: "gearshape")
+                }
+
+            notchTab
+                .tabItem {
+                    Label(store.t(.tabNotchShelf), systemImage: "menubar.dock.rectangle")
+                }
+
+            shortcutsTab
+                .tabItem {
+                    Label(store.t(.tabShortcuts), systemImage: "keyboard")
+                }
+
+            privacyTab
+                .tabItem {
+                    Label(store.t(.tabPrivacy), systemImage: "hand.raised.fill")
+                }
+
+            ocrAndStorageTab
+                .tabItem {
+                    Label(store.t(.tabOCRStorage), systemImage: "text.viewfinder")
+                }
+
+            insightsTab
+                .tabItem {
+                    Label(store.t(.tabInsights), systemImage: "chart.bar.xaxis")
+                }
+        }
+        .padding(18)
+        .frame(width: 570, height: 470)
+        .onAppear {
+            accessibilityGranted = PasteService.hasAccessibilityPermission
+            launchAtLogin = LaunchAtLoginService.isEnabled
+            refreshDiskUsage()
+        }
+    }
+
+    private func refreshDiskUsage() {
+        store.storage.calculateTotalStorageSizeAsync { bytes in
+            diskUsageText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+    }
+
+    // MARK: - General
+
+    private var generalTab: some View {
+        Form {
+            Section(store.t(.sectionLanguage)) {
+                Picker(store.t(.appLanguageLabel), selection: $store.settings.language) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.nativeDisplayName).tag(lang)
+                    }
+                }
+
+                Picker(store.t(.appearanceLabel), selection: $store.settings.appearance) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(store.t(mode.l10nKey)).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker(store.t(.cardDensityLabel), selection: $store.settings.cardDensity) {
+                    ForEach(CardDensity.allCases) { density in
+                        Text(store.t(density.l10nKey)).tag(density)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section(store.t(.sectionHistoryBehavior)) {
+                Picker(store.t(.unpinnedHistoryLimit), selection: $store.settings.historyLimit) {
+                    Text(store.tf(.clipsUnit, 100)).tag(100)
+                    Text(store.tf(.clipsUnit, 250)).tag(250)
+                    Text(store.tf(.clipsUnit, 500)).tag(500)
+                    Text(store.tf(.clipsUnit, 1000)).tag(1000)
+                    Text(store.t(.limitUnlimited)).tag(0)
+                }
+
+                Toggle(store.t(.directPasteToggle), isOn: $store.settings.directPasteEnabled)
+                Toggle(store.t(.pastePlainByDefaultToggle), isOn: $store.settings.pasteAsPlainTextByDefault)
+                Toggle(store.t(.pinToTopFirstToggle), isOn: $store.settings.pinToTopFirst)
+                Toggle(store.t(.playSoundToggle), isOn: $store.settings.playSoundOnCopy)
+                Toggle(store.t(.showInDockToggle), isOn: $store.settings.showInDock)
+                Toggle(store.t(.launchAtLoginToggle), isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { newValue in
+                        if LaunchAtLoginService.setEnabled(newValue) {
+                            launchAtLogin = LaunchAtLoginService.isEnabled
+                        }
+                    }
+                ))
+            }
+
+            Section(store.t(.sectionAccessibility)) {
+                HStack {
+                    Image(systemName: accessibilityGranted ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(accessibilityGranted ? .green : .orange)
+                    Text(store.t(accessibilityGranted ? .accessibilityGrantedText : .accessibilityMissingText))
+                        .font(.callout)
+                    Spacer()
+                    if !accessibilityGranted {
+                        Button(store.t(.grantAccess)) {
+                            PasteService.requestAccessibilityPermissionPrompt()
+                            PasteService.openAccessibilitySettings()
+                        }
+                    }
+                    Button(store.t(.refresh)) {
+                        accessibilityGranted = PasteService.hasAccessibilityPermission
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Notch Shelf
+
+    private var notchTab: some View {
+        Form {
+            Section {
+                // Live visual preview of the obsidian Dynamic Island notch silhouette
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    (Color(hex: "#6366F1") ?? .indigo).opacity(store.settings.notchShelfEnabled ? 0.24 : 0.08),
+                                    (Color(hex: "#06B6D4") ?? .cyan).opacity(store.settings.notchShelfEnabled ? 0.16 : 0.04)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(height: 82)
+
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.settings.notchShelfEnabled ? (Color(hex: "#818CF8") ?? .indigo) : Color.secondary.opacity(0.5))
+                            .frame(width: 6, height: 6)
+                        Text(store.t(.appName))
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(store.settings.notchShelfEnabled ? 0.92 : 0.45))
+                        Spacer()
+                        Text("\(store.clips.count)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(store.settings.notchShelfEnabled ? 0.88 : 0.42))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(width: 240, height: 30)
+                    .background(
+                        NotchShape(topEarRadius: 9, bottomCornerRadius: 14)
+                            .fill(Color.black.opacity(store.settings.notchShelfEnabled ? 0.95 : 0.50))
+                    )
+                    .overlay(
+                        NotchOutlineShape(topEarRadius: 9, bottomCornerRadius: 14)
+                            .stroke(Color.white.opacity(store.settings.notchShelfEnabled ? 0.20 : 0.08), lineWidth: 0.9)
+                    )
+                    .shadow(color: .black.opacity(store.settings.notchShelfEnabled ? 0.35 : 0.10), radius: 8, y: 4)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.80), value: store.settings.notchShelfEnabled)
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+            }
+
+            Section(store.t(.sectionMacBookNotch)) {
+                Toggle(store.t(.enableNotchToggle), isOn: $store.settings.notchShelfEnabled)
+                Toggle(store.t(.notchHoverExpandToggle), isOn: $store.settings.notchHoverToOpen)
+                    .disabled(!store.settings.notchShelfEnabled)
+            }
+
+            Section(store.t(.sectionHowItWorks)) {
+                Text(store.t(.notchHowItWorksBody))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Shortcuts
+
+    private var shortcutsTab: some View {
+        Form {
+            Section(store.t(.sectionGlobalHotkeys)) {
+                Picker(store.t(.shortcutToggleTimeline), selection: $store.settings.timelineHotkey) {
+                    ForEach(TimelineHotkeyPreset.allCases) { preset in
+                        Text(preset.displayKeys).tag(preset)
+                    }
+                }
+
+                Picker(store.t(.shortcutToggleNotch), selection: $store.settings.notchHotkey) {
+                    ForEach(NotchHotkeyPreset.allCases) { preset in
+                        Text(preset.displayKeys).tag(preset)
+                    }
+                }
+
+                shortcutRow(store.t(.shortcutPasteQueue), keys: "⌘ V / ⌃ ⌘ P")
+                shortcutRow(store.t(.shortcutQuickPasteSlots), keys: "⌃ ⌘ 1 … 9")
+
+                HStack {
+                    Spacer()
+                    Button(store.t(.resetDefaultShortcuts)) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        store.settings.timelineHotkey = .ctrlCmdV
+                        store.settings.notchHotkey = .ctrlCmdN
+                        store.showToast(store.t(.toastShortcutsReset))
+                    }
+                    .disabled(store.settings.timelineHotkey == .ctrlCmdV && store.settings.notchHotkey == .ctrlCmdN)
+                }
+            }
+
+            Section(store.t(.sectionInsideTimeline)) {
+                shortcutRow(store.t(.shortcutNavigateCards), keys: "← / → / Scroll")
+                shortcutRow(store.t(.shortcutJumpEdge), keys: "⌘ ← / ⌘ →")
+                shortcutRow(store.t(.shortcutCycleTabs), keys: "Tab / ⇧ Tab")
+                shortcutRow("\(store.t(.sortRecent)) / \(store.t(.sortMostUsed))", keys: "⌘ ⇧ S")
+                shortcutRow(store.t(.shortcutPasteSelected), keys: "Return")
+                shortcutRow(store.t(.shortcutPastePlainOCR), keys: "⇧ Return")
+                shortcutRow(store.t(.shortcutQuickPreview), keys: "Space")
+                shortcutRow(store.t(.shortcutCopyPlainOnly), keys: "⌘ ⇧ C")
+                shortcutRow(store.t(.shortcutResetFilters), keys: "⌘ ⇧ R")
+                shortcutRow(store.t(.shortcutPreviewSave), keys: "⌘ S")
+                shortcutRow(store.t(.shortcutNewSnippet), keys: "⌘ N")
+                shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F")
+                shortcutRow(store.t(.shortcutPinSelected), keys: "⌘ P")
+                shortcutRow(store.t(.shortcutDeleteSelected), keys: "⌘ ⌫")
+                shortcutRow(store.t(.shortcutUndoDelete), keys: "⌘ Z")
+                shortcutRow(store.t(.shortcutSelectAll), keys: "⌘ A / ⌘Click / ⇧Click")
+            }
+
+            Section(store.t(.tabNotchShelf)) {
+                shortcutRow(store.t(.notchKeepOpenActive), keys: "L")
+                shortcutRow(store.t(.pinToTop), keys: "P")
+                shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F")
+                shortcutRow(store.t(.shortcutQuickPasteSlots), keys: "⌘ 1 … 9")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func shortcutRow(_ title: String, keys: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(keys)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                )
+                .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+        }
+    }
+
+    // MARK: - Privacy
+
+    private var privacyTab: some View {
+        Form {
+            Section(store.t(.tabPrivacy)) {
+                Toggle(store.t(.ignoreConcealedToggle), isOn: $store.settings.ignoreConcealedContent)
+                Toggle(store.t(.maskSensitiveToggle), isOn: $store.settings.maskSensitiveTokens)
+
+                Picker(store.t(.secretExpireLabel), selection: $store.settings.secretAutoExpireMinutes) {
+                    Text(store.t(.secretExpireNever)).tag(0)
+                    Text(store.tf(.secretExpireMinutesFormat, 5)).tag(5)
+                    Text(store.tf(.secretExpireMinutesFormat, 15)).tag(15)
+                    Text(store.tf(.secretExpireMinutesFormat, 60)).tag(60)
+                }
+            }
+
+            Section(store.t(.ignoredAppsTitle)) {
+                ForEach(store.settings.ignoredBundleIDs, id: \.self) { bundleID in
+                    HStack(spacing: 8) {
+                        if let appIcon = store.sourceAppIcon(for: bundleID) {
+                            Image(nsImage: appIcon)
+                                .resizable()
+                                .frame(width: 18, height: 18)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        } else {
+                            Image(systemName: "hand.raised.app.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18, height: 18)
+                        }
+                        Text(bundleID)
+                            .font(.system(size: 12, design: .monospaced))
+                        Spacer()
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                store.settings.ignoredBundleIDs.removeAll { $0 == bundleID }
+                            }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.red.opacity(0.85))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField(store.t(.bundleIDPlaceholder), text: $newIgnoredBundleID)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            addIgnoredBundleID()
+                        }
+                    Button(store.t(.add)) {
+                        addIgnoredBundleID()
+                    }
+                    .disabled(newIgnoredBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func addIgnoredBundleID() {
+        let trimmed = newIgnoredBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !store.settings.ignoredBundleIDs.contains(trimmed) else { return }
+        withAnimation(.easeOut(duration: 0.16)) {
+            store.settings.ignoredBundleIDs.append(trimmed)
+        }
+        newIgnoredBundleID = ""
+    }
+
+    // MARK: - OCR & Storage
+
+    private var ocrAndStorageTab: some View {
+        Form {
+            Section(store.t(.sectionScreenshotsOCR)) {
+                Toggle(store.t(.watchScreenshotsToggle), isOn: $store.settings.watchScreenshotsFolder)
+                Toggle(store.t(.autoOCRToggle), isOn: $store.settings.autoOCREnabled)
+                LabeledContent(store.t(.watchedFolderLabel)) {
+                    Text(ScreenshotWatcher.resolveMacOSScreenshotDirectory().path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+
+            Section(store.t(.sectionLocalStorage)) {
+                LabeledContent(store.t(.storedClipsLabel)) {
+                    Text(store.tf(.clipsCountFormat, store.clips.count))
+                }
+                LabeledContent(store.t(.collectionsCountLabel)) {
+                    Text("\(store.collections.count)")
+                }
+                LabeledContent(store.t(.mediaClipsCountLabel)) {
+                    let mediaCount = store.clips.filter { $0.type == .image || $0.type == .screenshot }.count
+                    Text("\(mediaCount)")
+                }
+                LabeledContent(store.t(.storageDiskUsageLabel)) {
+                    Text(diskUsageText)
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText())
+                }
+                HStack(spacing: 8) {
+                    Button(store.t(.revealDataFolder)) {
+                        NSWorkspace.shared.open(store.storage.baseDirectory)
+                    }
+                    Button(store.t(.exportBackup)) {
+                        store.presentExportBackupPanel()
+                    }
+                    Button(store.t(.importBackup)) {
+                        store.presentImportBackupPanel()
+                    }
+                    Button(store.t(.exportMarkdownReport)) {
+                        store.exportFilteredClipsAsMarkdown()
+                    }
+                    .disabled(store.clips.isEmpty)
+                    Spacer()
+                }
+                HStack {
+                    Button(store.t(.cleanOrphanCache)) {
+                        store.pruneOrphanedMediaFiles()
+                        refreshDiskUsage()
+                    }
+                    Button(store.t(.removeDuplicateClips)) {
+                        store.removeDuplicateClips()
+                        refreshDiskUsage()
+                    }
+                    .disabled(store.clips.count < 2)
+                    Spacer()
+                    Button(store.t(.clearUnpinned)) {
+                        store.clearHistory(keepPinned: true)
+                        refreshDiskUsage()
+                    }
+                    Button(store.t(.clearAll), role: .destructive) {
+                        store.clearHistory(keepPinned: false)
+                        refreshDiskUsage()
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Insights Dashboard
+
+    private var insightsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // 4 KPI Cards
+                HStack(spacing: 10) {
+                    kpiCard(title: store.t(.insightsTotalClips), value: "\(store.clips.count)", icon: "tray.full.fill", tint: .accentColor)
+                    kpiCard(title: store.t(.insightsTotalReuses), value: "\(store.totalCopyInteractions)", icon: "arrow.triangle.2.circlepath", tint: Color(hex: "#10B981") ?? .green)
+                    kpiCard(title: store.t(.insightsPinnedCount), value: "\(store.count(for: .pinned))", icon: "pin.fill", tint: .orange)
+                    kpiCard(title: store.t(.insightsOCRIndexed), value: "\(store.ocrIndexedCount)", icon: "text.viewfinder", tint: Color(hex: "#8B5CF6") ?? .purple)
+                }
+
+                // Last 7 Days Activity Bar Chart
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(store.t(.insightsLast7Days))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    let days = store.last7DaysActivityBreakdown
+                    let maxCount = max(1, days.map(\.count).max() ?? 1)
+                    HStack(alignment: .bottom, spacing: 8) {
+                        ForEach(days) { point in
+                            VStack(spacing: 4) {
+                                Text(point.count > 0 ? "\(point.count)" : "")
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(point.isToday ? Color.accentColor : .secondary)
+                                    .frame(height: 12)
+
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(
+                                        point.isToday
+                                            ? LinearGradient(
+                                                colors: [Color(hex: "#818CF8") ?? .accentColor, Color(hex: "#6366F1") ?? .accentColor],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                            : LinearGradient(
+                                                colors: [Color.accentColor.opacity(0.45), Color.accentColor.opacity(0.25)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                    )
+                                    .frame(height: max(5, 58 * CGFloat(point.count) / CGFloat(maxCount)))
+                                    .animation(.spring(response: 0.42, dampingFraction: 0.80), value: point.count)
+
+                                Text(point.label)
+                                    .font(.system(size: 9.5, weight: point.isToday ? .bold : .medium, design: .monospaced))
+                                    .foregroundStyle(point.isToday ? .primary : .secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+
+                // Content Type Breakdown Bar Chart
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(store.t(.insightsTypeBreakdown))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    let total = max(1, store.clips.count)
+                    VStack(spacing: 6) {
+                        ForEach(ClipType.allCases) { type in
+                            let c = store.count(for: .type(type))
+                            if c > 0 {
+                                HStack(spacing: 8) {
+                                    Image(systemName: type.systemImage)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(type.accentColor)
+                                        .frame(width: 16)
+                                    Text(type.localizedName(in: store.language))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .frame(width: 82, alignment: .leading)
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(Color.primary.opacity(0.06))
+                                            Capsule()
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: [type.accentColor.opacity(0.85), type.accentColor],
+                                                        startPoint: .leading,
+                                                        endPoint: .trailing
+                                                    )
+                                                )
+                                                .frame(width: max(8, geo.size.width * CGFloat(c) / CGFloat(total)))
+                                                .animation(.spring(response: 0.45, dampingFraction: 0.82), value: c)
+                                        }
+                                    }
+                                    .frame(height: 8)
+                                    Text("\(c)")
+                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 30, alignment: .trailing)
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+
+                // Top Source Apps
+                let topApps = store.topSourceAppsBreakdown
+                if !topApps.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(store.t(.insightsTopApps))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+
+                        VStack(spacing: 7) {
+                            ForEach(Array(topApps.enumerated()), id: \.element.app) { idx, entry in
+                                HStack(spacing: 9) {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(idx == 0 ? Color.accentColor : .secondary)
+                                        .frame(width: 16, height: 16)
+                                        .background(
+                                            Circle()
+                                                .fill(idx == 0 ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                                        )
+                                    if let icon = store.sourceAppIcon(for: entry.bundleID) {
+                                        Image(nsImage: icon)
+                                            .resizable()
+                                            .frame(width: 20, height: 20)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    } else {
+                                        Image(systemName: "app.fill")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 20, height: 20)
+                                    }
+                                    Text(entry.app)
+                                        .font(.system(size: 12, weight: .medium))
+                                    Spacer()
+                                    Text(store.tf(.clipsCountFormat, entry.count))
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private func kpiCard(title: String, value: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(0.16))
+                    .frame(width: 24, height: 24)
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+            Text(value)
+                .font(.system(size: 21, weight: .bold, design: .rounded))
+                .contentTransition(.numericText())
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [tint.opacity(0.07), Color.primary.opacity(0.035)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(tint.opacity(0.16), lineWidth: 0.9)
+        )
+    }
+}

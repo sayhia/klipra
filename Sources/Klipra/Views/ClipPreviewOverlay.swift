@@ -1,0 +1,1467 @@
+import AppKit
+import SwiftUI
+
+struct ClipPreviewOverlay: View {
+    @EnvironmentObject private var store: ClipboardStore
+    let item: ClipItem
+    let onClose: () -> Void
+
+    @State private var editedTitle: String = ""
+    @State private var editedText: String = ""
+    @State private var isEditingText: Bool = false
+    @State private var showSVGSource: Bool = false
+    @State private var showMarkdownRendered: Bool = false
+    @State private var showQRCodePopover: Bool = false
+    @State private var showDataURIPopover: Bool = false
+    @State private var imageZoom: CGFloat = 1.0
+    @State private var extractedPalette: [ParsedColor] = []
+    @State private var newTagText: String = ""
+
+    private var parsedColor: ParsedColor? {
+        guard item.type == .color, let raw = item.colorHex ?? item.textContent else { return nil }
+        return ParsedColor.parse(raw)
+    }
+
+    private var qrSourceText: String? {
+        guard [.link, .text, .color, .code].contains(item.type) else { return nil }
+        let raw = (item.colorHex ?? item.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, raw.count <= 1500 else { return nil }
+        return raw
+    }
+
+    private var currentPositionInfo: (index: Int, total: Int)? {
+        let list = store.filteredClips
+        guard let idx = list.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return (idx + 1, list.count)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top bar
+            HStack(spacing: 9) {
+                Image(systemName: item.type.systemImage)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(item.type.accentColor)
+                    .frame(width: 28, height: 28)
+                    .background(item.type.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+
+                TextField(store.t(.addCustomTitlePlaceholder), text: $editedTitle)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14, weight: .semibold))
+                    .onSubmit {
+                        store.updateClipTitle(editedTitle, for: item.id)
+                    }
+
+                Spacer()
+
+                // Prev / Next Quick Look navigation
+                if let pos = currentPositionInfo, pos.total > 1 {
+                    HStack(spacing: 3) {
+                        Button {
+                            navigatePreview(by: -1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .frame(width: 22, height: 22)
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(pos.index <= 1)
+
+                        Text("\(pos.index) / \(pos.total)")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .contentTransition(.numericText())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 38)
+
+                        Button {
+                            navigatePreview(by: 1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .frame(width: 22, height: 22)
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(pos.index >= pos.total)
+                    }
+                }
+
+                Text(item.localizedRelativeTimestamp(in: store.language))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Button {
+                    store.togglePin(item)
+                } label: {
+                    Image(systemName: item.isPinned ? "pin.fill" : "pin")
+                        .foregroundStyle(item.isPinned ? .orange : .secondary)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(store.t(item.isPinned ? .unpin : .pinToTop))
+
+                Button {
+                    store.pasteClip(item)
+                } label: {
+                    Label(store.t(.paste), systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(store.t(.close))
+            }
+            .padding(14)
+
+            Divider().opacity(0.55)
+
+            // Main content preview
+            previewContent
+                .id(item.id)
+                .transition(.opacity)
+                .animation(.easeOut(duration: 0.16), value: item.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider().opacity(0.55)
+
+            // Bottom collections & metadata bar
+            HStack(spacing: 8) {
+                Text(store.t(.collectionsLabel))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(store.collections) { col in
+                            let selected = item.collectionIDs.contains(col.id)
+                            Button {
+                                store.toggleCollection(col.id, for: item.id)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: selected ? "checkmark" : col.icon)
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(col.name)
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(selected ? col.accentColor.opacity(0.22) : Color.primary.opacity(0.06))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(selected ? col.accentColor : Color.clear, lineWidth: 1)
+                                )
+                                .foregroundStyle(selected ? col.accentColor : .primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Spacer()
+
+                // Inline #tags editor
+                HStack(spacing: 4) {
+                    ForEach(item.tags, id: \.self) { tag in
+                        HStack(spacing: 3) {
+                            Text("#\(tag)")
+                                .font(.system(size: 10, weight: .semibold))
+                            Button {
+                                store.removeTag(tag, from: item.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 7.5, weight: .bold))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    }
+
+                    TextField(store.t(.addTagPlaceholder), text: $newTagText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5))
+                        .frame(width: 62)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        .onSubmit {
+                            store.addTag(newTagText, to: item.id)
+                            newTagText = ""
+                        }
+                }
+
+                if let app = item.sourceAppName {
+                    Text(store.tf(.fromAppFormat, app))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.28), Color.white.opacity(0.12), Color.white.opacity(0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .onAppear {
+            editedTitle = item.title ?? ""
+            editedText = item.textContent ?? ""
+            imageZoom = 1.0
+            loadDominantPaletteIfNeeded()
+        }
+        .onChange(of: item.id) { _, _ in
+            editedTitle = item.title ?? ""
+            editedText = item.textContent ?? ""
+            isEditingText = false
+            showQRCodePopover = false
+            showDataURIPopover = false
+            showMarkdownRendered = false
+            imageZoom = 1.0
+            newTagText = ""
+            loadDominantPaletteIfNeeded()
+        }
+        .onChange(of: store.previewZoomEvent?.id) { _, _ in
+            guard let delta = store.previewZoomEvent?.delta else { return }
+            if delta == 0 {
+                imageZoom = 1.0
+            } else {
+                imageZoom = max(0.5, min(3.0, imageZoom + delta))
+            }
+        }
+        .onDisappear {
+            if editedTitle != (item.title ?? "") {
+                store.updateClipTitle(editedTitle, for: item.id)
+            }
+        }
+    }
+
+    private func navigatePreview(by delta: Int) {
+        if editedTitle != (item.title ?? "") {
+            store.updateClipTitle(editedTitle, for: item.id)
+        }
+        store.moveSelection(by: delta)
+        store.previewClipID = store.selectedClipID
+    }
+
+    private func loadDominantPaletteIfNeeded() {
+        extractedPalette = []
+        guard (item.type == .image || item.type == .screenshot),
+              let filename = item.imageFilename else { return }
+        let url = store.storage.imageURL(for: filename)
+        let targetID = item.id
+        DispatchQueue.global(qos: .utility).async {
+            let colors = MediaUtilities.extractDominantColors(from: url, maxColors: 5)
+            DispatchQueue.main.async {
+                if self.item.id == targetID {
+                    self.extractedPalette = colors
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var previewContent: some View {
+        switch item.type {
+        case .image, .screenshot:
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    let imageFileSize: String? = item.imageFilename.flatMap {
+                        MediaUtilities.formattedFileSize(at: store.storage.imageURL(for: $0))
+                    }
+                    if item.resolutionText != nil || imageFileSize != nil {
+                        let metaText = [item.resolutionText, imageFileSize].compactMap { $0 }.joined(separator: " · ")
+                        Text(metaText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    // Zoom Controls
+                    HStack(spacing: 3) {
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                imageZoom = max(0.5, imageZoom - 0.25)
+                            }
+                        } label: {
+                            Image(systemName: "minus.magnifyingglass")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                imageZoom = 1.0
+                            }
+                        } label: {
+                            Text(imageZoom == 1.0 ? store.t(.fitToWindow) : "\(Int(imageZoom * 100))%")
+                                .contentTransition(.numericText())
+                                .monospacedDigit()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                imageZoom = min(3.0, imageZoom + 0.25)
+                            }
+                        } label: {
+                            Image(systemName: "plus.magnifyingglass")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        store.copyImageScaled(item, scale: 0.5)
+                    } label: {
+                        Text("1×")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(store.t(.copyRetina1x))
+
+                    Button {
+                        store.copyImageAsJPEG(item)
+                    } label: {
+                        Text("JPG")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(store.t(.copyJPEG))
+
+                    Menu {
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyImageRotated90(item)
+                        } label: {
+                            Label(store.t(.rotateImage90), systemImage: "rotate.right")
+                        }
+
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyImageGrayscale(item)
+                        } label: {
+                            Label(store.t(.copyGrayscaleImage), systemImage: "circle.lefthalf.filled")
+                        }
+
+                        Divider()
+
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyImageFlipped(item, horizontal: true)
+                        } label: {
+                            Label(store.t(.flipImageHorizontal), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                        }
+
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                            store.copyImageFlipped(item, horizontal: false)
+                        } label: {
+                            Label(store.t(.flipImageVertical), systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down")
+                        }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11))
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help(store.t(.imageMoreTools))
+
+                    Button {
+                        store.rerunOCR(for: item)
+                    } label: {
+                        Label(store.t(.rerunOCR), systemImage: "text.viewfinder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        showDataURIPopover = true
+                    } label: {
+                        Label(store.t(.dataURITitle), systemImage: "curlybraces")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .popover(isPresented: $showDataURIPopover) {
+                        DataURIPopoverView(item: item)
+                            .environmentObject(store)
+                    }
+
+                    if let filename = item.imageFilename {
+                        Button {
+                            let fileURL = store.storage.imageURL(for: filename).absoluteString
+                            let md = "![\(item.displayTitle)](\(fileURL))"
+                            store.copyRawValue(md, label: "Markdown")
+                        } label: {
+                            Image(systemName: "doc.richtext")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(store.t(.copyMarkdownImage))
+                    }
+
+                    Button {
+                        store.saveImageToDisk(item)
+                    } label: {
+                        Label(store.t(.saveImageAs), systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+
+                Divider().opacity(0.45)
+
+                HStack(spacing: 0) {
+                    ZStack {
+                        CheckerboardBackground(squareSize: 12)
+                        if let full = store.storage.loadImage(filename: item.imageFilename) {
+                            if imageZoom <= 1.01 {
+                                Image(nsImage: full)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .scaleEffect(imageZoom)
+                                    .padding(14)
+                            } else {
+                                ScrollView([.horizontal, .vertical]) {
+                                    Image(nsImage: full)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(
+                                            width: max(420, full.size.width * 0.5) * imageZoom,
+                                            height: max(280, full.size.height * 0.5) * imageZoom
+                                        )
+                                        .padding(16)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            imageZoom = imageZoom > 1.05 ? 1.0 : 2.0
+                        }
+                    }
+                    .animation(.spring(response: 0.26, dampingFraction: 0.84), value: imageZoom)
+                    .overlay(alignment: .bottomLeading) {
+                        if !extractedPalette.isEmpty {
+                            HStack(spacing: 5) {
+                                Text(store.t(.dominantPaletteLabel))
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.85))
+                                ForEach(Array(extractedPalette.enumerated()), id: \.offset) { _, swatch in
+                                    Button {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(swatch.hexString, label: "HEX")
+                                    } label: {
+                                        Circle()
+                                            .fill(swatch.swiftUIColor)
+                                            .frame(width: 17, height: 17)
+                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(swatch.hexString)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(.black.opacity(0.68), in: Capsule())
+                            .padding(10)
+                        }
+                    }
+
+                    if let ocr = item.ocrText, !ocr.isEmpty {
+                        Divider().opacity(0.5)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label(store.t(.recognizedTextOCR), systemImage: "text.viewfinder")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Spacer()
+                                Button(store.t(.copy)) {
+                                    store.copyRawValue(ocr, label: "OCR")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+
+                            ScrollView {
+                                Text(ocr)
+                                    .font(.system(size: 12))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(12)
+                        .frame(width: 245)
+                    }
+                }
+            }
+
+        case .color:
+            let color = parsedColor ?? ParsedColor(red: 0.4, green: 0.4, blue: 0.9, alpha: 1)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    ZStack {
+                        color.swiftUIColor
+                        VStack(spacing: 8) {
+                            Text(color.hexString)
+                                .font(.system(size: 30, weight: .bold, design: .monospaced))
+                                .foregroundStyle(color.isLight ? .black.opacity(0.85) : .white)
+
+                            // WCAG Contrast pills
+                            HStack(spacing: 6) {
+                                contrastBadge(label: "W", ratio: color.contrastAgainstWhite, sampleText: .white, swatch: color.swiftUIColor)
+                                contrastBadge(label: "B", ratio: color.contrastAgainstBlack, sampleText: .black, swatch: color.swiftUIColor)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+
+                    // 5-step Tint & Shade Harmony Strip
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(store.t(.shadePalette))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            ForEach(Array(color.shadePalette.enumerated()), id: \.offset) { idx, shade in
+                                Button {
+                                    store.copyRawValue(shade.hexString, label: "HEX")
+                                } label: {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(shade.swiftUIColor)
+                                        .frame(height: 30)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .strokeBorder(idx == 2 ? Color.primary : Color.primary.opacity(0.15), lineWidth: idx == 2 ? 1.8 : 0.8)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(shade.hexString)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.04))
+                }
+                .frame(width: 286)
+
+                Divider().opacity(0.5)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(store.t(.colorFormats))
+                            .font(.headline)
+                        Spacer()
+                        if let qrText = qrSourceText {
+                            Button {
+                                showQRCodePopover = true
+                            } label: {
+                                Label(store.t(.showQRCode), systemImage: "qrcode")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .popover(isPresented: $showQRCodePopover) {
+                                QRCodePopoverView(item: item, content: qrText)
+                                    .environmentObject(store)
+                            }
+                        }
+                    }
+
+                    colorFormatRow(label: "HEX", value: color.hexString)
+                    colorFormatRow(label: "RGB", value: color.rgbString)
+                    colorFormatRow(label: "HSL", value: color.hslString)
+                    colorFormatRow(label: "OKLCH", value: color.oklchString)
+                    colorFormatRow(label: "CMYK", value: color.cmykString)
+                    colorFormatRow(label: "CSS", value: color.cssVariableString)
+                    colorFormatRow(label: "SwiftUI", value: color.swiftUIString)
+                    colorFormatRow(label: "NSColor", value: color.nsColorString)
+                    colorFormatRow(label: "UIColor", value: color.uiColorString)
+
+                    // Tailwind nearest token + Color Harmony
+                    HStack(spacing: 8) {
+                        Text("\(store.t(.tailwindApproxLabel)): \(color.nearestTailwindName)")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+
+                        Spacer()
+
+                        HStack(spacing: 4) {
+                            Text(store.t(.colorHarmonyLabel))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            ForEach(Array(color.harmonyPalette.enumerated()), id: \.offset) { _, harmony in
+                                Button {
+                                    store.copyRawValue(harmony.hexString, label: "HEX")
+                                } label: {
+                                    Circle()
+                                        .fill(harmony.swiftUIColor)
+                                        .frame(width: 16, height: 16)
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .help(harmony.hexString)
+                            }
+                        }
+                    }
+
+                    // WCAG Contrast summary + Live Text Readability Cards
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(store.t(.wcagContrast)) · \(store.t(.contrastPreviewLabel))")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            wcagDetailPill(title: "White #FFF", ratio: color.contrastAgainstWhite)
+                            wcagDetailPill(title: "Black #000", ratio: color.contrastAgainstBlack)
+                        }
+                        HStack(spacing: 8) {
+                            HStack(spacing: 5) {
+                                Text("Aa")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                Text("#FFFFFF")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(color.swiftUIColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+
+                            HStack(spacing: 5) {
+                                Text("Aa")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                Text("#000000")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            }
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(color.swiftUIColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+                        }
+                    }
+                    .padding(.top, 2)
+
+                    Spacer()
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+        case .svg:
+            let svgDims = MediaUtilities.extractSVGDimensions(from: item.textContent ?? "")
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("", selection: $showSVGSource) {
+                        Text(store.t(.svgRendered)).tag(false)
+                        Text(store.t(.svgSource)).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 220)
+                    if let svgDims {
+                        Text(svgDims)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .help(store.t(.svgDimensionsLabel))
+                    }
+                    Spacer()
+                    Button {
+                        showDataURIPopover = true
+                    } label: {
+                        Label(store.t(.dataURITitle), systemImage: "curlybraces")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .popover(isPresented: $showDataURIPopover) {
+                        DataURIPopoverView(item: item)
+                            .environmentObject(store)
+                    }
+
+                    Button {
+                        store.exportSingleClipToFile(item)
+                    } label: {
+                        Label(store.t(.exportClipFile), systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+
+                if showSVGSource {
+                    ScrollView {
+                        Text(SyntaxHighlighter.highlight(item.textContent ?? "", maxLines: 200))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                    }
+                } else {
+                    ZStack {
+                        CheckerboardBackground(squareSize: 12)
+                        if let svg = item.textContent {
+                            SVGPreviewView(svgMarkup: svg)
+                                .padding(20)
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+
+        case .code:
+            let code = item.textContent ?? ""
+            let lang = SyntaxHighlighter.detectLanguage(code)
+            let lines = code.components(separatedBy: .newlines)
+            let codeCurl = SmartDataDetector.parseCurlCommand(code)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(lang)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(hex: "#7C3AED") ?? .purple)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((Color(hex: "#7C3AED") ?? .purple).opacity(0.14), in: Capsule())
+
+                    Text(store.tf(.linesCountFormat, lines.count))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    if lang == "JSON" {
+                        Button {
+                            if let formatted = TextTransformer.transform(code, kind: .prettyJSON) {
+                                store.updateClipText(formatted, for: item.id)
+                            }
+                        } label: {
+                            Label(store.t(.formatJSON), systemImage: "text.alignleft")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if !code.isEmpty {
+                        Menu {
+                            ForEach(TextTransformKind.allCases.filter { $0.group == .casing }) { kind in
+                                Button(store.t(kind.l10nKey)) {
+                                    if let out = TextTransformer.transform(code, kind: kind) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
+                                    }
+                                }
+                            }
+                            Divider()
+                            ForEach(TextTransformKind.allCases.filter { $0.group == .lines }) { kind in
+                                Button(store.t(kind.l10nKey)) {
+                                    if let out = TextTransformer.transform(code, kind: kind) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
+                                    }
+                                }
+                            }
+                            Divider()
+                            ForEach(TextTransformKind.allCases.filter { $0.group == .developer }) { kind in
+                                Button(store.t(kind.l10nKey)) {
+                                    if let out = TextTransformer.transform(code, kind: kind) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
+                                    } else {
+                                        store.showToast(store.t(.toastTransformFailed))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(store.t(.transformAndPaste), systemImage: "wand.and.stars")
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+
+                    if let qrText = qrSourceText {
+                        Button {
+                            showQRCodePopover = true
+                        } label: {
+                            Label(store.t(.showQRCode), systemImage: "qrcode")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .popover(isPresented: $showQRCodePopover) {
+                            QRCodePopoverView(item: item, content: qrText)
+                                .environmentObject(store)
+                        }
+                    }
+
+                    Button {
+                        store.exportSingleClipToFile(item)
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(store.t(.exportClipFile))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+
+                Divider().opacity(0.45)
+
+                if let curl = codeCurl {
+                    HStack(spacing: 8) {
+                        Label(store.t(.curlRequestTitle), systemImage: "terminal.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#6366F1") ?? .indigo)
+                        Text(curl.method)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: "#6366F1") ?? .indigo, in: Capsule())
+                        Text(curl.url)
+                            .font(.system(size: 11, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if curl.headerCount > 0 {
+                            Text(store.tf(.curlHeadersCountFormat, curl.headerCount))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(store.t(.copy)) {
+                            store.copyRawValue(curl.url, label: "URL")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background((Color(hex: "#6366F1") ?? .indigo).opacity(0.08))
+                    Divider().opacity(0.35)
+                }
+
+                ScrollView([.vertical, .horizontal]) {
+                    HStack(alignment: .top, spacing: 12) {
+                        // Line numbers gutter
+                        VStack(alignment: .trailing, spacing: 0) {
+                            ForEach(1...min(lines.count, 400), id: \.self) { lineNum in
+                                Text("\(lineNum)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary.opacity(0.55))
+                            }
+                        }
+                        .padding(.top, 14)
+                        .padding(.leading, 12)
+
+                        Divider().opacity(0.35)
+
+                        Text(SyntaxHighlighter.highlight(code, maxLines: 400))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 14)
+                            .padding(.trailing, 16)
+                    }
+                }
+            }
+
+        case .file:
+            List(item.filePaths ?? [], id: \.self) { path in
+                let url = URL(fileURLWithPath: path)
+                HStack(spacing: 10) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                        .resizable()
+                        .frame(width: 28, height: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(path)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    Button(store.t(.reveal)) {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 3)
+            }
+
+        case .link, .text:
+            let rawText = item.textContent ?? ""
+            let cleanedURL = item.type == .link ? SmartDataDetector.stripTrackingParameters(from: rawText) : nil
+            let queryParams = item.type == .link ? SmartDataDetector.queryParameters(for: rawText) : []
+            let decodedTimestamp = item.type == .text ? SmartDataDetector.detectUnixTimestamp(rawText) : nil
+            let decodedJWT = item.type == .text ? SmartDataDetector.decodeJWT(rawText) : nil
+            let decodedBase64 = item.type == .text ? SmartDataDetector.decodeBase64Text(rawText) : nil
+            let decodedCron = item.type == .text ? SmartDataDetector.describeCronExpression(rawText, language: store.language) : nil
+            let detectedIP = item.type == .text ? SmartDataDetector.detectIPAddress(rawText) : nil
+            let detectedUUID = item.type == .text ? SmartDataDetector.detectUUID(rawText) : nil
+            let mathResult = item.type == .text ? SmartDataDetector.evaluateSimpleMath(rawText) : nil
+            let parsedCurl = item.type == .text ? SmartDataDetector.parseCurlCommand(rawText) : nil
+            let hasTemplate = item.type == .text && SnippetTemplateEngine.containsTemplate(rawText)
+            let isMarkdown = item.type == .text && SmartDataDetector.looksLikeMarkdown(rawText)
+            let byteSize = ByteCountFormatter.string(fromByteCount: Int64(rawText.utf8.count), countStyle: .file)
+            let extractedURLs = item.type == .text ? SmartDataDetector.extractURLs(from: rawText) : []
+            let extractedEmails = item.type == .text ? SmartDataDetector.extractEmails(from: rawText) : []
+            let extractedColors = item.type == .text ? SmartDataDetector.extractHexColors(from: rawText) : []
+            let hasExtractableEntities = !extractedURLs.isEmpty || !extractedEmails.isEmpty || !extractedColors.isEmpty
+
+            VStack(spacing: 8) {
+                HStack {
+                    if isMarkdown && !isEditingText {
+                        Picker("", selection: $showMarkdownRendered) {
+                            Text(store.t(.markdownRaw)).tag(false)
+                            Text(store.t(.markdownRendered)).tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 170)
+                    }
+
+                    if item.type == .link,
+                       let url = URL(string: rawText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                        let isHTTPS = url.scheme?.lowercased() == "https"
+                        HStack(spacing: 4) {
+                            Image(systemName: isHTTPS ? "lock.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(store.t(isHTTPS ? .secureHTTPSBadge : .insecureHTTPBadge))
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(isHTTPS ? (Color(hex: "#10B981") ?? .green) : .orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            (isHTTPS ? (Color(hex: "#10B981") ?? .green) : Color.orange).opacity(0.14),
+                            in: Capsule()
+                        )
+
+                        Button {
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            Label(store.t(.openInBrowser), systemImage: "safari")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if let cleanedURL {
+                        Button {
+                            store.copyRawValue(cleanedURL, label: store.t(.copied))
+                        } label: {
+                            Label(store.t(.copyCleanURL), systemImage: "sparkles")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if hasExtractableEntities && !isEditingText {
+                        Menu {
+                            if !extractedURLs.isEmpty {
+                                Button(store.tf(.extractURLsFormat, extractedURLs.count)) {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.copyRawValue(extractedURLs.joined(separator: "\n"), label: "URL")
+                                }
+                            }
+                            if !extractedEmails.isEmpty {
+                                Button(store.tf(.extractEmailsFormat, extractedEmails.count)) {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.copyRawValue(extractedEmails.joined(separator: "\n"), label: "Email")
+                                }
+                            }
+                            if !extractedColors.isEmpty {
+                                Button(store.tf(.extractColorsFormat, extractedColors.count)) {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.copyRawValue(extractedColors.joined(separator: "\n"), label: "HEX")
+                                }
+                            }
+                        } label: {
+                            Label(store.t(.extractEntitiesTitle), systemImage: "wand.and.rays")
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+
+                    if !isEditingText && !rawText.isEmpty {
+                        Menu {
+                            ForEach(TextTransformKind.allCases.filter { $0.group == .casing }) { kind in
+                                Button(store.t(kind.l10nKey)) {
+                                    if let out = TextTransformer.transform(rawText, kind: kind) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
+                                    }
+                                }
+                            }
+                            Divider()
+                            ForEach(TextTransformKind.allCases.filter { $0.group == .lines }) { kind in
+                                Button(store.t(kind.l10nKey)) {
+                                    if let out = TextTransformer.transform(rawText, kind: kind) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
+                                    }
+                                }
+                            }
+                            Divider()
+                            ForEach(TextTransformKind.allCases.filter { $0.group == .developer }) { kind in
+                                Button(store.t(kind.l10nKey)) {
+                                    if let out = TextTransformer.transform(rawText, kind: kind) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
+                                    } else {
+                                        store.showToast(store.t(.toastTransformFailed))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(store.t(.transformAndPaste), systemImage: "wand.and.stars")
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+
+                    if let qrText = qrSourceText {
+                        Button {
+                            showQRCodePopover = true
+                        } label: {
+                            Label(store.t(.showQRCode), systemImage: "qrcode")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .popover(isPresented: $showQRCodePopover) {
+                            QRCodePopoverView(item: item, content: qrText)
+                                .environmentObject(store)
+                        }
+                    }
+
+                    Spacer()
+                    Button {
+                        store.exportSingleClipToFile(item)
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(store.t(.exportClipFile))
+
+                    Button(store.t(isEditingText ? .saveChanges : .editText)) {
+                        if isEditingText {
+                            store.updateClipText(editedText, for: item.id)
+                        }
+                        isEditingText.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+
+                if isEditingText {
+                    TextEditor(text: $editedText)
+                        .font(.system(size: 13))
+                        .padding(10)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if showMarkdownRendered,
+                               let renderedMD = try? AttributedString(markdown: rawText, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                                Text(renderedMD)
+                                    .font(.system(size: 13.5))
+                                    .lineSpacing(4)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                Text(rawText)
+                                    .font(.system(size: 13.5))
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+
+                            if let ts = decodedTimestamp {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label(store.t(.unixTimestampLabel), systemImage: "clock.badge.checkmark")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                    colorFormatRow(label: store.t(.localTimeLabel), value: ts.localFormatted)
+                                    colorFormatRow(label: store.t(.utcTimeLabel), value: ts.iso8601UTC)
+                                }
+                                .padding(12)
+                                .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+
+                            if let math = mathResult {
+                                HStack(spacing: 8) {
+                                    Label(store.t(.mathResultTitle), systemImage: "equal.circle.fill")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                    Text("= \(math.formatted)")
+                                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Button(store.t(.copy)) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.copyRawValue(math.formatted, label: "=")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(11)
+                                .background((Color(hex: "#10B981") ?? .green).opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            }
+
+                            if let curl = parsedCurl {
+                                HStack(spacing: 8) {
+                                    Label(store.t(.curlRequestTitle), systemImage: "terminal.fill")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "#6366F1") ?? .indigo)
+                                    Text(curl.method)
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color(hex: "#6366F1") ?? .indigo, in: Capsule())
+                                    Text(curl.url)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if curl.headerCount > 0 {
+                                        Text(store.tf(.curlHeadersCountFormat, curl.headerCount))
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button(store.t(.copy)) {
+                                        store.copyRawValue(curl.url, label: "URL")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(11)
+                                .background((Color(hex: "#6366F1") ?? .indigo).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            }
+
+                            if let cronDesc = decodedCron {
+                                HStack(spacing: 8) {
+                                    Label(store.t(.cronScheduleTitle), systemImage: "calendar.badge.clock")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "#0EA5E9") ?? .blue)
+                                    Text(cronDesc)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Button(store.t(.copy)) {
+                                        store.copyRawValue(cronDesc, label: "Cron")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(11)
+                                .background((Color(hex: "#0EA5E9") ?? .blue).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            }
+
+                            if let ip = detectedIP {
+                                HStack(spacing: 8) {
+                                    Label(store.t(.ipAddressBadge), systemImage: "network")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "#10B981") ?? .green)
+                                    Text(ip)
+                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    Spacer()
+                                }
+                                .padding(10)
+                                .background((Color(hex: "#10B981") ?? .green).opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+
+                            if let uuid = detectedUUID {
+                                HStack(spacing: 8) {
+                                    Label(store.t(.uuidBadge), systemImage: "number.square")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                                    Text(uuid.uppercased())
+                                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                    Spacer()
+                                    Button(store.t(.copy)) {
+                                        store.copyRawValue(uuid.uppercased(), label: "UUID")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(10)
+                                .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+
+                            if let jwt = decodedJWT {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 8) {
+                                        Label(store.t(.jwtInspectorTitle), systemImage: "key.viewfinder")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(Color(hex: "#7C3AED") ?? .purple)
+                                        if let alg = jwt.algorithm {
+                                            Text(alg)
+                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.primary.opacity(0.08), in: Capsule())
+                                        }
+                                        if jwt.expiresAt != nil {
+                                            Text(store.t(jwt.isExpired ? .jwtExpiredBadge : .jwtValidBadge))
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 6.5)
+                                                .padding(.vertical, 2)
+                                                .background(jwt.isExpired ? Color.red : Color.green, in: Capsule())
+                                        }
+                                        Spacer()
+                                        Button(store.t(.copy)) {
+                                            store.copyRawValue(jwt.payloadJSON, label: "JWT Payload")
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    }
+                                    Text(store.t(.jwtHeaderLabel))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text(SyntaxHighlighter.highlight(jwt.headerJSON, maxLines: 20))
+                                        .textSelection(.enabled)
+                                        .padding(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                    Text(store.t(.jwtPayloadLabel))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text(SyntaxHighlighter.highlight(jwt.payloadJSON, maxLines: 40))
+                                        .textSelection(.enabled)
+                                        .padding(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .padding(12)
+                                .background((Color(hex: "#7C3AED") ?? .purple).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+
+                            if let decoded = decodedBase64 {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Label(store.t(.base64DecodedTitle), systemImage: "curlybraces")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(Color(hex: "#06B6D4") ?? .cyan)
+                                        Spacer()
+                                        Button(store.t(.copy)) {
+                                            store.copyRawValue(decoded, label: "Base64")
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    }
+                                    Text(decoded)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .padding(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .padding(12)
+                                .background((Color(hex: "#06B6D4") ?? .cyan).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+
+                            if hasTemplate {
+                                let expanded = SnippetTemplateEngine.expand(rawText)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Label(store.t(.templatePreviewTitle), systemImage: "wand.and.stars")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(Color(hex: "#8B5CF6") ?? .purple)
+                                        Spacer()
+                                        Button(store.t(.copy)) {
+                                            store.copyRawValue(expanded, label: store.t(.templateBadge))
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    }
+                                    Text(expanded)
+                                        .font(.system(size: 12.5))
+                                        .textSelection(.enabled)
+                                        .padding(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .padding(12)
+                                .background((Color(hex: "#8B5CF6") ?? .purple).opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+
+                            if !queryParams.isEmpty {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Label(store.t(.queryParamsLabel), systemImage: "list.bullet.rectangle")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+
+                                    ForEach(queryParams) { pair in
+                                        HStack(spacing: 8) {
+                                            Text(pair.name)
+                                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(pair.isTrackingParam ? .orange : .primary)
+                                            if pair.isTrackingParam {
+                                                Text(store.t(.trackingParamTag))
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(.orange)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1.5)
+                                                    .background(Color.orange.opacity(0.14), in: Capsule())
+                                            }
+                                            Text(pair.value)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Spacer()
+                                            Button(store.t(.copy)) {
+                                                store.copyRawValue(pair.value, label: pair.name)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+                                    }
+                                }
+                                .padding(.top, 4)
+                            }
+                        }
+                        .padding(14)
+                    }
+
+                    // Compact Text Stats Bar (with CJK-aware Reading Time & Secret Category Pill)
+                    let metrics = TextMetrics.analyze(rawText)
+                    let secretCat = SensitiveContentDetector.secretCategory(rawText)
+                    HStack(spacing: 8) {
+                        Text(store.tf(.textStatsFormat, metrics.characterCount, metrics.wordCount, metrics.lineCount, byteSize))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        if metrics.estimatedReadingMinutes > 0 {
+                            Text("· \(store.tf(.readingTimeFormat, metrics.estimatedReadingMinutes))")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let secretCat {
+                            HStack(spacing: 4) {
+                                Image(systemName: "lock.shield.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(secretCat)
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
+                }
+            }
+        }
+    }
+
+    private func contrastBadge(label: String, ratio: Double, sampleText: Color, swatch: Color) -> some View {
+        let grade = ratio >= 7.0 ? "AAA" : (ratio >= 4.5 ? "AA" : "Low")
+        return HStack(spacing: 4) {
+            Text("Aa")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(sampleText)
+            Text(String(format: "%.1f:1 %@", ratio, grade))
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(sampleText.opacity(0.9))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(swatch.opacity(0.25))
+        .background(sampleText == .white ? Color.black.opacity(0.22) : Color.white.opacity(0.28), in: Capsule())
+    }
+
+    private func wcagDetailPill(title: String, ratio: Double) -> some View {
+        let passesAA = ratio >= 4.5
+        let passesAAA = ratio >= 7.0
+        return HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+            Text(String(format: "%.2f:1", ratio))
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+            Text(passesAAA ? "AAA" : (passesAA ? "AA" : "Fail"))
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(passesAA ? .white : .secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(passesAA ? Color.green : Color.primary.opacity(0.1), in: Capsule())
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func colorFormatRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 58, alignment: .leading)
+            Text(value)
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(1)
+            Spacer()
+            Button(store.t(.copy)) {
+                store.copyRawValue(value, label: label)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+}

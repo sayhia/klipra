@@ -1,0 +1,643 @@
+import Foundation
+
+struct DecodedTimestamp: Equatable {
+    let date: Date
+    let isMilliseconds: Bool
+
+    var localFormatted: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.timeZone = .current
+        return formatter.string(from: date)
+    }
+
+    var iso8601UTC: String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: date)
+    }
+}
+
+struct DecodedJWT: Equatable {
+    let headerJSON: String
+    let payloadJSON: String
+    let algorithm: String?
+    let subject: String?
+    let expiresAt: Date?
+
+    var isExpired: Bool {
+        guard let expiresAt else { return false }
+        return expiresAt < Date()
+    }
+}
+
+struct URLQueryPair: Identifiable, Equatable {
+    let id = UUID()
+    let name: String
+    let value: String
+    let isTrackingParam: Bool
+}
+
+struct ParsedCurlRequest: Equatable {
+    let method: String
+    let url: String
+    let headerCount: Int
+    let hasBody: Bool
+}
+
+struct MathEvaluationResult: Equatable {
+    let value: Double
+    let formatted: String
+}
+
+struct TextMetrics: Equatable {
+    let characterCount: Int
+    let wordCount: Int
+    let cjkCharacterCount: Int
+    let lineCount: Int
+    let byteCount: Int
+    let estimatedReadingMinutes: Int
+
+    /// Analyzes text metrics with CJK-aware reading speed (~350 CJK chars/min, ~220 Latin words/min).
+    static func analyze(_ text: String) -> TextMetrics {
+        let charCount = text.count
+        let lineCount = max(1, text.components(separatedBy: .newlines).count)
+        let byteCount = text.utf8.count
+        var cjkCount = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x4E00...0x9FFF).contains(v)
+                || (0x3400...0x4DBF).contains(v)
+                || (0x3040...0x30FF).contains(v)
+                || (0xAC00...0xD7AF).contains(v) {
+                cjkCount += 1
+            }
+        }
+        let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+        // Estimate reading minutes for meaningful multi-sentence passages
+        let readingScore = (Double(cjkCount) / 350.0) + (Double(max(0, words - cjkCount / 2)) / 220.0)
+        let minutes = (words >= 80 || cjkCount >= 160) ? max(1, Int(ceil(readingScore))) : 0
+        return TextMetrics(
+            characterCount: charCount,
+            wordCount: words,
+            cjkCharacterCount: cjkCount,
+            lineCount: lineCount,
+            byteCount: byteCount,
+            estimatedReadingMinutes: minutes
+        )
+    }
+}
+
+enum SmartDataDetector {
+    private static let trackingParamExact: Set<String> = [
+        "fbclid", "gclid", "dclid", "msclkid", "yclid", "twclid",
+        "mc_cid", "mc_eid", "igshid", "si", "spm", "ref", "ref_src",
+        "ved", "ei", "gs_lcrp", "sourceid", "oq", "sxsrf", "sca_esv"
+    ]
+
+    private static let trackingParamPrefixes: [String] = [
+        "utm_", "hsa_", "oly_", "_hs", "vero_", "mkt_"
+    ]
+
+    static func isTrackingParameter(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if trackingParamExact.contains(lower) { return true }
+        return trackingParamPrefixes.contains(where: { lower.hasPrefix($0) })
+    }
+
+    /// Parses query parameters of a URL, flagging known tracking params.
+    static func queryParameters(for rawURL: String) -> [URLQueryPair] {
+        guard let components = URLComponents(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let items = components.queryItems, !items.isEmpty else {
+            return []
+        }
+        return items.map { item in
+            URLQueryPair(
+                name: item.name,
+                value: item.value ?? "",
+                isTrackingParam: isTrackingParameter(item.name)
+            )
+        }
+    }
+
+    /// Returns a cleaned URL with tracking query parameters stripped, or nil if nothing changed.
+    static func stripTrackingParameters(from rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed),
+              let items = components.queryItems, !items.isEmpty else {
+            return nil
+        }
+        let filtered = items.filter { !isTrackingParameter($0.name) }
+        guard filtered.count < items.count else { return nil }
+        components.queryItems = filtered.isEmpty ? nil : filtered
+        return components.string
+    }
+
+    /// Deterministic pleasant brand hue color for any domain host.
+    static func domainAccentHex(for host: String) -> String {
+        let palette = ["#2563EB", "#7C3AED", "#0891B2", "#059669", "#D97706", "#DB2777", "#4F46E5", "#DC2626"]
+        var hash: UInt64 = 5381
+        for byte in host.lowercased().utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        return palette[Int(hash % UInt64(palette.count))]
+    }
+
+    /// Detects 10-digit (seconds) or 13-digit (milliseconds) Unix timestamps (between 2001 and 2100).
+    static func detectUnixTimestamp(_ raw: String) -> DecodedTimestamp? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.allSatisfy(\.isNumber) else { return nil }
+
+        if trimmed.count == 10, let seconds = Double(trimmed),
+           seconds >= 978_307_200, seconds <= 4_102_444_800 {
+            return DecodedTimestamp(date: Date(timeIntervalSince1970: seconds), isMilliseconds: false)
+        }
+
+        if trimmed.count == 13, let millis = Double(trimmed) {
+            let seconds = millis / 1000.0
+            if seconds >= 978_307_200, seconds <= 4_102_444_800 {
+                return DecodedTimestamp(date: Date(timeIntervalSince1970: seconds), isMilliseconds: true)
+            }
+        }
+
+        return nil
+    }
+
+    /// Decodes a JWT (Header.Payload.Signature) into pretty JSON and extracts common claims.
+    static func decodeJWT(_ raw: String) -> DecodedJWT? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = trimmed.lowercased().hasPrefix("bearer ")
+            ? String(trimmed.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+            : trimmed
+        guard candidate.hasPrefix("eyJ"), !candidate.contains("\n"), !candidate.contains(" ") else {
+            return nil
+        }
+        let segments = candidate.split(separator: ".")
+        guard segments.count == 3 else { return nil }
+
+        guard let headerData = decodeBase64URL(String(segments[0])),
+              let payloadData = decodeBase64URL(String(segments[1])),
+              let headerObj = try? JSONSerialization.jsonObject(with: headerData) as? [String: Any],
+              let payloadObj = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+              let headerPrettyData = try? JSONSerialization.data(withJSONObject: headerObj, options: [.prettyPrinted, .sortedKeys]),
+              let payloadPrettyData = try? JSONSerialization.data(withJSONObject: payloadObj, options: [.prettyPrinted, .sortedKeys]),
+              let headerStr = String(data: headerPrettyData, encoding: .utf8),
+              let payloadStr = String(data: payloadPrettyData, encoding: .utf8) else {
+            return nil
+        }
+
+        let alg = headerObj["alg"] as? String
+        let sub = payloadObj["sub"] as? String
+        let expDate: Date? = {
+            if let exp = payloadObj["exp"] as? Double {
+                return Date(timeIntervalSince1970: exp)
+            }
+            if let expInt = payloadObj["exp"] as? Int {
+                return Date(timeIntervalSince1970: Double(expInt))
+            }
+            return nil
+        }()
+
+        return DecodedJWT(
+            headerJSON: headerStr,
+            payloadJSON: payloadStr,
+            algorithm: alg,
+            subject: sub,
+            expiresAt: expDate
+        )
+    }
+
+    /// Detects printable UTF-8 text encoded in Base64 (minimum 16 chars, valid alphabet, printable result).
+    static func decodeBase64Text(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 16, trimmed.count <= 4096,
+              !trimmed.contains(" "), !trimmed.contains("\n"),
+              !trimmed.hasPrefix("http"), !trimmed.hasPrefix("eyJ"),
+              trimmed.count.isMultiple(of: 4) else {
+            return nil
+        }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+        guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              let data = Data(base64Encoded: trimmed),
+              let decoded = String(data: data, encoding: .utf8),
+              !decoded.isEmpty else {
+            return nil
+        }
+        // Require mostly printable characters to avoid false positives on random hashes/words
+        let printableCount = decoded.unicodeScalars.filter { scalar in
+            scalar.value >= 32 || scalar == "\n" || scalar == "\r" || scalar == "\t"
+        }.count
+        let ratio = Double(printableCount) / Double(max(1, decoded.unicodeScalars.count))
+        guard ratio >= 0.95, decoded != trimmed else { return nil }
+        return decoded
+    }
+
+    /// Detects whether text looks like Markdown (headings, bold, lists, code fences, links).
+    static func looksLikeMarkdown(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 10 else { return false }
+        var signals = 0
+        if trimmed.contains("\n# ") || trimmed.hasPrefix("# ") || trimmed.contains("\n## ") || trimmed.hasPrefix("## ") { signals += 2 }
+        if trimmed.contains("**") { signals += 1 }
+        if trimmed.contains("```") { signals += 2 }
+        if trimmed.contains("\n- ") || trimmed.hasPrefix("- ") || trimmed.contains("\n* ") { signals += 1 }
+        if trimmed.range(of: #"\[[^\]]+\]\(https?://[^\)]+\)"#, options: .regularExpression) != nil { signals += 2 }
+        return signals >= 2
+    }
+
+    // MARK: - Smart Entity Extractors (URLs, Emails, HEX Colors)
+
+    private static let urlExtractRegex = try? NSRegularExpression(
+        pattern: #"https?://[^\s<>\"'`\)\]\}，。；]+"#,
+        options: [.caseInsensitive]
+    )
+    private static let emailExtractRegex = try? NSRegularExpression(
+        pattern: #"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}"#,
+        options: [.caseInsensitive]
+    )
+    private static let hexColorExtractRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9])#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8}|[0-9A-Fa-f]{3})(?![0-9A-Fa-f])"#,
+        options: []
+    )
+
+    static func extractURLs(from text: String) -> [String] {
+        extractMatches(using: urlExtractRegex, from: text)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?)")) }
+            .filter { URL(string: $0)?.host != nil }
+    }
+
+    static func extractEmails(from text: String) -> [String] {
+        extractMatches(using: emailExtractRegex, from: text)
+    }
+
+    static func extractHexColors(from text: String) -> [String] {
+        extractMatches(using: hexColorExtractRegex, from: text).map { $0.uppercased() }
+    }
+
+    private static func extractMatches(using regex: NSRegularExpression?, from text: String) -> [String] {
+        guard let regex, !text.isEmpty else { return [] }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        var seen: Set<String> = []
+        var results: [String] = []
+        for match in regex.matches(in: text, options: [], range: nsRange) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let value = String(text[range])
+            let key = value.lowercased()
+            if seen.insert(key).inserted {
+                results.append(value)
+            }
+        }
+        return results
+    }
+
+    // MARK: - Cron, UUID & IP Address Detectors
+
+    private static let ipv4Regex = try? NSRegularExpression(
+        pattern: #"^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$"#,
+        options: []
+    )
+    private static let uuidRegex = try? NSRegularExpression(
+        pattern: #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"#,
+        options: []
+    )
+
+    static func detectIPAddress(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 45 else { return nil }
+        if let regex = ipv4Regex {
+            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            if regex.firstMatch(in: trimmed, options: [], range: range) != nil {
+                return trimmed
+            }
+        }
+        // Basic IPv6 detection (contains at least two colons and only hex/colons/dots)
+        if trimmed.filter({ $0 == ":" }).count >= 2,
+           trimmed.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) {
+            return trimmed
+        }
+        return nil
+    }
+
+    static func detectUUID(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 36, let regex = uuidRegex else { return nil }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return regex.firstMatch(in: trimmed, options: [], range: range) != nil ? trimmed : nil
+    }
+
+    /// Explains standard 5-field Unix cron expressions (e.g. `*/5 * * * *`, `0 9 * * 1-5`, `0 0 * * *`).
+    static func describeCronExpression(_ raw: String, language: AppLanguage = .en) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        guard parts.count == 5 else { return nil }
+        let validCharset = CharacterSet(charactersIn: "0123456789*/,-")
+        guard parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy { validCharset.contains($0) } }) else {
+            return nil
+        }
+
+        let bounds: [ClosedRange<Int>] = [0...59, 0...23, 1...31, 1...12, 0...7]
+        for (field, range) in zip(parts, bounds) {
+            guard isValidCronField(field, range: range) else { return nil }
+        }
+
+        let (minF, hourF, domF, monF, dowF) = (parts[0], parts[1], parts[2], parts[3], parts[4])
+        let isZH = language.resolved == .zhHans || language.resolved == .zhHant
+        let isJA = language.resolved == .ja
+
+        if minF == "*" && hourF == "*" && domF == "*" && monF == "*" && dowF == "*" {
+            return isZH ? "每分钟执行" : (isJA ? "毎分実行" : "Every minute")
+        }
+        if minF.hasPrefix("*/"), let step = Int(minF.dropFirst(2)), step > 0,
+           hourF == "*", domF == "*", monF == "*", dowF == "*" {
+            return isZH ? "每 \(step) 分钟执行" : (isJA ? "\(step)分ごとに実行" : "Every \(step) minutes")
+        }
+        if let m = Int(minF), (0...59).contains(m), hourF == "*", domF == "*", monF == "*", dowF == "*" {
+            let mm = String(format: "%02d", m)
+            return isZH ? "每小时第 \(mm) 分执行" : (isJA ? "毎時 \(mm)分に実行" : "Every hour at :\(mm)")
+        }
+        if let m = Int(minF), (0...59).contains(m),
+           hourF.hasPrefix("*/"), let hStep = Int(hourF.dropFirst(2)), hStep > 0,
+           domF == "*", monF == "*", dowF == "*" {
+            return isZH ? "每 \(hStep) 小时执行" : (isJA ? "\(hStep)時間ごとに実行" : "Every \(hStep) hours")
+        }
+        if let m = Int(minF), (0...59).contains(m),
+           let h = Int(hourF), (0...23).contains(h),
+           domF == "*", monF == "*" {
+            let hm = String(format: "%02d:%02d", h, m)
+            if dowF == "*" {
+                return isZH ? "每天 \(hm) 执行" : (isJA ? "毎日 \(hm) に実行" : "Daily at \(hm)")
+            }
+            if dowF == "1-5" {
+                return isZH ? "每个工作日 \(hm) 执行" : (isJA ? "平日 \(hm) に実行" : "Weekdays at \(hm)")
+            }
+            if dowF == "0,6" || dowF == "6,0" {
+                return isZH ? "每周末 \(hm) 执行" : (isJA ? "週末 \(hm) に実行" : "Weekends at \(hm)")
+            }
+            return isZH ? "每周(\(dowF)) \(hm) 执行" : (isJA ? "毎週(\(dowF)) \(hm) に実行" : "Weekly (\(dowF)) at \(hm)")
+        }
+        if let m = Int(minF), (0...59).contains(m),
+           let h = Int(hourF), (0...23).contains(h),
+           let d = Int(domF), (1...31).contains(d),
+           monF == "*", dowF == "*" {
+            let hm = String(format: "%02d:%02d", h, m)
+            return isZH ? "每月 \(d) 日 \(hm) 执行" : (isJA ? "毎月\(d)日 \(hm) に実行" : "Monthly on day \(d) at \(hm)")
+        }
+        let hasOperator = parts.contains { $0.contains("*") || $0.contains("/") || $0.contains("-") || $0.contains(",") }
+        guard hasOperator else { return nil }
+        return isZH ? "Cron: 分[\(minF)] 时[\(hourF)] 日[\(domF)] 月[\(monF)] 周[\(dowF)]"
+            : "Cron: min[\(minF)] hr[\(hourF)] day[\(domF)] mon[\(monF)] dow[\(dowF)]"
+    }
+
+    private static func isValidCronField(_ field: String, range: ClosedRange<Int>) -> Bool {
+        for segment in field.split(separator: ",", omittingEmptySubsequences: false) {
+            guard !segment.isEmpty else { return false }
+            let stepParts = segment.split(separator: "/", omittingEmptySubsequences: false)
+            guard stepParts.count <= 2 else { return false }
+            if stepParts.count == 2 {
+                guard let step = Int(stepParts[1]), step > 0, step <= range.upperBound + 1 else {
+                    return false
+                }
+            }
+            let base = stepParts[0]
+            if base == "*" { continue }
+            let dashParts = base.split(separator: "-", omittingEmptySubsequences: false)
+            guard dashParts.count <= 2 else { return false }
+            if dashParts.count == 2 {
+                guard let a = Int(dashParts[0]), let b = Int(dashParts[1]),
+                      range.contains(a), range.contains(b), a <= b else {
+                    return false
+                }
+            } else {
+                guard let v = Int(base), range.contains(v) else { return false }
+            }
+        }
+        return true
+    }
+
+    private static func decodeBase64URL(_ input: String) -> Data? {
+        var base64 = input
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.count % 4
+        if remainder > 0 {
+            base64 += String(repeating: "=", count: 4 - remainder)
+        }
+        return Data(base64Encoded: base64)
+    }
+
+    // MARK: - cURL Request Parser & Safe Math Evaluator
+
+    /// Parses a `curl ...` shell snippet to extract HTTP method, target URL, header count, and body presence.
+    static func parseCurlCommand(_ raw: String) -> ParsedCurlRequest? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("curl ") || trimmed.lowercased().hasPrefix("curl\t") else {
+            return nil
+        }
+
+        // Collapse line continuations (`\` + newline)
+        let flattened = trimmed
+            .replacingOccurrences(of: "\\\r\n", with: " ")
+            .replacingOccurrences(of: "\\\n", with: " ")
+
+        let urls = extractURLs(from: flattened)
+        guard let targetURL = urls.first else { return nil }
+
+        // Detect explicit -X / --request method
+        var method: String?
+        if let regex = try? NSRegularExpression(pattern: #"(?:-X|--request)\s+['"]?([A-Za-z]+)['"]?"#, options: []),
+           let match = regex.firstMatch(in: flattened, range: NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)),
+           let range = Range(match.range(at: 1), in: flattened) {
+            method = String(flattened[range]).uppercased()
+        }
+
+        let headerCount: Int = {
+            guard let regex = try? NSRegularExpression(pattern: #"(?:^|\s)(?:-H|--header)\s+"#, options: []) else {
+                return 0
+            }
+            return regex.numberOfMatches(in: flattened, range: NSRange(flattened.startIndex..<flattened.endIndex, in: flattened))
+        }()
+
+        let hasBody: Bool = {
+            guard let regex = try? NSRegularExpression(pattern: #"(?:^|\s)(?:-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form)\s+"#, options: []) else {
+                return false
+            }
+            return regex.firstMatch(in: flattened, range: NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)) != nil
+        }()
+
+        let resolvedMethod = method ?? (hasBody ? "POST" : "GET")
+        return ParsedCurlRequest(
+            method: resolvedMethod,
+            url: targetURL,
+            headerCount: headerCount,
+            hasBody: hasBody
+        )
+    }
+
+    /// Safely evaluates pure single-line arithmetic expressions (e.g. `(1920 - 240) / 2`, `1024 * 64`, `2^10`).
+    /// Never uses NSExpression to guarantee zero runtime exceptions on malformed input.
+    static func evaluateSimpleMath(_ raw: String) -> MathEvaluationResult? {
+        let trimmed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "×", with: "*")
+            .replacingOccurrences(of: "÷", with: "/")
+            .replacingOccurrences(of: "−", with: "-")
+        guard trimmed.count >= 3, trimmed.count <= 96, !trimmed.contains("\n") else { return nil }
+
+        // Must contain at least one binary operator and only arithmetic characters
+        let allowed = CharacterSet(charactersIn: "0123456789.+-*/^%() ")
+        guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        let hasOperator = trimmed.contains(where: { "+-*/^%".contains($0) })
+        guard hasOperator else { return nil }
+        // Reject date/IP-like or phone-like patterns such as "2026-12-09"
+        if trimmed.contains("-") && !trimmed.contains(" ") && !trimmed.contains("(") {
+            let hyphenCount = trimmed.filter { $0 == "-" }.count
+            if hyphenCount >= 2 && trimmed.allSatisfy({ $0.isNumber || $0 == "-" }) {
+                return nil
+            }
+        }
+        // Reject plain negative numbers (no binary operation)
+        if trimmed.hasPrefix("-"), Double(trimmed) != nil {
+            return nil
+        }
+
+        var parser = SimpleMathParser(trimmed)
+        guard let value = parser.parseExpression(),
+              parser.isAtEnd,
+              parser.operatorCount > 0,
+              value.isFinite,
+              !value.isNaN else {
+            return nil
+        }
+
+        let formatted: String
+        let rounded = value.rounded()
+        if abs(value - rounded) < 1e-9 && abs(value) < 1e15 {
+            formatted = String(Int64(rounded))
+        } else {
+            let str = String(format: "%.6f", value)
+            formatted = str.replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
+        }
+        return MathEvaluationResult(value: value, formatted: formatted)
+    }
+}
+
+private struct SimpleMathParser {
+    private let chars: [Character]
+    private var idx: Int = 0
+    private(set) var operatorCount: Int = 0
+
+    init(_ input: String) {
+        self.chars = Array(input)
+    }
+
+    var isAtEnd: Bool {
+        var j = idx
+        while j < chars.count && chars[j] == " " { j += 1 }
+        return j >= chars.count
+    }
+
+    private mutating func skipSpaces() {
+        while idx < chars.count && chars[idx] == " " { idx += 1 }
+    }
+
+    mutating func parseExpression() -> Double? {
+        guard var lhs = parseTerm() else { return nil }
+        while true {
+            skipSpaces()
+            guard idx < chars.count else { break }
+            let op = chars[idx]
+            if op == "+" || op == "-" {
+                idx += 1
+                operatorCount += 1
+                guard let rhs = parseTerm() else { return nil }
+                lhs = (op == "+") ? (lhs + rhs) : (lhs - rhs)
+            } else {
+                break
+            }
+        }
+        return lhs
+    }
+
+    private mutating func parseTerm() -> Double? {
+        guard var lhs = parsePower() else { return nil }
+        while true {
+            skipSpaces()
+            guard idx < chars.count else { break }
+            let op = chars[idx]
+            if op == "*" || op == "/" || op == "%" {
+                idx += 1
+                operatorCount += 1
+                guard let rhs = parsePower() else { return nil }
+                if op == "*" {
+                    lhs *= rhs
+                } else if op == "/" {
+                    guard abs(rhs) > 1e-12 else { return nil }
+                    lhs /= rhs
+                } else {
+                    guard abs(rhs) > 1e-12 else { return nil }
+                    lhs = lhs.truncatingRemainder(dividingBy: rhs)
+                }
+            } else {
+                break
+            }
+        }
+        return lhs
+    }
+
+    private mutating func parsePower() -> Double? {
+        guard var base = parseUnary() else { return nil }
+        skipSpaces()
+        if idx < chars.count && chars[idx] == "^" {
+            idx += 1
+            operatorCount += 1
+            guard let exp = parsePower() else { return nil }
+            base = pow(base, exp)
+        }
+        return base
+    }
+
+    private mutating func parseUnary() -> Double? {
+        skipSpaces()
+        guard idx < chars.count else { return nil }
+        if chars[idx] == "+" {
+            idx += 1
+            return parseUnary()
+        }
+        if chars[idx] == "-" {
+            idx += 1
+            guard let val = parseUnary() else { return nil }
+            return -val
+        }
+        return parsePrimary()
+    }
+
+    private mutating func parsePrimary() -> Double? {
+        skipSpaces()
+        guard idx < chars.count else { return nil }
+        if chars[idx] == "(" {
+            idx += 1
+            guard let inner = parseExpression() else { return nil }
+            skipSpaces()
+            guard idx < chars.count && chars[idx] == ")" else { return nil }
+            idx += 1
+            return inner
+        }
+        let start = idx
+        var hasDot = false
+        while idx < chars.count {
+            let c = chars[idx]
+            if c.isNumber {
+                idx += 1
+            } else if c == "." && !hasDot {
+                hasDot = true
+                idx += 1
+            } else {
+                break
+            }
+        }
+        guard idx > start else { return nil }
+        return Double(String(chars[start..<idx]))
+    }
+}

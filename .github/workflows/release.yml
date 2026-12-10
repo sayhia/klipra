@@ -1,0 +1,148 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+      target_arch:
+        description: 'Target macOS architecture(s)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - arm64
+          - x86_64
+          - universal
+      runner:
+        description: 'GitHub macOS runner label'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-26
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Per-Platform macOS Release
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show Xcode & Swift toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Import Developer ID signing certificate (optional)
+        id: signing
+        env:
+          CERT_B64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CERT_PWD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          if [[ -n "$CERT_B64" && -n "$CERT_PWD" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/klipra-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="$RUNNER_TEMP/certificate.p12"
+
+            echo "$CERT_B64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$CERT_PWD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+            if [[ -n "$IDENTITY" ]]; then
+              echo "identity=${IDENTITY}" >> "$GITHUB_OUTPUT"
+              if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+                echo "notarize=1" >> "$GITHUB_OUTPUT"
+              else
+                echo "notarize=0" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              echo "identity=-" >> "$GITHUB_OUTPUT"
+              echo "notarize=0" >> "$GITHUB_OUTPUT"
+            fi
+            rm -f "$CERT_PATH"
+          else
+            echo "No Developer ID secrets configured; using ad-hoc signing."
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            echo "notarize=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run tests & build per-platform DMG/ZIP packages
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_BUILD: ${{ github.run_number }}
+          TARGET_ARCH: ${{ inputs.target_arch || 'all' }}
+          SKIP_TESTS: "0"
+          STYLE_DMG: "1"
+          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARIZE: ${{ steps.signing.outputs.notarize }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          chmod +x scripts/build_app.sh scripts/package_release.sh
+          ./scripts/package_release.sh
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ASSETS=(
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS.txt
+            dist/klipra.rb
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Klipra ${TAG}" \
+              --notes-file dist/RELEASE_NOTES.md \
+              --generate-notes
+          fi
+
+      - name: Clean up temporary keychain
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/klipra-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/klipra-signing.keychain-db" || true
+          fi
