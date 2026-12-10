@@ -54,7 +54,15 @@
 
 ## 安装使用
 
-前往 [**GitHub Releases**](https://github.com/sayhia/klipra/releases) 按芯片架构下载对应安装包：
+### Homebrew 安装 *（推荐）*
+
+```bash
+brew install --cask sayhia/tap/klipra
+```
+
+### 手动下载安装包
+
+也可以前往 [**GitHub Releases**](https://github.com/sayhia/klipra/releases) 按芯片架构下载对应安装包：
 
 | Mac 芯片架构 | DMG 安装包（推荐） | ZIP 压缩包 |
 | :--- | :--- | :--- |

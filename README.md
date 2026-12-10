@@ -54,7 +54,15 @@
 
 ## Install
 
-Download the native package for your Mac from [**GitHub Releases**](https://github.com/sayhia/klipra/releases):
+### Homebrew *(Recommended)*
+
+```bash
+brew install --cask sayhia/tap/klipra
+```
+
+### Direct Download
+
+Or download the native package for your Mac from [**GitHub Releases**](https://github.com/sayhia/klipra/releases):
 
 | Mac Architecture | Installer | Archive |
 | :--- | :--- | :--- |

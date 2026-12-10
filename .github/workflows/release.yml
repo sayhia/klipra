@@ -140,6 +140,31 @@ jobs:
               --generate-notes
           fi
 
+      - name: Update Homebrew Tap (sayhia/homebrew-tap)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "HOMEBREW_TAP_TOKEN secret not set; skipping automatic tap push."
+            echo "Run ./scripts/sync_homebrew_tap.sh v${VERSION} locally or add HOMEBREW_TAP_TOKEN secret."
+            exit 0
+          fi
+          TAP_DIR="$RUNNER_TEMP/homebrew-tap"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/sayhia/homebrew-tap.git" "$TAP_DIR"
+          mkdir -p "$TAP_DIR/Casks"
+          cp dist/klipra.rb "$TAP_DIR/Casks/klipra.rb"
+          cd "$TAP_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet && [[ -z "$(git status --porcelain)" ]]; then
+            echo "Homebrew Cask already up to date."
+          else
+            git add Casks/klipra.rb
+            git commit -m "klipra ${VERSION}"
+            git push origin HEAD
+          fi
+
       - name: Clean up temporary keychain
         if: always()
         run: |

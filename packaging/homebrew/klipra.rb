@@ -18,4 +18,9 @@ cask "klipra" do
     "~/Library/Application Support/Klipra",
     "~/Library/Preferences/com.local.klipra.plist",
   ]
+
+  caveats <<~EOS
+    If macOS Gatekeeper warns that Klipra is from an unidentified developer, run:
+      xattr -cr /Applications/Klipra.app
+  EOS
 end
