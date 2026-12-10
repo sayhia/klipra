@@ -516,32 +516,60 @@ struct SettingsView: View {
 
             case .commandList:
                 VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.14)).frame(height: 11)
+                    RoundedRectangle(cornerRadius: 4.5)
+                        .fill(Color.white.opacity(0.14))
+                        .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(Color.indigo.opacity(0.55), lineWidth: 0.7))
+                        .frame(height: 12)
                     ForEach(0..<4, id: \.self) { i in
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2.5).fill(i == 0 ? Color.indigo : Color.white.opacity(0.28)).frame(width: 9, height: 9)
-                            RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(i == 0 ? 0.72 : 0.28)).frame(height: 5)
+                        HStack(spacing: 4) {
+                            Capsule()
+                                .fill(i == 0 ? Color.indigo : Color.clear)
+                                .frame(width: 2, height: 8)
+                            RoundedRectangle(cornerRadius: 3).fill(i == 0 ? Color.indigo : Color.white.opacity(0.28)).frame(width: 10, height: 10)
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(i == 0 ? 0.78 : 0.30)).frame(width: i == 0 ? 78 : 62, height: 3.5)
+                                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.20)).frame(width: 42, height: 2)
+                            }
                             Spacer()
                         }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2.5)
-                        .background(i == 0 ? Color.indigo.opacity(0.32) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(i == 0 ? Color.indigo.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .frame(width: 158, height: 84)
+                .frame(width: 174, height: 86)
 
             case .miniStrip:
-                HStack(spacing: 5) {
-                    ForEach(0..<5, id: \.self) { i in
-                        Capsule()
-                            .fill(i == 0 ? Color.indigo.opacity(0.45) : Color.white.opacity(0.14))
-                            .frame(width: 36, height: 14)
+                VStack(spacing: 5) {
+                    HStack(spacing: 5) {
+                        ForEach(0..<4, id: \.self) { i in
+                            HStack(spacing: 3.5) {
+                                RoundedRectangle(cornerRadius: 2.5)
+                                    .fill(i == 0 ? Color.indigo : Color.white.opacity(0.28))
+                                    .frame(width: 10, height: 10)
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(i == 0 ? 0.85 : 0.38)).frame(width: 22, height: 2.5)
+                                    RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.24)).frame(width: 14, height: 1.8)
+                                }
+                            }
+                            .padding(.horizontal, 5)
+                            .frame(height: 18)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(i == 0 ? Color.indigo.opacity(0.36) : Color.white.opacity(0.12))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(i == 0 ? Color.indigo.opacity(0.80) : Color.white.opacity(0.14), lineWidth: 0.7)
+                            )
+                        }
                     }
+                    Capsule().fill(Color.indigo.opacity(0.65)).frame(width: 44, height: 1.8)
                 }
-                .padding(.horizontal, 16)
-                .frame(width: 232, height: 30)
+                .padding(.horizontal, 14)
+                .frame(width: 244, height: 38)
 
             case .bentoGrid:
                 VStack(spacing: 4) {

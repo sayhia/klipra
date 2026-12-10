@@ -1666,4 +1666,87 @@ final class KlipraTests: XCTestCase {
             XCTAssertNotNil(png, "QR PNG generation must succeed for correction level \(level)")
         }
     }
+
+    // MARK: - Notch Shelf 50-Round Polish Regression Tests (Rounds 101-150 / v1.5.0)
+
+    func testNotchSplitWingNotchHeightDeltasAndMacBookAirProProportions() {
+        let mbAir = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1470, height: 956),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1470, height: 924),
+            safeAreaTop: 32,
+            hardwareNotchWidth: 186
+        )
+        let mbPro = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
+            safeAreaTop: 37,
+            hardwareNotchWidth: 204
+        )
+
+        for screen in [mbAir, mbPro] {
+            for mode in NotchShelfMode.allCases {
+                let sol = NotchGeometryEngine.solve(
+                    screen: screen,
+                    request: NotchLayoutRequest(
+                        isExpanded: true,
+                        isPulsing: false,
+                        showSearchField: false,
+                        hasInlineQueueBar: false,
+                        isHoveringPill: false,
+                        shelfMode: mode,
+                        externalDisplayMode: .autoHideEdge,
+                        shelfSize: .standard,
+                        hideInFullScreen: true,
+                        forceShowInFullScreen: false
+                    )
+                )
+                XCTAssertTrue(sol.hasHardwareNotch)
+                XCTAssertGreaterThanOrEqual(sol.notchBaseHeight, screen.safeAreaTop)
+                XCTAssertLessThanOrEqual(sol.panelFrame.width, screen.frame.width)
+                // Split-wing Command Pod & Bento Grid must stay sleek without bloated blank top foreheads
+                if mode == .commandList || mode == .bentoGrid {
+                    let delta = sol.shellHeight - mode.baseExpandedHeight
+                    XCTAssertLessThanOrEqual(delta, 20, "\(mode) split-wing header should add compact delta only")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testNotchShelfModelQuickFilterSearchAndBoundaryClamping() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraNotchModelPolish_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let link = store.addTextClip("https://github.com/sayhia/klipra")
+        let code = store.addTextClip("func greet() { print(\"hello\") }")
+        let color = store.addTextClip("#6366F1", isPinned: true)
+
+        let model = NotchShelfModel()
+        model.ensureValidSelection(from: store)
+        XCTAssertEqual(model.items(from: store).count, 3)
+
+        // Filter by pinned tab
+        model.activeTab = .pinned
+        XCTAssertEqual(model.items(from: store).map(\.id), [color.id])
+
+        // Filter by quickTypeFilter = .code on recent tab
+        model.activeTab = .recent
+        model.quickTypeFilter = .code
+        XCTAssertEqual(model.items(from: store).map(\.id), [code.id])
+
+        // Structured search query narrows cleanly
+        model.quickTypeFilter = nil
+        model.searchQuery = "github"
+        XCTAssertEqual(model.items(from: store).map(\.id), [link.id])
+
+        // Boundary clamping never crashes when moving past ends
+        model.searchQuery = ""
+        model.ensureValidSelection(from: store)
+        model.moveSelection(by: -99, in: store)
+        XCTAssertEqual(model.selectedItemID, model.items(from: store).first?.id)
+        model.moveSelection(by: 99, in: store)
+        XCTAssertEqual(model.selectedItemID, model.items(from: store).last?.id)
+    }
 }

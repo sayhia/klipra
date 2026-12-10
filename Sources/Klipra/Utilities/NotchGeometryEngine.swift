@@ -135,10 +135,10 @@ enum NotchGeometryEngine {
         case .miniStrip:
             // Split-wing header inside top `notchBaseHeight` + sleek 66pt full-width dock ribbon below (base is 74pt)
             return max(20, notchBaseHeight - 8)
-        case .commandList:
+        case .commandList, .bentoGrid:
             // Split-wing header lives inside top `notchBaseHeight` (replaces 32pt non-notch header cleanly)
             return max(8, notchBaseHeight - 24)
-        case .carousel, .bentoGrid:
+        case .carousel:
             return max(24, notchBaseHeight - 4)
         }
     }
