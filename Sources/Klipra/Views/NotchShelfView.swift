@@ -3504,18 +3504,23 @@ struct NotchShelfView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
+            .frame(minWidth: 148, maxWidth: .infinity)
             .background(Color.white.opacity(0.09), in: Capsule())
             .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.35), lineWidth: 0.8))
 
-            // Quick type filter pills
-            HStack(spacing: 4) {
-                quickFilterChip(title: store.t(.notchSearchAllTypes), icon: nil, type: nil)
-                quickFilterChip(title: store.t(.typeImage), icon: "photo.fill", type: .image)
-                quickFilterChip(title: store.t(.typeLink), icon: "link", type: .link)
-                quickFilterChip(title: store.t(.typeCode), icon: "chevron.left.forwardslash.chevron.right", type: .code)
-                quickFilterChip(title: store.t(.typeColor), icon: "paintpalette.fill", type: .color)
-                quickFilterChip(title: store.t(.typeFile), icon: "doc.fill", type: .file)
+            // Quick type filter pills (always crisp single-line capsules, never wrap vertically!)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    quickFilterChip(title: store.t(.notchSearchAllTypes), icon: nil, type: nil)
+                    quickFilterChip(title: store.t(.typeImage), icon: "photo.fill", type: .image)
+                    quickFilterChip(title: store.t(.typeLink), icon: "link", type: .link)
+                    quickFilterChip(title: store.t(.typeCode), icon: "chevron.left.forwardslash.chevron.right", type: .code)
+                    quickFilterChip(title: store.t(.typeColor), icon: "paintpalette.fill", type: .color)
+                    quickFilterChip(title: store.t(.typeFile), icon: "doc.fill", type: .file)
+                }
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
     }
 
@@ -3534,6 +3539,8 @@ struct NotchShelfView: View {
                 }
                 Text(title)
                     .font(.system(size: 9.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(selected ? .white : .white.opacity(0.62))
             .padding(.horizontal, 8)
@@ -3546,6 +3553,7 @@ struct NotchShelfView: View {
                 Capsule()
                     .strokeBorder(selected ? ambientAccent.opacity(0.65) : Color.white.opacity(0.09), lineWidth: 0.7)
             )
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
     }
@@ -4957,14 +4965,17 @@ private struct NotchClipTile: View {
                     .background(Color.white.opacity(0.03))
             } else {
                 let raw = (item.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let isShortSingleLine = !raw.contains("\n") && raw.count <= 22
+                let isShortSingleLine = !raw.contains("\n") && raw.count <= 24
+                let isSingleUnbrokenToken = !raw.contains(where: \.isWhitespace)
                 Group {
                     if isShortSingleLine {
                         Text(highlightedPreviewText(raw))
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.95))
                             .multilineTextAlignment(.center)
-                            .lineLimit(2)
+                            .lineLimit(isSingleUnbrokenToken ? 1 : 2)
+                            .minimumScaleFactor(isSingleUnbrokenToken ? 0.68 : 0.82)
+                            .truncationMode(.middle)
                             .padding(.horizontal, 10)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     } else {
