@@ -278,58 +278,127 @@ struct SettingsView: View {
     // MARK: - Notch Shelf
 
     private var notchTab: some View {
-        Form {
+        let style = store.settings.notchVisualStyle
+        let enabled = store.settings.notchShelfEnabled
+        return Form {
             Section {
-                // Live visual preview of the obsidian Dynamic Island notch silhouette
+                // Live visual preview of the selected Dynamic Island style
                 ZStack(alignment: .top) {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [
-                                    (Color(hex: "#6366F1") ?? .indigo).opacity(store.settings.notchShelfEnabled ? 0.24 : 0.08),
-                                    (Color(hex: "#06B6D4") ?? .cyan).opacity(store.settings.notchShelfEnabled ? 0.16 : 0.04)
-                                ],
+                                colors: style == .aurora
+                                    ? [(Color(hex: "#6366F1") ?? .indigo).opacity(0.32), (Color(hex: "#EC4899") ?? .pink).opacity(0.24)]
+                                    : [(Color(hex: "#6366F1") ?? .indigo).opacity(enabled ? 0.22 : 0.08), (Color(hex: "#06B6D4") ?? .cyan).opacity(enabled ? 0.16 : 0.04)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(height: 82)
+                        .frame(height: 78)
 
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(store.settings.notchShelfEnabled ? (Color(hex: "#818CF8") ?? .indigo) : Color.secondary.opacity(0.5))
+                            .fill(
+                                enabled
+                                    ? (style == .minimal ? Color.white.opacity(0.75) : (Color(hex: "#818CF8") ?? .indigo))
+                                    : Color.secondary.opacity(0.5)
+                            )
                             .frame(width: 6, height: 6)
                         Text(store.t(.appName))
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(store.settings.notchShelfEnabled ? 0.92 : 0.45))
+                            .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.45))
                         Spacer()
                         Text("\(store.clips.count)")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(store.settings.notchShelfEnabled ? 0.88 : 0.42))
+                            .foregroundStyle(.white.opacity(enabled ? 0.90 : 0.42))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
                             .background(Color.white.opacity(0.14), in: Capsule())
                     }
                     .padding(.horizontal, 18)
-                    .frame(width: 240, height: 30)
+                    .frame(width: 244, height: 30)
                     .background(
                         NotchShape(topEarRadius: 9, bottomCornerRadius: 14)
-                            .fill(Color.black.opacity(store.settings.notchShelfEnabled ? 0.95 : 0.50))
+                            .fill(notchPreviewBackground(for: style, enabled: enabled))
                     )
                     .overlay(
                         NotchOutlineShape(topEarRadius: 9, bottomCornerRadius: 14)
-                            .stroke(Color.white.opacity(store.settings.notchShelfEnabled ? 0.20 : 0.08), lineWidth: 0.9)
+                            .stroke(notchPreviewBorder(for: style, enabled: enabled), lineWidth: style == .aurora ? 1.4 : 0.9)
                     )
-                    .shadow(color: .black.opacity(store.settings.notchShelfEnabled ? 0.35 : 0.10), radius: 8, y: 4)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.80), value: store.settings.notchShelfEnabled)
+                    .shadow(color: .black.opacity(enabled ? 0.35 : 0.10), radius: 8, y: 4)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.80), value: enabled)
+                    .animation(.easeInOut(duration: 0.22), value: style)
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
 
             Section(store.t(.sectionMacBookNotch)) {
                 Toggle(store.t(.enableNotchToggle), isOn: $store.settings.notchShelfEnabled)
-                Toggle(store.t(.notchHoverExpandToggle), isOn: $store.settings.notchHoverToOpen)
-                    .disabled(!store.settings.notchShelfEnabled)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(store.t(.notchVisualStyleLabel))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        ForEach(NotchVisualStyle.allCases) { item in
+                            let selected = store.settings.notchVisualStyle == item
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                store.settings.notchVisualStyle = item
+                            } label: {
+                                VStack(spacing: 5) {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(notchPreviewBackground(for: item, enabled: true))
+                                        .frame(height: 22)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(notchPreviewBorder(for: item, enabled: true), lineWidth: item == .aurora ? 1.4 : 0.9)
+                                        )
+                                    Text(store.t(item.l10nKey))
+                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? Color.accentColor : .primary)
+                                        .lineLimit(1)
+                                }
+                                .padding(6)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: selected ? 1.4 : 0.7)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .disabled(!enabled)
+                .padding(.vertical, 2)
+
+                Picker(store.t(.notchExternalDisplayLabel), selection: $store.settings.notchExternalDisplayMode) {
+                    ForEach(NotchExternalDisplayMode.allCases) { mode in
+                        Text(store.t(mode.l10nKey)).tag(mode)
+                    }
+                }
+                .disabled(!enabled)
+
+                Picker(store.t(.notchTriggerModeLabel), selection: Binding(
+                    get: { store.settings.notchTriggerMode },
+                    set: { newMode in
+                        store.settings.notchTriggerMode = newMode
+                        store.settings.notchHoverToOpen = (newMode != .clickOnly)
+                    }
+                )) {
+                    ForEach(NotchTriggerMode.allCases) { mode in
+                        Text(store.t(mode.l10nKey)).tag(mode)
+                    }
+                }
+                .disabled(!enabled)
+
+                Toggle(store.t(.notchDoubleClickPasteToggle), isOn: $store.settings.notchDoubleClickPastesLatest)
+                    .disabled(!enabled)
             }
 
             Section(store.t(.sectionHowItWorks)) {
@@ -339,6 +408,49 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func notchPreviewBackground(for style: NotchVisualStyle, enabled: Bool) -> AnyShapeStyle {
+        let alpha: Double = enabled ? 1.0 : 0.50
+        switch style {
+        case .obsidian:
+            return AnyShapeStyle(Color(red: 0.04, green: 0.045, blue: 0.065).opacity(0.96 * alpha))
+        case .frostedGlass:
+            return AnyShapeStyle(Color(red: 0.20, green: 0.22, blue: 0.28).opacity(0.68 * alpha))
+        case .aurora:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.09, green: 0.07, blue: 0.22).opacity(0.96 * alpha),
+                        Color(red: 0.20, green: 0.08, blue: 0.24).opacity(0.96 * alpha)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .minimal:
+            return AnyShapeStyle(Color(red: 0.09, green: 0.095, blue: 0.105).opacity(0.96 * alpha))
+        }
+    }
+
+    private func notchPreviewBorder(for style: NotchVisualStyle, enabled: Bool) -> AnyShapeStyle {
+        guard enabled else { return AnyShapeStyle(Color.white.opacity(0.08)) }
+        switch style {
+        case .aurora:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(hex: "#818CF8") ?? .indigo, Color(hex: "#EC4899") ?? .pink],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        case .frostedGlass:
+            return AnyShapeStyle(Color.white.opacity(0.38))
+        case .minimal:
+            return AnyShapeStyle(Color.white.opacity(0.16))
+        case .obsidian:
+            return AnyShapeStyle(Color.white.opacity(0.22))
+        }
     }
 
     // MARK: - Shortcuts

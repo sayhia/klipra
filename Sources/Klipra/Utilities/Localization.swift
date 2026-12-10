@@ -490,6 +490,23 @@ enum L10nKey: String, CaseIterable {
     case shortcutResetFilters
     case shortcutPreviewSave
     case toastFiltersReset
+    case notchVisualStyleLabel
+    case notchStyleObsidian
+    case notchStyleFrosted
+    case notchStyleAurora
+    case notchStyleMinimal
+    case notchExternalDisplayLabel
+    case notchExternalAutoHide
+    case notchExternalBelowMenuBar
+    case notchExternalBuiltInOnly
+    case notchExternalTopEdge
+    case notchTriggerModeLabel
+    case notchTriggerHoverClick
+    case notchTriggerHoverFast
+    case notchTriggerClickOnly
+    case notchDoubleClickPasteToggle
+    case notchSwitchStyleMenu
+    case notchPasteLatestAction
 }
 
 enum L10n {
@@ -938,7 +955,24 @@ enum L10n {
         .shortcutCopyPlainOnly: "Copy as Plain Text / OCR",
         .shortcutResetFilters: "Reset All Filters",
         .shortcutPreviewSave: "Save / Export Preview",
-        .toastFiltersReset: "All filters cleared"
+        .toastFiltersReset: "All filters cleared",
+        .notchVisualStyleLabel: "Visual Style",
+        .notchStyleObsidian: "Obsidian",
+        .notchStyleFrosted: "Frosted Glass",
+        .notchStyleAurora: "Aurora Neon",
+        .notchStyleMinimal: "Minimal Matte",
+        .notchExternalDisplayLabel: "External Display",
+        .notchExternalAutoHide: "Auto-Hide Top Edge (Non-Blocking)",
+        .notchExternalBelowMenuBar: "Float Below Menu Bar",
+        .notchExternalBuiltInOnly: "Built-In Notch Screen Only",
+        .notchExternalTopEdge: "Flush Top Pill (All Screens)",
+        .notchTriggerModeLabel: "Trigger Mode",
+        .notchTriggerHoverClick: "Hover + Click",
+        .notchTriggerHoverFast: "Instant Hover",
+        .notchTriggerClickOnly: "Click / Hotkey Only",
+        .notchDoubleClickPasteToggle: "Double-click collapsed pill to paste latest clip",
+        .notchSwitchStyleMenu: "Notch Style",
+        .notchPasteLatestAction: "Paste Latest Clip"
     ]
 
     // MARK: - Simplified Chinese (简体中文)
@@ -1367,7 +1401,24 @@ enum L10n {
         .shortcutCopyPlainOnly: "仅复制纯文本 / OCR",
         .shortcutResetFilters: "重置全部筛选",
         .shortcutPreviewSave: "保存 / 导出预览项",
-        .toastFiltersReset: "已重置全部筛选条件"
+        .toastFiltersReset: "已重置全部筛选条件",
+        .notchVisualStyleLabel: "外观样式",
+        .notchStyleObsidian: "黑曜石灵动岛",
+        .notchStyleFrosted: "液态磨砂玻璃",
+        .notchStyleAurora: "极光霓虹",
+        .notchStyleMinimal: "极简哑光",
+        .notchExternalDisplayLabel: "外接 / 副屏显示",
+        .notchExternalAutoHide: "贴顶隐藏微光条（不遮挡菜单栏）",
+        .notchExternalBelowMenuBar: "悬浮于菜单栏下方",
+        .notchExternalBuiltInOnly: "仅在内置刘海屏显示",
+        .notchExternalTopEdge: "贴顶胶囊（所有屏幕）",
+        .notchTriggerModeLabel: "展开触发方式",
+        .notchTriggerHoverClick: "悬停 + 点击",
+        .notchTriggerHoverFast: "极速悬停",
+        .notchTriggerClickOnly: "仅点击 / 快捷键",
+        .notchDoubleClickPasteToggle: "双击收起态刘海直接粘贴最新一条",
+        .notchSwitchStyleMenu: "切换刘海样式",
+        .notchPasteLatestAction: "直接粘贴最新一条"
     ]
 
     // MARK: - Traditional Chinese (繁體中文)
@@ -1796,7 +1847,24 @@ enum L10n {
         .shortcutCopyPlainOnly: "僅複製純文字 / OCR",
         .shortcutResetFilters: "重設全部篩選",
         .shortcutPreviewSave: "儲存 / 匯出預覽項目",
-        .toastFiltersReset: "已重設全部篩選條件"
+        .toastFiltersReset: "已重設全部篩選條件",
+        .notchVisualStyleLabel: "外觀樣式",
+        .notchStyleObsidian: "黑曜石靈動島",
+        .notchStyleFrosted: "液態磨砂玻璃",
+        .notchStyleAurora: "極光霓虹",
+        .notchStyleMinimal: "極簡啞光",
+        .notchExternalDisplayLabel: "外接 / 副螢幕顯示",
+        .notchExternalAutoHide: "貼頂隱藏微光條（不遮擋選單列）",
+        .notchExternalBelowMenuBar: "懸浮於選單列下方",
+        .notchExternalBuiltInOnly: "僅在內建瀏海螢幕顯示",
+        .notchExternalTopEdge: "貼頂膠囊（所有螢幕）",
+        .notchTriggerModeLabel: "展開觸發方式",
+        .notchTriggerHoverClick: "懸停 + 點擊",
+        .notchTriggerHoverFast: "極速懸停",
+        .notchTriggerClickOnly: "僅點擊 / 快速鍵",
+        .notchDoubleClickPasteToggle: "雙擊收起態瀏海直接貼上最新一筆",
+        .notchSwitchStyleMenu: "切換瀏海樣式",
+        .notchPasteLatestAction: "直接貼上最新一筆"
     ]
 
     // MARK: - Japanese (日本語)
@@ -2225,6 +2293,23 @@ enum L10n {
         .shortcutCopyPlainOnly: "プレーンテキスト / OCR のみコピー",
         .shortcutResetFilters: "すべてのフィルターを解除",
         .shortcutPreviewSave: "プレビューを保存 / 書き出し",
-        .toastFiltersReset: "すべてのフィルターを解除しました"
+        .toastFiltersReset: "すべてのフィルターを解除しました",
+        .notchVisualStyleLabel: "外観スタイル",
+        .notchStyleObsidian: "オブシディアン",
+        .notchStyleFrosted: "フロストガラス",
+        .notchStyleAurora: "オーロラネオン",
+        .notchStyleMinimal: "ミニマルマット",
+        .notchExternalDisplayLabel: "外部ディスプレイ",
+        .notchExternalAutoHide: "上端バー自動隠し（メニューバー非干渉）",
+        .notchExternalBelowMenuBar: "メニューバー下にフロート",
+        .notchExternalBuiltInOnly: "内蔵ノッチ画面のみ",
+        .notchExternalTopEdge: "全画面で上端に固定",
+        .notchTriggerModeLabel: "展開トリガー",
+        .notchTriggerHoverClick: "ホバー + クリック",
+        .notchTriggerHoverFast: "高速ホバー",
+        .notchTriggerClickOnly: "クリック / ショートカットのみ",
+        .notchDoubleClickPasteToggle: "折りたたみバーをダブルクリックで最新をペースト",
+        .notchSwitchStyleMenu: "ノッチスタイル切替",
+        .notchPasteLatestAction: "最新クリップをペースト"
     ]
 }

@@ -45,6 +45,8 @@ final class NotchShelfModel: ObservableObject {
     @Published var isDropTargeted: Bool = false
     @Published var dropSucceeded: Bool = false
     @Published var hasHardwareNotch: Bool = false
+    @Published var isFloatingBelowMenuBar: Bool = false
+    @Published var isWhisperEdgeMode: Bool = false
     @Published var notchBaseHeight: CGFloat = 32
     @Published var activeTab: NotchTab = .recent
     @Published var selectedItemID: UUID?
@@ -329,11 +331,73 @@ struct NotchShelfView: View {
         NotchOutlineShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
     }
 
+    private var visualStyle: NotchVisualStyle {
+        store.settings.notchVisualStyle
+    }
+
     private var ambientGlowOpacity: Double {
-        if notchModel.isExpanded { return 0.20 }
-        if notchModel.capturePulseClip != nil { return 0.30 }
-        if notchModel.isHoveringPill { return 0.18 }
-        return 0.08
+        switch visualStyle {
+        case .minimal:
+            return 0.0
+        case .aurora:
+            if notchModel.isExpanded { return 0.30 }
+            if notchModel.capturePulseClip != nil { return 0.42 }
+            if notchModel.isHoveringPill { return 0.28 }
+            return 0.18
+        case .frostedGlass:
+            if notchModel.isExpanded { return 0.18 }
+            if notchModel.capturePulseClip != nil { return 0.26 }
+            return 0.10
+        case .obsidian:
+            if notchModel.isExpanded { return 0.20 }
+            if notchModel.capturePulseClip != nil { return 0.30 }
+            if notchModel.isHoveringPill { return 0.18 }
+            return 0.08
+        }
+    }
+
+    private var rimStrokeGradient: LinearGradient {
+        if notchModel.isDropTargeted {
+            return LinearGradient(
+                colors: [ambientAccent.opacity(0.95), ambientAccent.opacity(0.65), ambientAccent.opacity(0.95)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        switch visualStyle {
+        case .aurora:
+            return LinearGradient(
+                colors: [
+                    (Color(hex: "#818CF8") ?? .indigo).opacity(0.85),
+                    (Color(hex: "#C084FC") ?? .purple).opacity(0.75),
+                    (Color(hex: "#F472B6") ?? .pink).opacity(0.85)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        case .frostedGlass:
+            return LinearGradient(
+                colors: [Color.white.opacity(0.32), Color.white.opacity(0.18), Color.white.opacity(0.28)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .minimal:
+            return LinearGradient(
+                colors: [Color.white.opacity(0.12), Color.white.opacity(0.14)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .obsidian:
+            return LinearGradient(
+                colors: [
+                    Color.white.opacity(0.03),
+                    Color.white.opacity(notchModel.isExpanded ? 0.14 : (notchModel.isHoveringPill ? 0.24 : 0.14)),
+                    Color.white.opacity(notchModel.isExpanded ? 0.20 : 0.18)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
     }
 
     var body: some View {
@@ -392,79 +456,164 @@ struct NotchShelfView: View {
         }
     }
 
-    // MARK: - Unified Morphing Obsidian Shell
+    // MARK: - Unified Morphing Shell (4 Visual Styles + Whisper Edge + Floating Island)
 
     private var morphingNotchShell: some View {
-        ZStack(alignment: .top) {
-            // Obsidian glass base
-            notchShape
+        Group {
+            if notchModel.isWhisperEdgeMode && !notchModel.isExpanded && notchModel.capturePulseClip == nil {
+                whisperEdgeHandle
+            } else if notchModel.isFloatingBelowMenuBar {
+                floatingIslandShell
+            } else {
+                topAttachedNotchShell
+            }
+        }
+        .animation(.spring(response: 0.30, dampingFraction: 0.80), value: notchModel.showSearchField)
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: notchModel.isHoveringPill)
+        .animation(.spring(response: 0.32, dampingFraction: 0.78), value: notchModel.capturePulseClip?.id)
+        .animation(.easeInOut(duration: 0.22), value: notchModel.isDropTargeted)
+        .animation(.easeInOut(duration: 0.22), value: store.settings.notchVisualStyle)
+    }
+
+    /// Ultra-slim top-edge whisper trigger bar on external displays so menu bar icons are never blocked.
+    private var whisperEdgeHandle: some View {
+        let hovered = notchModel.isHoveringPill
+        let handleColor: Color = store.isQueueRecording
+            ? .red
+            : (visualStyle == .minimal ? .white.opacity(0.68) : ambientAccent)
+        return VStack(spacing: 0) {
+            Capsule()
                 .fill(
                     LinearGradient(
-                        colors: [
-                            Color(red: 0.025, green: 0.025, blue: 0.04),
-                            Color(red: 0.055, green: 0.06, blue: 0.085)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        colors: visualStyle == .aurora
+                            ? [Color(hex: "#818CF8") ?? .indigo, Color(hex: "#EC4899") ?? .pink]
+                            : [handleColor.opacity(hovered ? 0.95 : 0.65), handleColor.opacity(hovered ? 0.85 : 0.45)],
+                        startPoint: .leading,
+                        endPoint: .trailing
                     )
                 )
+                .frame(width: hovered ? 92 : 58, height: hovered ? 5 : 3.5)
+                .shadow(color: handleColor.opacity(hovered ? 0.65 : 0.35), radius: hovered ? 6 : 3, y: 1)
+                .padding(.top, 2)
+        }
+        .frame(width: 150, height: 14, alignment: .top)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            if store.settings.notchDoubleClickPastesLatest, let latest = store.clips.first {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                store.pasteClip(latest)
+            } else {
+                onExpandRequest()
+            }
+        }
+        .onTapGesture {
+            onExpandRequest()
+        }
+        .contextMenu {
+            collapsedContextMenuItems
+        }
+    }
 
-            // Dynamic top ambient glow reflecting active clip / drop / recording state
-            notchShape
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            ambientAccent.opacity(ambientGlowOpacity),
-                            ambientAccent.opacity(0.03),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.5, y: 0.0),
-                        startRadius: 14,
-                        endRadius: notchModel.isExpanded ? 330 : 128
-                    )
+    @ViewBuilder
+    private var shellBackgroundFill: some View {
+        switch visualStyle {
+        case .frostedGlass:
+            ZStack {
+                VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
+                Color.black.opacity(0.46)
+            }
+        case .minimal:
+            Color(red: 0.065, green: 0.068, blue: 0.08)
+        case .aurora:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.035, green: 0.03, blue: 0.075),
+                    Color(red: 0.075, green: 0.055, blue: 0.12)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .obsidian:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.025, green: 0.025, blue: 0.04),
+                    Color(red: 0.055, green: 0.06, blue: 0.085)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+
+    private var shellAmbientAura: some View {
+        ZStack {
+            if ambientGlowOpacity > 0 {
+                RadialGradient(
+                    colors: [
+                        ambientAccent.opacity(ambientGlowOpacity),
+                        ambientAccent.opacity(0.03),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.0),
+                    startRadius: 14,
+                    endRadius: notchModel.isExpanded ? 340 : 132
                 )
                 .animation(.easeInOut(duration: 0.35), value: ambientAccent)
+            }
+            if visualStyle == .aurora {
+                RadialGradient(
+                    colors: [
+                        (Color(hex: "#EC4899") ?? .pink).opacity(notchModel.isExpanded ? 0.16 : 0.14),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.88, y: 0.9),
+                    startRadius: 10,
+                    endRadius: notchModel.isExpanded ? 240 : 110
+                )
+            }
+        }
+    }
 
-            // Fine satin open-top glass rim (no horizontal hairline across top screen bezel)
+    private var shellInnerContent: some View {
+        ZStack(alignment: .top) {
+            if notchModel.isExpanded {
+                expandedShelfContent
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: -5)).animation(.easeOut(duration: 0.20).delay(0.05)),
+                            removal: .opacity.animation(.easeIn(duration: 0.11))
+                        )
+                    )
+            } else {
+                collapsedPillContent
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.10)),
+                            removal: .opacity.animation(.easeIn(duration: 0.09))
+                        )
+                    )
+            }
+        }
+        .frame(width: shellWidth, height: shellHeight, alignment: .top)
+    }
+
+    private var topAttachedNotchShell: some View {
+        ZStack(alignment: .top) {
+            shellBackgroundFill
+                .clipShape(notchShape)
+
+            shellAmbientAura
+                .clipShape(notchShape)
+
             notchOutlineShape
                 .stroke(
-                    LinearGradient(
-                        colors: notchModel.isDropTargeted
-                            ? [ambientAccent.opacity(0.95), ambientAccent.opacity(0.65), ambientAccent.opacity(0.95)]
-                            : [
-                                Color.white.opacity(0.03),
-                                Color.white.opacity(notchModel.isExpanded ? 0.14 : (notchModel.isHoveringPill ? 0.24 : 0.14)),
-                                Color.white.opacity(notchModel.isExpanded ? 0.20 : 0.18)
-                            ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: notchModel.isDropTargeted ? 2.4 : 1.2
+                    rimStrokeGradient,
+                    lineWidth: notchModel.isDropTargeted ? 2.4 : (visualStyle == .aurora ? 1.6 : 1.15)
                 )
                 .clipShape(notchShape)
 
-            // Content inside the morphing shell
-            ZStack(alignment: .top) {
-                if notchModel.isExpanded {
-                    expandedShelfContent
-                        .transition(
-                            .asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: -5)).animation(.easeOut(duration: 0.20).delay(0.05)),
-                                removal: .opacity.animation(.easeIn(duration: 0.11))
-                            )
-                        )
-                } else {
-                    collapsedPillContent
-                        .transition(
-                            .asymmetric(
-                                insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.10)),
-                                removal: .opacity.animation(.easeIn(duration: 0.09))
-                            )
-                        )
-                }
-            }
-            .frame(width: shellWidth, height: shellHeight, alignment: .top)
-            .clipShape(notchShape)
+            shellInnerContent
+                .clipShape(notchShape)
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
         .shadow(
@@ -473,14 +622,41 @@ struct NotchShelfView: View {
             y: notchModel.isExpanded ? 9 : 3
         )
         .shadow(
-            color: ambientAccent.opacity(notchModel.isExpanded ? 0.15 : (notchModel.capturePulseClip != nil ? 0.24 : 0)),
+            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.15 : (notchModel.capturePulseClip != nil ? 0.24 : 0)),
             radius: notchModel.isExpanded ? 14 : 9,
             y: 2
         )
-        .animation(.spring(response: 0.30, dampingFraction: 0.80), value: notchModel.showSearchField)
-        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: notchModel.isHoveringPill)
-        .animation(.spring(response: 0.32, dampingFraction: 0.78), value: notchModel.capturePulseClip?.id)
-        .animation(.easeInOut(duration: 0.22), value: notchModel.isDropTargeted)
+    }
+
+    private var floatingIslandShell: some View {
+        let islandShape = RoundedRectangle(cornerRadius: notchModel.isExpanded ? 24 : 16, style: .continuous)
+        return ZStack(alignment: .top) {
+            shellBackgroundFill
+                .clipShape(islandShape)
+
+            shellAmbientAura
+                .clipShape(islandShape)
+
+            islandShape
+                .strokeBorder(
+                    rimStrokeGradient,
+                    lineWidth: notchModel.isDropTargeted ? 2.4 : (visualStyle == .aurora ? 1.6 : 1.1)
+                )
+
+            shellInnerContent
+                .clipShape(islandShape)
+        }
+        .frame(width: shellWidth, height: shellHeight, alignment: .top)
+        .shadow(
+            color: Color.black.opacity(notchModel.isExpanded ? 0.52 : 0.36),
+            radius: notchModel.isExpanded ? 20 : 10,
+            y: notchModel.isExpanded ? 10 : 4
+        )
+        .shadow(
+            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.14 : 0.08),
+            radius: 12,
+            y: 2
+        )
     }
 
     // MARK: - Collapsed Notch Pill (Symmetrical Ears Around Hardware Notch)
@@ -563,21 +739,57 @@ struct NotchShelfView: View {
         .padding(.horizontal, notchModel.hasHardwareNotch ? 18 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            if store.settings.notchDoubleClickPastesLatest {
+                let target = notchModel.capturePulseClip ?? store.clips.first
+                if let target {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    store.pasteClip(target)
+                    return
+                }
+            }
+            onExpandRequest()
+        }
         .onTapGesture {
             onExpandRequest()
         }
         .contextMenu {
-            Button(store.t(.notchTimelineButton)) { onOpenTimeline() }
-            Divider()
-            Button(store.t(store.isQueueRecording ? .queueStopRecording : .queueStartRecording)) {
-                store.toggleQueueRecording()
+            collapsedContextMenuItems
+        }
+    }
+
+    @ViewBuilder
+    private var collapsedContextMenuItems: some View {
+        if let latest = store.clips.first {
+            Button(store.t(.notchPasteLatestAction)) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                store.pasteClip(latest)
             }
-            Button(store.t(.eyedropperTooltip)) { store.pickColorFromScreen() }
-            Button(store.t(.takeScreenshotTooltip)) { store.captureInteractiveScreenshot() }
             Divider()
-            Button(store.t(store.isPaused ? .resumeCaptureTooltip : .pauseCaptureTooltip)) {
-                store.togglePause()
+        }
+        Button(store.t(.notchTimelineButton)) { onOpenTimeline() }
+        Menu(store.t(.notchSwitchStyleMenu)) {
+            ForEach(NotchVisualStyle.allCases) { style in
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    store.settings.notchVisualStyle = style
+                } label: {
+                    Label(
+                        store.t(style.l10nKey),
+                        systemImage: store.settings.notchVisualStyle == style ? "checkmark" : style.systemImage
+                    )
+                }
             }
+        }
+        Divider()
+        Button(store.t(store.isQueueRecording ? .queueStopRecording : .queueStartRecording)) {
+            store.toggleQueueRecording()
+        }
+        Button(store.t(.eyedropperTooltip)) { store.pickColorFromScreen() }
+        Button(store.t(.takeScreenshotTooltip)) { store.captureInteractiveScreenshot() }
+        Divider()
+        Button(store.t(store.isPaused ? .resumeCaptureTooltip : .pauseCaptureTooltip)) {
+            store.togglePause()
         }
     }
 
@@ -1015,6 +1227,13 @@ struct NotchShelfView: View {
                                     }
                                 },
                                 onTap: {
+                                    if NSEvent.modifierFlags.contains(.option) {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                                            store.toggleInPasteQueue(item)
+                                        }
+                                        return
+                                    }
                                     notchModel.selectedItemID = item.id
                                     notchModel.triggerPastedFeedback(for: item.id)
                                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)

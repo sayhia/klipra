@@ -93,6 +93,7 @@ final class NotchShelfController: NSObject {
     private var lastDiscreteScrollAt: Date = .distantPast
     private var suppressFocusRestoreOnNextCollapse: Bool = false
     private var lastKnownTopClipID: UUID?
+    private var collapsedPeekIndex: Int = 0
     private var cancellables: Set<AnyCancellable> = []
 
     init(store: ClipboardStore, onOpenTimeline: @escaping () -> Void) {
@@ -164,6 +165,21 @@ final class NotchShelfController: NSObject {
                 self.updatePanelFrame(
                     expanded: self.notchModel.isExpanded,
                     pulsing: self.notchModel.capturePulseClip != nil
+                )
+            }
+            .store(in: &cancellables)
+
+        // React instantaneously when user switches external display mode or visual style in Settings
+        store.$settings
+            .map { ($0.notchExternalDisplayMode, $0.notchVisualStyle, $0.notchTriggerMode) }
+            .removeDuplicates { $0 == $1 }
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.panel?.isVisible == true else { return }
+                self.updatePanelFrame(
+                    expanded: self.notchModel.isExpanded,
+                    pulsing: self.notchModel.capturePulseClip != nil,
+                    followCursorScreen: false
                 )
             }
             .store(in: &cancellables)
@@ -386,6 +402,12 @@ final class NotchShelfController: NSObject {
     }
 
     private func targetScreen(followCursor: Bool) -> NSScreen? {
+        if store.settings.notchExternalDisplayMode == .builtInOnly {
+            if let notchScreen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
+                return notchScreen
+            }
+            return NSScreen.main ?? NSScreen.screens.first
+        }
         if followCursor {
             let loc = NSEvent.mouseLocation
             if let cursorScreen = NSScreen.screens.first(where: { $0.frame.contains(loc) }) {
@@ -405,9 +427,19 @@ final class NotchShelfController: NSObject {
 
         let safeTop = screen.safeAreaInsets.top
         let hasNotch = safeTop > 0
+        let externalMode = store.settings.notchExternalDisplayMode
+        let isFloatingBelowMenuBar = !hasNotch && externalMode == .belowMenuBar
+        let isWhisperEdge = !hasNotch && !expanded && !pulsing && externalMode == .autoHideEdge
+
         let baseHeight: CGFloat = hasNotch ? max(32, min(safeTop, 40)) : 32
         if notchModel.hasHardwareNotch != hasNotch {
             notchModel.hasHardwareNotch = hasNotch
+        }
+        if notchModel.isFloatingBelowMenuBar != isFloatingBelowMenuBar {
+            notchModel.isFloatingBelowMenuBar = isFloatingBelowMenuBar
+        }
+        if notchModel.isWhisperEdgeMode != isWhisperEdge {
+            notchModel.isWhisperEdgeMode = isWhisperEdge
         }
         if abs(notchModel.notchBaseHeight - baseHeight) > 0.5 {
             notchModel.notchBaseHeight = baseHeight
@@ -425,14 +457,28 @@ final class NotchShelfController: NSObject {
             width = hasNotch ? 432 : 380
             height = max(66, collapsedHeight)
             interactiveTopHeight = max(42, baseHeight + 8)
+        } else if isWhisperEdge {
+            // Ultra-slim top-bezel whisper trigger: NEVER occludes or intercepts menu bar icons below!
+            width = 160
+            height = 24
+            interactiveTopHeight = 9
         } else {
             width = hasNotch ? 376 : 268
             height = collapsedHeight
             interactiveTopHeight = baseHeight + 8
         }
 
+        // Below-menu-bar mode sits cleanly beneath visibleFrame.maxY so menu bar icons are 100% untouched
         let x = screenFrame.midX - width / 2
-        let y = screenFrame.maxY - height
+        let y: CGFloat
+        if isFloatingBelowMenuBar {
+            y = screen.visibleFrame.maxY - height - 6
+            panel.level = .floating
+        } else {
+            y = screenFrame.maxY - height
+            panel.level = .statusBar
+        }
+
         let targetFrame = NSRect(x: x, y: y, width: width, height: height)
         if panel.frame != targetFrame {
             panel.setFrame(targetFrame, display: true)
@@ -670,10 +716,22 @@ final class NotchShelfController: NSObject {
     }
 
     private func handleScrollWheelEvent(_ event: NSEvent) -> Bool {
-        // Gentle pull-down gesture on collapsed pill expands the shelf immediately
+        // On collapsed pill: pull down expands; gentle sideways scroll peeks recent clips in the Dynamic Island!
         if !notchModel.isExpanded {
             if event.scrollingDeltaY < -3.5 {
                 expandAnimated()
+                return true
+            }
+            if abs(event.scrollingDeltaX) > max(3.5, abs(event.scrollingDeltaY)), !store.clips.isEmpty {
+                let now = Date()
+                guard now.timeIntervalSince(lastDiscreteScrollAt) >= 0.16 else { return true }
+                lastDiscreteScrollAt = now
+                let step = event.scrollingDeltaX < 0 ? 1 : -1
+                let count = min(store.clips.count, 10)
+                collapsedPeekIndex = (collapsedPeekIndex + step + count) % count
+                let peekClip = store.clips[collapsedPeekIndex]
+                performHaptic(.alignment)
+                triggerCapturePulse(for: peekClip)
                 return true
             }
             return false
@@ -760,23 +818,38 @@ final class NotchShelfController: NSObject {
     private func currentHotZoneRect(on screen: NSScreen) -> NSRect {
         let frame = screen.frame
         let safeTop = screen.safeAreaInsets.top
-        let baseH: CGFloat = safeTop > 0 ? max(32, min(safeTop, 40)) : 32
+        let hasNotch = safeTop > 0
+        let externalMode = store.settings.notchExternalDisplayMode
+        let isFloatingBelowMenuBar = !hasNotch && externalMode == .belowMenuBar
+        let isWhisperEdge = !hasNotch && !notchModel.isExpanded && notchModel.capturePulseClip == nil && externalMode == .autoHideEdge
+        let baseH: CGFloat = hasNotch ? max(32, min(safeTop, 40)) : 32
+        let anchorMaxY: CGFloat = isFloatingBelowMenuBar ? (screen.visibleFrame.maxY - 4) : frame.maxY
 
         if notchModel.isExpanded {
             let width: CGFloat = 804
-            let expandedH: CGFloat = (notchModel.hasHardwareNotch ? 222 : 218) + (notchModel.showSearchField ? 38 : 0) + 14
+            let expandedH: CGFloat = (hasNotch ? 222 : 218) + (notchModel.showSearchField ? 38 : 0) + 14
             return NSRect(
                 x: frame.midX - width / 2,
-                y: frame.maxY - expandedH,
+                y: anchorMaxY - expandedH,
                 width: width,
                 height: expandedH + 8
             )
+        } else if isWhisperEdge {
+            // Only the topmost 10pt screen bezel triggers on external monitors -> zero accidental menu bar collisions!
+            let width: CGFloat = 148
+            let edgeH: CGFloat = 10
+            return NSRect(
+                x: frame.midX - width / 2,
+                y: frame.maxY - edgeH,
+                width: width,
+                height: edgeH + 6
+            )
         } else {
-            let width: CGFloat = notchModel.capturePulseClip != nil ? 392 : 326
+            let width: CGFloat = notchModel.capturePulseClip != nil ? 392 : (hasNotch ? 326 : 220)
             let collapsedH: CGFloat = baseH + 10
             return NSRect(
                 x: frame.midX - width / 2,
-                y: frame.maxY - collapsedH,
+                y: anchorMaxY - collapsedH,
                 width: width,
                 height: collapsedH + 8
             )
@@ -787,6 +860,14 @@ final class NotchShelfController: NSObject {
         guard let panel, panel.isVisible else { return false }
         let mouseLoc = NSEvent.mouseLocation
         if !notchModel.isExpanded {
+            let externalMode = store.settings.notchExternalDisplayMode
+            if externalMode == .builtInOnly,
+               let notchScreen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
+                if panel.screen !== notchScreen {
+                    updatePanelFrame(expanded: false, pulsing: notchModel.capturePulseClip != nil, followCursorScreen: false)
+                }
+                return currentHotZoneRect(on: notchScreen).contains(mouseLoc)
+            }
             // Multi-monitor awareness: if the cursor enters the top-center notch zone of another screen,
             // smoothly reposition the collapsed shelf to that screen automatically.
             if let matchedScreen = NSScreen.screens.first(where: { currentHotZoneRect(on: $0).contains(mouseLoc) }) {
@@ -826,7 +907,8 @@ final class NotchShelfController: NSObject {
             return
         }
 
-        guard store.settings.notchHoverToOpen else {
+        guard let hoverDelay = store.settings.notchTriggerMode.hoverDelaySeconds,
+              store.settings.notchHoverToOpen else {
             lastCursorInsideHotZone = inside
             return
         }
@@ -855,7 +937,7 @@ final class NotchShelfController: NSObject {
                     self.expandAnimated()
                 }
                 hoverWorkItem = expandWork
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: expandWork)
+                DispatchQueue.main.asyncAfter(deadline: .now() + hoverDelay, execute: expandWork)
             }
         } else {
             // Left collapsed hot zone before delay fired -> cancel pending expand

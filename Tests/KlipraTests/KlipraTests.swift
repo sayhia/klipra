@@ -1049,4 +1049,30 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(pruned, 2, "Must remove both the ghost ID and duplicate ID")
         XCTAssertEqual(store.pasteQueueIDs, [clip.id])
     }
+
+    func testNotchVisualStylesExternalDisplayAndTriggerSettingsBackwardsCompat() throws {
+        // Legacy settings JSON missing Notch style, external display mode, and trigger mode
+        let legacyJSON = #"{"notchShelfEnabled":true,"notchHoverToOpen":false}"#
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.notchVisualStyle, .obsidian)
+        XCTAssertEqual(decoded.notchExternalDisplayMode, .autoHideEdge)
+        XCTAssertEqual(decoded.notchTriggerMode, .clickOnly)
+        XCTAssertTrue(decoded.notchDoubleClickPastesLatest)
+
+        // Round-trip all new Notch customization fields
+        var custom = AppSettings()
+        custom.notchVisualStyle = .aurora
+        custom.notchExternalDisplayMode = .belowMenuBar
+        custom.notchTriggerMode = .hoverInstant
+        custom.notchDoubleClickPastesLatest = false
+        let encoded = try JSONEncoder().encode(custom)
+        let roundTrip = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        XCTAssertEqual(roundTrip.notchVisualStyle, .aurora)
+        XCTAssertEqual(roundTrip.notchExternalDisplayMode, .belowMenuBar)
+        XCTAssertEqual(roundTrip.notchTriggerMode, .hoverInstant)
+        XCTAssertEqual(roundTrip.notchDoubleClickPastesLatest, false)
+        XCTAssertEqual(NotchVisualStyle.allCases.count, 4)
+        XCTAssertEqual(NotchExternalDisplayMode.allCases.count, 4)
+        XCTAssertEqual(NotchTriggerMode.allCases.count, 3)
+    }
 }

@@ -467,6 +467,75 @@ enum CardDensity: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
+    case obsidian
+    case frostedGlass
+    case aurora
+    case minimal
+
+    var id: String { rawValue }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .obsidian: return .notchStyleObsidian
+        case .frostedGlass: return .notchStyleFrosted
+        case .aurora: return .notchStyleAurora
+        case .minimal: return .notchStyleMinimal
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .obsidian: return "moon.fill"
+        case .frostedGlass: return "sparkles.rectangle.stack"
+        case .aurora: return "wand.and.stars"
+        case .minimal: return "circle.lefthalf.filled"
+        }
+    }
+}
+
+enum NotchExternalDisplayMode: String, Codable, CaseIterable, Identifiable {
+    case autoHideEdge
+    case belowMenuBar
+    case builtInOnly
+    case topEdgePill
+
+    var id: String { rawValue }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .autoHideEdge: return .notchExternalAutoHide
+        case .belowMenuBar: return .notchExternalBelowMenuBar
+        case .builtInOnly: return .notchExternalBuiltInOnly
+        case .topEdgePill: return .notchExternalTopEdge
+        }
+    }
+}
+
+enum NotchTriggerMode: String, Codable, CaseIterable, Identifiable {
+    case hoverAndClick
+    case hoverInstant
+    case clickOnly
+
+    var id: String { rawValue }
+
+    var hoverDelaySeconds: TimeInterval? {
+        switch self {
+        case .hoverAndClick: return 0.12
+        case .hoverInstant: return 0.045
+        case .clickOnly: return nil
+        }
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .hoverAndClick: return .notchTriggerHoverClick
+        case .hoverInstant: return .notchTriggerHoverFast
+        case .clickOnly: return .notchTriggerClickOnly
+        }
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var language: AppLanguage = .system
     var appearance: AppAppearance = .system
@@ -478,6 +547,10 @@ struct AppSettings: Codable, Equatable {
     var pasteAsPlainTextByDefault: Bool = false
     var notchShelfEnabled: Bool = true
     var notchHoverToOpen: Bool = true
+    var notchVisualStyle: NotchVisualStyle = .obsidian
+    var notchExternalDisplayMode: NotchExternalDisplayMode = .autoHideEdge
+    var notchTriggerMode: NotchTriggerMode = .hoverAndClick
+    var notchDoubleClickPastesLatest: Bool = true
     var autoOCREnabled: Bool = true
     var watchScreenshotsFolder: Bool = true
     var ignoreConcealedContent: Bool = true
@@ -511,6 +584,14 @@ struct AppSettings: Codable, Equatable {
         pasteAsPlainTextByDefault = try container.decodeIfPresent(Bool.self, forKey: .pasteAsPlainTextByDefault) ?? defaults.pasteAsPlainTextByDefault
         notchShelfEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchShelfEnabled) ?? defaults.notchShelfEnabled
         notchHoverToOpen = try container.decodeIfPresent(Bool.self, forKey: .notchHoverToOpen) ?? defaults.notchHoverToOpen
+        notchVisualStyle = try container.decodeIfPresent(NotchVisualStyle.self, forKey: .notchVisualStyle) ?? defaults.notchVisualStyle
+        notchExternalDisplayMode = try container.decodeIfPresent(NotchExternalDisplayMode.self, forKey: .notchExternalDisplayMode) ?? defaults.notchExternalDisplayMode
+        if let decodedTrigger = try container.decodeIfPresent(NotchTriggerMode.self, forKey: .notchTriggerMode) {
+            notchTriggerMode = decodedTrigger
+        } else {
+            notchTriggerMode = notchHoverToOpen ? .hoverAndClick : .clickOnly
+        }
+        notchDoubleClickPastesLatest = try container.decodeIfPresent(Bool.self, forKey: .notchDoubleClickPastesLatest) ?? defaults.notchDoubleClickPastesLatest
         autoOCREnabled = try container.decodeIfPresent(Bool.self, forKey: .autoOCREnabled) ?? defaults.autoOCREnabled
         watchScreenshotsFolder = try container.decodeIfPresent(Bool.self, forKey: .watchScreenshotsFolder) ?? defaults.watchScreenshotsFolder
         ignoreConcealedContent = try container.decodeIfPresent(Bool.self, forKey: .ignoreConcealedContent) ?? defaults.ignoreConcealedContent
