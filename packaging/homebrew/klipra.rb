@@ -10,7 +10,7 @@ cask "klipra" do
   desc "Native local-first macOS visual clipboard, Dynamic Island Notch Shelf & FIFO paste queue"
   homepage "https://github.com/sayhia/klipra"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Klipra.app"
 
