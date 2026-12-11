@@ -9,7 +9,7 @@
 <p><strong>Clipboard, distilled for macOS.</strong></p>
 
 <p>
-  <sub>A quiet, native SwiftUI clipboard timeline, Dynamic Island Notch Shelf, and direct <code>⌘V</code> paste queue.</sub>
+  <sub>A quiet, native SwiftUI clipboard timeline, multi-mode Dynamic Island Notch Shelf, and direct <code>⌘V</code> paste queue.</sub>
 </p>
 
 <br/>
@@ -19,9 +19,9 @@
 </p>
 
 <p>
-  <a href="https://github.com/sayhia/klipra/releases"><img src="https://img.shields.io/badge/Download-macOS%2014%2B-111827?style=for-the-badge" alt="Download macOS 14+"/></a>
+  <a href="https://github.com/sayhia/klipra/releases/latest"><img src="https://img.shields.io/github/v/release/sayhia/klipra?style=for-the-badge&label=Release&color=111827" alt="Latest Release"/></a>
   <a href="https://github.com/sayhia/klipra/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sayhia/klipra/ci.yml?branch=main&style=for-the-badge&label=CI&color=4F46E5" alt="CI Status"/></a>
-  <img src="https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-Native-6366F1?style=for-the-badge" alt="Apple Silicon and Intel"/>
+  <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20%7C%20Intel-6366F1?style=for-the-badge" alt="macOS 14+ Apple Silicon and Intel"/>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-0F172A?style=for-the-badge" alt="Apache-2.0 License"/></a>
 </p>
 
@@ -37,18 +37,23 @@
 
 ### I. Glance
 
-- **Dynamic Island Notch Shelf** — A single-shell obsidian silhouette that hugs your MacBook notch, pulses softly on capture, previews real image thumbnails, accepts drag-and-drop staging, and pastes slots `⌘1…9` in a single keystroke.
-- **Visual Timeline** — A frosted bottom drawer with ambient color glow, adaptive card density, and structured search (`"exact phrase"`, `-exclude`, `type:`, `app:`, `is:today`, `has:ocr`, `#tag`).
+- **Dynamic Island Notch Shelf** — Three distinct form factors that adapt seamlessly to MacBook notches and external displays:
+  - **Split Inspector** — Raycast-style dual-pane index with live high-fidelity preview.
+  - **Filmstrip Tray** — Drag-and-stash dock paired with a horizontal visual media strip.
+  - **Wing Tabs** — Ultra-slim, zero-occlusion strip with tactile crown-detent scrolling.
+  - **Drag-to-Wake Drop Drawer** — Drag files, images, or text toward the top edge to instantly *Stash*, *Add to Queue*, or *Extract OCR*, or hit `⌘1…9` to paste in a single keystroke.
+- **Visual Timeline & Menu Bar Popover** — A frosted bottom drawer with ambient color glow, adaptive card density, structured search (`"exact phrase"`, `-exclude`, `type:`, `app:`, `is:today`, `has:ocr`, `#tag`), and an adaptive quick-access menu bar popover.
 
 ### II. Flow
 
-- **Direct `⌘V` Paste Queue** — Record copies or `⌥Click` cards to queue them, then press your normal `⌘V` anywhere to paste `#1 → #2 → #3` sequentially — complete with live progress, pause, skip, reverse, and auto-`Tab` / `Enter`.
-- **Quick Look Studio** — Press `Space` for a centered preview with image zoom, rotate/flip/grayscale/1×/JPG copy, dominant palette extraction, QR Studio, Base64 Data URI, OKLCH / CMYK / WCAG color inspector, Cron / JWT / Math / cURL intelligence, and **24 instant text transforms**.
+- **Direct `⌘V` Paste Queue** — Toggle anytime with `⌃⌘E`, record copies or `⌥Click` / drop items to queue them, then press your normal `⌘V` anywhere to paste `#1 → #2 → #3` sequentially — complete with live progress, pause, skip, reverse, and auto-`Tab` / `Enter`.
+- **Unified Quick Look Studio** — Press `Space` from the Timeline or Notch Shelf for a centered preview studio: image zoom, rotate/flip/grayscale/1×/JPG copy, dominant palette extraction, QR Studio, Base64 Data URI, OKLCH / CMYK / WCAG color inspector, Cron / JWT / Math / cURL intelligence, and **24 instant text transforms**.
+- **Fully Customizable Shortcuts** — Record your own keybindings for all **5 global hotkeys** and **11 in-app shortcuts** in Settings, with live conflict detection and one-click reset.
 
 ### III. Trust
 
-- **On-Device Intelligence** — Native Apple Vision OCR (EN / 简中 / 繁中 / 日本語) and screen eyedropper (`NSColorSampler`) run entirely on your Mac.
-- **Private & Resilient** — Zero telemetry, concealed password-manager filtering, automatic secret masking (API keys, JWTs, PEM keys, DB URIs), and rotating `.bak` crash recovery in `~/Library/Application Support/Klipra`.
+- **On-Device Intelligence** — Native Apple Vision OCR (EN / 简中 / 繁中 / 日本語), automatic macOS screenshot folder capture, and screen eyedropper (`NSColorSampler`) run 100% locally.
+- **Private, Resilient & Self-Updating** — Zero telemetry, concealed password-manager filtering, automatic secret masking (API keys, JWTs, PEM keys, DB URIs), rotating `.bak` crash recovery in `~/Library/Application Support/Klipra`, and built-in GitHub Releases auto-updates.
 
 ---
 
@@ -57,12 +62,16 @@
 ### Homebrew *(Recommended)*
 
 ```bash
+# Install
 brew install --cask sayhia/tap/klipra
+
+# Upgrade
+brew update && brew upgrade --cask sayhia/tap/klipra
 ```
 
 ### Direct Download
 
-Or download the native package for your Mac from [**GitHub Releases**](https://github.com/sayhia/klipra/releases):
+Or download the native package for your Mac from [**GitHub Releases**](https://github.com/sayhia/klipra/releases/latest):
 
 | Mac Architecture | Installer | Archive |
 | :--- | :--- | :--- |
@@ -87,11 +96,12 @@ xattr -cr /Applications/Klipra.app && open /Applications/Klipra.app
 | | | | |
 | :--- | :---: | :--- | :---: |
 | Toggle Timeline | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>V</kbd> | Toggle Notch Shelf | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>N</kbd> |
+| Toggle Paste Queue | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>E</kbd> | Paste Next in Queue | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>P</kbd> |
 | Paste / Plain Text | <kbd>↩</kbd> / <kbd>⇧</kbd> <kbd>↩</kbd> | Copy Only / Plain | <kbd>⌘</kbd> <kbd>C</kbd> / <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>C</kbd> |
 | Quick Look / Save | <kbd>Space</kbd> / <kbd>⌘</kbd> <kbd>S</kbd> | Instant Slot Paste | <kbd>⌘</kbd> <kbd>1</kbd> … <kbd>9</kbd> |
-| Toggle Queue / Pin | <kbd>⌘</kbd> <kbd>E</kbd> / <kbd>⌘</kbd> <kbd>P</kbd> | Sort / Reset Filters | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>S</kbd> / <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>R</kbd> |
+| Enqueue / Pin Clip | <kbd>⌘</kbd> <kbd>E</kbd> / <kbd>⌘</kbd> <kbd>P</kbd> | Switch Notch Mode | <kbd>⌘</kbd> <kbd>M</kbd> |
 
-> Press <kbd>⌘</kbd> <kbd>/</kbd> inside Klipra anytime for the full interactive cheat sheet.
+> Every shortcut above can be customized in **Settings → Shortcuts**. Press <kbd>⌘</kbd> <kbd>/</kbd> inside Klipra anytime for the live cheat sheet.
 
 ---
 
@@ -100,17 +110,20 @@ xattr -cr /Applications/Klipra.app && open /Applications/Klipra.app
 Requires **macOS 14+** and **Xcode 16+ / Swift 6**.
 
 ```bash
-# Run all 34 unit & performance tests
+# Run all 63 unit & performance tests
 swift test
 
 # Build & launch local .app bundle
 ./scripts/build_app.sh && open build/Klipra.app
 
 # Package per-platform arm64 & x86_64 DMG + ZIP + SHA256 + Homebrew Cask
-APP_VERSION=1.0.0 TARGET_ARCH=all ./scripts/package_release.sh
+APP_VERSION=2.2.0 TARGET_ARCH=all ./scripts/package_release.sh
+
+# Sync Homebrew Tap cask from a published GitHub Release
+./scripts/sync_homebrew_tap.sh v2.2.0
 ```
 
-Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) automatically tests, packages both `arm64` and `x86_64` installers, and publishes a GitHub Release via [release.yml](.github/workflows/release.yml).
+Pushing a version tag (`git tag v2.2.0 && git push origin v2.2.0`) automatically tests, packages both `arm64` and `x86_64` installers, and publishes a GitHub Release via [release.yml](.github/workflows/release.yml).
 
 ---
 
