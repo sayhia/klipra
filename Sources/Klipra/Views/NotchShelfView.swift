@@ -164,12 +164,39 @@ private struct NotchTactileButtonStyle: ButtonStyle {
     }
 }
 
+enum NotchDropAction: String, CaseIterable, Identifiable {
+    case stash
+    case queue
+    case ocr
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .stash: return "tray.and.arrow.down"
+        case .queue: return "list.number"
+        case .ocr: return "text.viewfinder"
+        }
+    }
+
+    var l10nKey: L10nKey {
+        switch self {
+        case .stash: return .notchDropStash
+        case .queue: return .notchDropQueue
+        case .ocr: return .notchDropOCR
+        }
+    }
+}
+
 // MARK: - Notch Shelf ViewModel
 
 @MainActor
 final class NotchShelfModel: ObservableObject {
     @Published var isExpanded: Bool = false
     @Published var isHoveringPill: Bool = false
+    @Published var isMagneticNear: Bool = false
+    @Published var isDragWakeActive: Bool = false
+    @Published var activeDropSlot: NotchDropAction? = nil
     @Published var isPinnedOpen: Bool = false
     @Published var isDropTargeted: Bool = false
     @Published var dropSucceeded: Bool = false
@@ -178,9 +205,10 @@ final class NotchShelfModel: ObservableObject {
     @Published var isFloatingBelowMenuBar: Bool = false
     @Published var isWhisperEdgeMode: Bool = false
     @Published var notchBaseHeight: CGFloat = 32
-    @Published var expandedShellWidth: CGFloat = 788
+    @Published var expandedShellWidth: CGFloat = 680
     @Published var activeTab: NotchTab = .recent
     @Published var selectedItemID: UUID?
+    @Published var selectionScrollTick: Int = 0
     @Published var searchQuery: String = ""
     @Published var quickTypeFilter: ClipType?
     @Published var showSearchField: Bool = false
@@ -263,6 +291,13 @@ final class NotchShelfModel: ObservableObject {
         selectedItemID = list.first?.id
     }
 
+    func selectAndScroll(to id: UUID?) {
+        selectedItemID = id
+        if id != nil {
+            selectionScrollTick += 1
+        }
+    }
+
     func moveSelection(by delta: Int, in store: ClipboardStore) {
         let list = items(from: store)
         guard !list.isEmpty else {
@@ -275,6 +310,7 @@ final class NotchShelfModel: ObservableObject {
         } else {
             selectedItemID = list.first?.id
         }
+        selectionScrollTick += 1
     }
 
     func selectedItem(in store: ClipboardStore) -> ClipItem? {
@@ -518,15 +554,20 @@ struct NotchShelfView: View {
                 ? max(448, notchModel.hardwareNotchWidth + 244)
                 : 376
         }
+        let magneticExtraW: CGFloat = notchModel.isHoveringPill ? 16 : (notchModel.isMagneticNear ? 10 : 0)
         if notchModel.hasHardwareNotch {
             let base = max(312, notchModel.hardwareNotchWidth + 136)
-            return notchModel.isHoveringPill ? base + 16 : base
+            return base + magneticExtraW
         }
-        return notchModel.isHoveringPill ? 220 : 204
+        return 204 + magneticExtraW
     }
 
     private var shellHeight: CGFloat {
         if notchModel.isExpanded {
+            if (notchModel.isDragWakeActive || notchModel.isDropTargeted) && shelfMode == .wingTabs {
+                let baseH = notchModel.hasHardwareNotch ? (notchModel.notchBaseHeight + 58) : shelfMode.baseExpandedHeight
+                return max(baseH, notchModel.notchBaseHeight + 96)
+            }
             let queueExtra: CGFloat = hasInlineQueueBar ? 32 : 0
             let notchHeightDelta = NotchGeometryEngine.expandedNotchHeightDelta(
                 hasHardwareNotch: notchModel.hasHardwareNotch,
@@ -542,15 +583,17 @@ struct NotchShelfView: View {
                 return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
             case .commandList:
                 return shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
-            case .bentoGrid:
-                let searchExtra: CGFloat = notchModel.showSearchField ? 36 : 0
-                return shelfMode.baseExpandedHeight + notchHeightDelta + searchExtra + queueExtra
+            case .wingTabs:
+                let baseH = notchModel.hasHardwareNotch ? (notchModel.notchBaseHeight + 58) : shelfMode.baseExpandedHeight
+                let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
+                return baseH + searchExtra + queueExtra
             }
         }
         if notchModel.capturePulseClip != nil {
             return max(38, notchModel.notchBaseHeight + 4)
         }
-        return notchModel.isHoveringPill ? notchModel.notchBaseHeight + 3 : notchModel.notchBaseHeight
+        let magneticExtraH: CGFloat = notchModel.isHoveringPill ? 3.5 : (notchModel.isMagneticNear ? 2.5 : 0)
+        return notchModel.notchBaseHeight + magneticExtraH
     }
 
     private var effectiveTileWidth: CGFloat {
@@ -562,11 +605,13 @@ struct NotchShelfView: View {
     }
 
     private var topEarRadius: CGFloat {
-        notchModel.isExpanded ? 15 : 10
+        if !notchModel.isExpanded { return 10 }
+        return shelfMode == .wingTabs && !notchModel.showSearchField && !notchModel.isDragWakeActive ? 12 : 15
     }
 
     private var bottomCornerRadius: CGFloat {
-        notchModel.isExpanded ? 26 : 15
+        if !notchModel.isExpanded { return 15 }
+        return shelfMode == .wingTabs && !notchModel.showSearchField && !notchModel.isDragWakeActive ? 18 : 26
     }
 
     private var ambientAccent: Color {
@@ -799,6 +844,8 @@ struct NotchShelfView: View {
         .animation(motionAnim, value: notchModel.showStyleDrawer)
         .animation(motionAnim, value: notchModel.showInlineInspector)
         .animation(motionAnim, value: notchModel.isHoveringPill)
+        .animation(motionAnim, value: notchModel.isMagneticNear)
+        .animation(motionAnim, value: notchModel.isDragWakeActive)
         .animation(motionAnim, value: notchModel.capturePulseClip?.id)
         .animation(.easeInOut(duration: 0.20), value: notchModel.isDropTargeted)
         .animation(.easeInOut(duration: 0.22), value: store.settings.notchVisualStyle)
@@ -857,8 +904,8 @@ struct NotchShelfView: View {
                     }
                     .shadow(color: handleColor.opacity(0.45), radius: 3, y: 1)
                 } else {
-                    let idleW: CGFloat = whisperStyle == .minimalLine ? 46 : 62
-                    let idleH: CGFloat = whisperStyle == .minimalLine ? 2.2 : 3.5
+                    let idleW: CGFloat = whisperStyle == .minimalLine ? 46 : (notchModel.isMagneticNear ? 84 : 62)
+                    let idleH: CGFloat = whisperStyle == .minimalLine ? (notchModel.isMagneticNear ? 3.2 : 2.2) : (notchModel.isMagneticNear ? 4.5 : 3.5)
                     Capsule()
                         .fill(LinearGradient(colors: barColors, startPoint: .leading, endPoint: .trailing))
                         .opacity(!hovered && whisperStyle == .minimalLine ? 0.55 : 1.0)
@@ -1130,21 +1177,36 @@ struct NotchShelfView: View {
         }
     }
 
+    private var notchEarHorizontalInset: CGFloat {
+        notchModel.isFloatingBelowMenuBar ? 0 : topEarRadius
+    }
+
     private var shellInnerContent: some View {
-        ZStack(alignment: .top) {
+        let isLinear = store.settings.notchAnimationStyle.isCrispLinear
+        let focalBlur: CGFloat = (reduceMotion || isLinear || cardsRevealed) ? 0 : 3.5
+
+        return ZStack(alignment: .top) {
             if notchModel.isExpanded {
                 expandedShelfContent
+                    .padding(.horizontal, notchEarHorizontalInset)
+                    .blur(radius: focalBlur)
+                    .animation(reduceMotion ? nil : .easeOut(duration: isLinear ? 0.14 : 0.20), value: cardsRevealed)
                     .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: -5)).animation(.easeOut(duration: 0.20).delay(0.05)),
-                            removal: .opacity.animation(.easeIn(duration: 0.11))
-                        )
+                        isLinear || reduceMotion
+                            ? .asymmetric(
+                                insertion: .opacity.combined(with: .offset(y: reduceMotion ? 0 : -4)).animation(.easeOut(duration: 0.14)),
+                                removal: .opacity.animation(.easeIn(duration: 0.10))
+                            )
+                            : .asymmetric(
+                                insertion: .opacity.animation(.easeOut(duration: 0.20).delay(0.03)),
+                                removal: .opacity.animation(.easeIn(duration: 0.11))
+                            )
                     )
             } else {
                 collapsedPillContent
                     .transition(
                         .asymmetric(
-                            insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.10)),
+                            insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.08)),
                             removal: .opacity.animation(.easeIn(duration: 0.09))
                         )
                     )
@@ -1386,7 +1448,7 @@ struct NotchShelfView: View {
                 }
             }
         }
-        .padding(.horizontal, notchModel.hasHardwareNotch ? 18 : 16)
+        .padding(.horizontal, notchModel.hasHardwareNotch ? 22 : 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .modifier(NotchCollapsedTapModifier(
@@ -1544,27 +1606,28 @@ struct NotchShelfView: View {
 
     private var expandedShelfContent: some View {
         let modeTransition: AnyTransition = .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.975, anchor: .top)),
+            insertion: .opacity,
             removal: .opacity
         )
+        let showDropOverlay = notchModel.isDropTargeted || notchModel.dropSucceeded || notchModel.isDragWakeActive
 
         return Group {
             switch shelfMode {
-            case .carousel:
-                carouselExpandedLayout
-                    .transition(modeTransition)
             case .commandList:
                 commandPodExpandedLayout
                     .transition(modeTransition)
-            case .bentoGrid:
-                bentoGridExpandedLayout
+            case .carousel:
+                carouselExpandedLayout
+                    .transition(modeTransition)
+            case .wingTabs:
+                wingTabsExpandedLayout
                     .transition(modeTransition)
             }
         }
         .overlay {
-            if (notchModel.isDropTargeted || notchModel.dropSucceeded) && shelfMode != .carousel {
+            if showDropOverlay {
                 notchUniversalDropOverlay
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.opacity)
             }
         }
         .overlay(alignment: .top) {
@@ -1607,31 +1670,80 @@ struct NotchShelfView: View {
 
     private var notchUniversalDropOverlay: some View {
         let isDone = notchModel.dropSucceeded
-        let tint: Color = isDone ? (Color(hex: "#34D399") ?? .green) : ambientAccent
+        let topPad: CGFloat = notchModel.hasHardwareNotch ? notchModel.notchBaseHeight + 4 : 10
+
         return ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.black.opacity(0.72))
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(
-                    tint.opacity(0.88),
-                    style: StrokeStyle(lineWidth: 1.6, dash: isDone ? [] : [6, 4])
-                )
-                .padding(8)
-            HStack(spacing: 8) {
-                Image(systemName: isDone ? "checkmark.circle.fill" : "tray.and.arrow.down.fill")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(tint)
-                Text(store.t(isDone ? .notchDroppedSaved : .notchDropAssets))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+            Color.black.opacity(0.84)
+
+            if isDone {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .systemGreen))
+                    Text(store.t(.notchDroppedSaved))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color(nsColor: .systemGreen).opacity(0.55), lineWidth: 0.8))
+                .padding(.top, notchModel.hasHardwareNotch ? notchModel.notchBaseHeight * 0.45 : 0)
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(NotchDropAction.allCases) { slot in
+                        notchDropSlotCard(for: slot)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, topPad)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(tint.opacity(0.20), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.55), lineWidth: 0.8))
-            .padding(.top, notchModel.hasHardwareNotch ? notchModel.notchBaseHeight * 0.5 : 0)
         }
-        .allowsHitTesting(false)
+    }
+
+    private func notchDropSlotCard(for action: NotchDropAction) -> some View {
+        let isActive = notchModel.activeDropSlot == action
+        let strokeColor: Color = isActive ? Color.accentColor : Color.white.opacity(0.22)
+        let bgColor: Color = isActive ? Color.accentColor.opacity(0.18) : Color.white.opacity(0.06)
+
+        return VStack(spacing: 5) {
+            Image(systemName: action.systemImage)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.82))
+            Text(store.t(action.l10nKey))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.84))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minHeight: 54)
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    strokeColor,
+                    style: StrokeStyle(lineWidth: isActive ? 1.4 : 0.9, dash: isActive ? [] : [5, 3])
+                )
+        )
+        .animation(.easeOut(duration: 0.12), value: isActive)
+        .onDrop(
+            of: [.fileURL, .image, .utf8PlainText, .url],
+            isTargeted: Binding(
+                get: { notchModel.activeDropSlot == action },
+                set: { targeted in
+                    if targeted {
+                        notchModel.activeDropSlot = action
+                    } else if notchModel.activeDropSlot == action {
+                        notchModel.activeDropSlot = nil
+                    }
+                }
+            )
+        ) { providers in
+            notchModel.activeDropSlot = nil
+            notchModel.isDragWakeActive = false
+            return handleDrop(providers: providers, action: action)
+        }
     }
 
     private func cycleShelfModeLive() {
@@ -1694,19 +1806,19 @@ struct NotchShelfView: View {
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 14)
                 .frame(height: notchModel.notchBaseHeight)
             }
 
             expandedHeaderBar
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 14)
                 .padding(.top, notchModel.hasHardwareNotch ? 4 : 11)
                 .padding(.bottom, 6)
 
             // Smooth slide-down search & quick-type filter bar (never crowds header!)
             if notchModel.showSearchField {
                 slideDownSearchDrawer
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 14)
                     .padding(.bottom, 6)
                     .transition(
                         .asymmetric(
@@ -1719,7 +1831,7 @@ struct NotchShelfView: View {
             // Live In-Notch Quick Style, Accent & Card Style Ribbon Drawer
             if notchModel.showStyleDrawer {
                 inlineStyleRibbonDrawer
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 14)
                     .padding(.bottom, 6)
                     .transition(
                         .asymmetric(
@@ -1732,7 +1844,7 @@ struct NotchShelfView: View {
             // Sleek inline FIFO Paste Queue control bar when queue has items
             if hasInlineQueueBar {
                 inlineQueueStrip
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 14)
                     .padding(.bottom, 5)
                     .transition(
                         .asymmetric(
@@ -1760,12 +1872,12 @@ struct NotchShelfView: View {
                 }
             }
             .frame(height: stripHeight)
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 14)
 
             // In-Notch Quick Inspect Strip (Space toggles right inside Notch without leaving!)
             if notchModel.showInlineInspector, let inspectClip = selectedItem {
                 inlineQuickInspectorDrawer(for: inspectClip)
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .transition(
                         .asymmetric(
@@ -1779,7 +1891,7 @@ struct NotchShelfView: View {
 
             // Subtle micro-footer with live metadata, context smart action & interactive shortcut pills
             expandedFooterBar
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 14)
                 .padding(.bottom, 10)
         }
     }
@@ -2025,7 +2137,7 @@ struct NotchShelfView: View {
                     .padding(.bottom, 5)
             }
 
-            // Elevated Vertical Command Palette List with Soft Edge Fade
+            // Two-Column Raycast-Style Split Inspector (Left 38% List | 1px Hairline | Right 62% Live Preview)
             if items.isEmpty {
                 if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
                     VStack(spacing: 8) {
@@ -2047,8 +2159,8 @@ struct NotchShelfView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 4.5)
-                                .background(ambientAccent.opacity(0.36), in: Capsule())
-                                .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.65), lineWidth: 0.7))
+                                .background(Color.accentColor.opacity(0.32), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.60), lineWidth: 0.7))
                         }
                         .buttonStyle(NotchTactileButtonStyle())
                     }
@@ -2060,32 +2172,85 @@ struct NotchShelfView: View {
                         .padding(16)
                 }
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(spacing: 3.5) {
-                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                commandPodRow(item: item, index: index)
+                HStack(spacing: 0) {
+                    // Left Column (38%): High-Density Minimal List with Hover Micro-Actions
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVStack(spacing: 2.5) {
+                                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                    SplitInspectorListRow(
+                                        item: item,
+                                        index: index,
+                                        isSelected: notchModel.selectedItemID == item.id,
+                                        isPasted: notchModel.recentlyPastedID == item.id,
+                                        isPinSparkling: notchModel.pinnedSparkleID == item.id,
+                                        queuePos: store.queuePosition(for: item.id),
+                                        searchQuery: notchModel.searchQuery,
+                                        accent: accentColor(for: item),
+                                        onSelect: { notchModel.selectedItemID = item.id },
+                                        onPaste: { plain in
+                                            notchModel.selectedItemID = item.id
+                                            notchModel.triggerPastedFeedback(for: item.id)
+                                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                            store.pasteClip(item, asPlainText: plain)
+                                        },
+                                        onCopy: {
+                                            notchModel.triggerPastedFeedback(for: item.id)
+                                            store.copyClipWithoutClosing(item)
+                                        },
+                                        onTogglePin: {
+                                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                            withAnimation(motionAnim) { store.togglePin(item) }
+                                            notchModel.triggerPinSparkle(for: item.id)
+                                        },
+                                        onToggleQueue: {
+                                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                            withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
+                                        },
+                                        onPreview: {
+                                            store.selectedClipID = item.id
+                                            store.previewClipID = item.id
+                                        },
+                                        dragProvider: { notchItemDragProvider(for: item) }
+                                    )
                                     .id(item.id)
+                                }
+                            }
+                            .padding(.leading, 14)
+                            .padding(.trailing, 8)
+                            .padding(.vertical, 6)
+                        }
+                        .mask(
+                            VStack(spacing: 0) {
+                                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 6)
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 8)
+                            }
+                        )
+                        .onChange(of: notchModel.selectionScrollTick) { _, _ in
+                            if let newID = notchModel.selectedItemID {
+                                withAnimation(motionAnim) {
+                                    proxy.scrollTo(newID, anchor: .center)
+                                }
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
                     }
-                    .mask(
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 8)
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 10)
-                        }
-                    )
-                    .onChange(of: notchModel.selectedItemID) { _, newID in
-                        if let newID {
-                            withAnimation(motionAnim) {
-                                proxy.scrollTo(newID, anchor: .center)
-                            }
-                        }
+                    .frame(width: 254)
+
+                    // 1px Native Hairline Divider
+                    Rectangle()
+                        .fill(Color.white.opacity(0.09))
+                        .frame(width: 0.75)
+                        .padding(.vertical, 8)
+
+                    // Right Column (62%): Live High-Fidelity Preview Inspector
+                    if let active = selectedItem {
+                        splitInspectorDetailPane(for: active)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Spacer()
                     }
                 }
             }
@@ -2513,306 +2678,539 @@ struct NotchShelfView: View {
         }
     }
 
-    // MARK: - Mode 4: Bento Grid (Paged 3×2 Spatial Moodboard with 2D ↑↓←→ & Wheel Page Flip)
+    // MARK: - Split Inspector Right-Column Live Preview Pane
 
-    private var bentoGridExpandedLayout: some View {
-        let pageInfo = notchModel.bentoPageInfo(in: store, pageSize: 6)
-        let items = pageInfo.pageItems
-        let currentPage = pageInfo.page
-        let totalPages = pageInfo.totalPages
-        let gridCols = [
-            GridItem(.flexible(), spacing: 9),
-            GridItem(.flexible(), spacing: 9),
-            GridItem(.flexible(), spacing: 9)
-        ]
+    private func splitInspectorDetailPane(for item: ClipItem) -> some View {
+        let isSecret = store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+        let inQueue = store.queuePosition(for: item.id) != nil
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if let appIcon = store.sourceAppIcon(for: item.sourceAppBundleID) {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .frame(width: 14, height: 14)
+                        .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                } else {
+                    Image(systemName: item.type.systemImage)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                }
+
+                Text(item.type.localizedName(in: store.settings.language))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+
+                if let app = item.sourceAppName, !app.isEmpty {
+                    Text("· \(app)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(item.localizedRelativeTimestamp(in: store.settings.language))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.44))
+            }
+
+            splitInspectorContentCanvas(for: item, isSecret: isSecret)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack(spacing: 6) {
+                Button {
+                    notchModel.triggerPastedFeedback(for: item.id)
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    store.pasteClip(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(store.t(.paste))
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(0.82), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+
+                if item.type == .text || item.type == .code || item.type == .link {
+                    Button {
+                        notchModel.triggerPastedFeedback(for: item.id)
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                        store.pasteClip(item, asPlainText: true)
+                    } label: {
+                        Text(store.t(.pastePlainText))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(NotchTactileButtonStyle())
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(motionAnim) { store.togglePin(item) }
+                    notchModel.triggerPinSparkle(for: item.id)
+                } label: {
+                    Image(systemName: item.isPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(item.isPinned ? Color(nsColor: .systemOrange) : .white.opacity(0.68))
+                        .frame(width: 24, height: 22)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+                .help(store.t(item.isPinned ? .unpin : .pinToTop))
+
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
+                } label: {
+                    Image(systemName: inQueue ? "checkmark.circle.fill" : "list.number")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(inQueue ? Color(nsColor: .systemGreen) : .white.opacity(0.68))
+                        .frame(width: 24, height: 22)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+                .help(store.t(inQueue ? .removeFromQueue : .addToQueue))
+
+                Button {
+                    store.selectedClipID = item.id
+                    store.previewClipID = item.id
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .frame(width: 24, height: 22)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+                .help("\(store.t(.quickPreview)) (Space)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func splitInspectorContentCanvas(for item: ClipItem, isSecret: Bool) -> some View {
+        if isSecret {
+            VStack(spacing: 6) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                Text("••••••••••••••••")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+        } else if item.type == .color, let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
+            VStack(spacing: 8) {
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(parsed.swiftUIColor)
+                        .frame(height: 68)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                    let isLight = (0.299 * parsed.red + 0.587 * parsed.green + 0.114 * parsed.blue) > 0.58
+                    Text(parsed.hexString)
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundStyle(isLight ? Color.black.opacity(0.84) : Color.white.opacity(0.95))
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 7)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 5) {
+                    inspectorCopyChip(label: parsed.hexString) { copyInspectorText(parsed.hexString) }
+                    inspectorCopyChip(label: parsed.rgbString) { copyInspectorText(parsed.rgbString) }
+                    inspectorCopyChip(label: parsed.hslString) { copyInspectorText(parsed.hslString) }
+                    inspectorCopyChip(label: parsed.oklchString) { copyInspectorText(parsed.oklchString) }
+                }
+                Spacer(minLength: 0)
+            }
+        } else if (item.type == .image || item.type == .screenshot),
+                  let thumb = store.storage.loadThumbnail(item: item) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: (item.ocrText?.isEmpty == false) ? 104 : 154)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .frame(maxWidth: .infinity)
+                        .padding(6)
+                        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+
+                    if let res = item.resolutionText {
+                        Text(res)
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.68), in: Capsule())
+                            .padding(6)
+                    }
+                }
+
+                if let ocr = item.ocrText, !ocr.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            Text(ocr)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.78))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        Button {
+                            copyInspectorText(ocr)
+                        } label: {
+                            Text(store.t(.notchCopyOCR))
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        .buttonStyle(NotchTactileButtonStyle())
+                    }
+                    .padding(7)
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                }
+            }
+        } else if item.type == .code {
+            let code = item.textContent ?? item.displayTitle
+            let lang = SyntaxHighlighter.detectLanguage(code)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(lang)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.62))
+                    Spacer()
+                    if let chars = item.characterCount, chars > 0 {
+                        Text(store.tf(.charsCountFormat, chars))
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.42))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.05))
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    Text(SyntaxHighlighter.highlight(String(code.prefix(1600))))
+                        .font(.system(size: 11, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .textSelection(.enabled)
+                }
+            }
+            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6))
+        } else if item.type == .file, let path = item.filePaths?.first {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 36, height: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(URL(fileURLWithPath: path).lastPathComponent)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .lineLimit(2)
+                        if let count = item.filePaths?.count, count > 1 {
+                            Text("\(count) files")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                    }
+                }
+                Text(path)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.52))
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+        } else {
+            let fullText = item.textContent ?? item.displayTitle
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if item.type == .link,
+                       let url = URL(string: fullText.trimmingCharacters(in: .whitespacesAndNewlines)),
+                       let host = url.host {
+                        HStack(spacing: 5) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.accentColor)
+                            Text(host)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.86))
+                            Spacer()
+                            Button {
+                                NSWorkspace.shared.open(url)
+                            } label: {
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.white.opacity(0.66))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.bottom, 2)
+                    }
+                    Text(String(fullText.prefix(2400)))
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .padding(10)
+            }
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+        }
+    }
+
+    // MARK: - Mode 3: Wing Tabs (Split-Wing Top Bar + Slim Horizontal Live Data Chips Strip)
+
+    private var wingTabsExpandedLayout: some View {
+        let items = shelfItems
+        let active = selectedItem
+        let activeIndex = active.flatMap { sel in items.firstIndex(where: { $0.id == sel.id }) } ?? 0
 
         return VStack(spacing: 0) {
-            // Split-Wing Notch Header on MacBook / Liquid Segmented Header on External Display
+            // Tier 1: True Split-Wing Control Header (flanks physical camera notch cleanly on MacBooks)
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     notchCompactBrandOrb
-                    if notchModel.hasHardwareNotch {
-                        notchCompactTabCyclerPill
-                    } else {
-                        HStack(spacing: 2) {
-                            ForEach(NotchTab.allCases) { tab in
-                                let active = notchModel.activeTab == tab
-                                Button {
-                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                    withAnimation(motionAnim) {
-                                        notchModel.activeTab = tab
-                                    }
-                                } label: {
-                                    HStack(spacing: 3.5) {
-                                        Image(systemName: tab.systemImage)
-                                            .font(.system(size: 8.5, weight: .semibold))
-                                        Text(store.t(tab.l10nKey))
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(active ? .white : .white.opacity(0.56))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background {
-                                        if active {
-                                            Capsule().fill(palette.activeTabFill)
-                                                .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
-                                                .matchedGeometryEffect(id: "bentoTab", in: tabNamespace)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(NotchTactileButtonStyle())
-                            }
-                        }
-                        .padding(2.5)
-                        .background(palette.tabContainerFill, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                    notchCompactTabCyclerPill
+                    if !items.isEmpty {
+                        Text("\(activeIndex + 1)/\(items.count)")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.56))
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.07), in: Capsule())
                     }
                 }
 
-                Spacer(minLength: notchModel.hasHardwareNotch ? notchModel.hardwareNotchWidth + 20 : 8)
+                Spacer(minLength: notchModel.hasHardwareNotch ? notchModel.hardwareNotchWidth + 24 : 12)
 
-                // Unified frosted glass control pill
-                HStack(spacing: 5) {
-                    HStack(spacing: 0) {
-                        notchUnifiedGlassSegmentButton(
-                            systemName: "magnifyingglass",
-                            tint: ambientAccent,
-                            isHighlighted: notchModel.showSearchField,
-                            tooltip: "\(store.t(.notchSearchPlaceholder)) (⌘F /)"
-                        ) {
-                            withAnimation(motionAnim) {
-                                notchModel.showSearchField.toggle()
-                                if notchModel.showSearchField { notchModel.searchFocusTick += 1 }
-                            }
-                        }
-                        Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                        notchUnifiedGlassSegmentButton(
-                            systemName: shelfMode.systemImage,
-                            tint: ambientAccent,
-                            isHighlighted: true,
-                            tooltip: store.t(.notchCycleModeTooltip)
-                        ) {
-                            cycleShelfModeLive()
-                        }
-                        Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                        notchUnifiedGlassSegmentButton(
-                            systemName: notchModel.isPinnedOpen ? "pin.fill" : "pin",
-                            tint: Color(hex: "#FBBF24") ?? .orange,
-                            isHighlighted: notchModel.isPinnedOpen,
-                            tooltip: "\(store.t(.notchKeepOpenTooltip)) (L)"
-                        ) {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(motionAnim) {
-                                notchModel.isPinnedOpen.toggle()
-                            }
-                        }
-                        Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                        notchUnifiedGlassSegmentButton(
-                            systemName: "rectangle.stack.fill",
-                            tint: ambientAccent,
-                            tooltip: store.t(.notchTimelineButton)
-                        ) {
-                            onOpenTimeline()
-                        }
-                        Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                        notchUnifiedGlassSegmentButton(
-                            systemName: "chevron.up",
-                            tooltip: "Esc"
-                        ) {
-                            onCollapseRequest()
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .background(Color.white.opacity(0.075), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
-                }
+                wingTrailingControls(item: active, activeIndex: activeIndex, totalCount: items.count)
             }
-            .padding(.horizontal, 20)
-            .frame(height: notchModel.hasHardwareNotch ? notchModel.notchBaseHeight : 36)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 18)
+            .frame(height: notchModel.hasHardwareNotch ? notchModel.notchBaseHeight : 32)
 
             if notchModel.showSearchField {
-                slideDownSearchDrawer
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                    TextField(store.t(.notchSearchPlaceholder), text: $notchModel.searchQuery)
+                        .textFieldStyle(.plain)
+                        .focused($isSearchFocused)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                    if !notchModel.searchQuery.isEmpty {
+                        Button {
+                            notchModel.searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.50))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
+                .transition(.opacity)
             }
 
             if hasInlineQueueBar {
                 inlineQueueStrip
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 5)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
             }
 
-            // 3×2 Spatial Bento Tiles (Auto-Paged across all items!)
+            // Tier 2: Ultra-Slim Horizontal Live Data Chips Strip (4–5 real clips visible at once, 100% below camera notch!)
             if items.isEmpty {
-                emptyShelfPlaceholder
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 6)
-            } else {
-                LazyVGrid(columns: gridCols, spacing: 9) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        NotchClipTile(
-                            item: item,
-                            tileWidth: 174,
-                            tileHeight: 92,
-                            cardStyle: store.settings.notchCardStyle,
-                            cardBaseFill: palette.cardFill,
-                            accentOverride: store.settings.notchAccentTint.fixedColor,
-                            searchHighlightQuery: notchModel.searchQuery,
-                            isSelected: notchModel.selectedItemID == item.id,
-                            isRecentlyPasted: notchModel.recentlyPastedID == item.id,
-                            isPinSparkling: notchModel.pinnedSparkleID == item.id,
-                            queuePosition: store.queuePosition(for: item.id),
-                            quickSlotNumber: index + 1,
-                            onSelect: {
-                                withAnimation(motionAnim) {
-                                    notchModel.selectedItemID = item.id
-                                }
-                            },
-                            onTap: {
-                                let flags = NSEvent.modifierFlags
-                                if flags.contains(.option) {
-                                    store.toggleInPasteQueue(item)
-                                    return
-                                }
-                                if flags.contains(.command) {
-                                    notchModel.triggerPastedFeedback(for: item.id)
-                                    store.copyClipWithoutClosing(item)
-                                    return
-                                }
-                                notchModel.selectedItemID = item.id
-                                notchModel.triggerPastedFeedback(for: item.id)
-                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                store.pasteClip(item, asPlainText: flags.contains(.shift))
-                            },
-                            onPastePlain: {
-                                notchModel.triggerPastedFeedback(for: item.id)
-                                store.pasteClip(item, asPlainText: true)
-                            },
-                            onPreview: {
-                                store.selectedClipID = item.id
-                                store.previewClipID = item.id
-                            },
-                            onTogglePin: {
-                                withAnimation(motionAnim) { store.togglePin(item) }
-                                notchModel.triggerPinSparkle(for: item.id)
-                            },
-                            onToggleQueue: {
-                                withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
-                            }
-                        )
-                    }
-                }
-                .id("bento_\(notchModel.activeTab.rawValue)_\(currentPage)")
-                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 4)
-            }
-
-            Spacer(minLength: 2)
-
-            // Bottom Horizontal Stash Strip + Interactive Page Switcher + 2D Navigation Hint
-            HStack(spacing: 10) {
-                Button {
-                    openStashFilePicker()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: notchModel.dropSucceeded ? "checkmark.circle.fill" : "tray.and.arrow.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(notchModel.dropSucceeded ? (Color(hex: "#34D399") ?? .green) : ambientAccent)
-                        Text(notchModel.dropSucceeded ? store.t(.notchDroppedSaved) : store.t(.notchGridDropHint))
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.74))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(notchModel.isDropTargeted ? 0.18 : 0.07), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            style: StrokeStyle(lineWidth: 0.8, dash: notchModel.dropSucceeded ? [] : [4, 3])
-                        )
-                        .foregroundStyle(notchModel.isDropTargeted ? ambientAccent : Color.white.opacity(0.20))
-                    )
-                }
-                .buttonStyle(NotchTactileButtonStyle())
-
-                Spacer()
-
-                if totalPages > 1 {
-                    HStack(spacing: 5) {
-                        Button {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(motionAnim) {
-                                notchModel.jumpToBentoPage(currentPage - 1, in: store)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white.opacity(currentPage > 0 ? 0.88 : 0.28))
-                                .frame(width: 20, height: 20)
-                                .background(Color.white.opacity(0.09), in: Circle())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .disabled(currentPage == 0)
-
-                        HStack(spacing: 4) {
-                            ForEach(0..<totalPages, id: \.self) { pageIdx in
-                                Button {
-                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                    withAnimation(motionAnim) {
-                                        notchModel.jumpToBentoPage(pageIdx, in: store)
-                                    }
-                                } label: {
-                                    Capsule()
-                                        .fill(pageIdx == currentPage ? ambientAccent : Color.white.opacity(0.26))
-                                        .frame(width: pageIdx == currentPage ? 16 : 5, height: 5)
-                                        .shadow(color: pageIdx == currentPage ? ambientAccent.opacity(0.75) : .clear, radius: 4)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 3)
-
-                        Button {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(motionAnim) {
-                                notchModel.jumpToBentoPage(currentPage + 1, in: store)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white.opacity(currentPage < totalPages - 1 ? 0.88 : 0.28))
-                                .frame(width: 20, height: 20)
-                                .background(Color.white.opacity(0.09), in: Circle())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .disabled(currentPage >= totalPages - 1)
-
-                        Text("\(currentPage + 1)/\(totalPages)")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .contentTransition(.numericText())
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.07), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
-                }
-
-                Spacer()
-
                 HStack(spacing: 6) {
-                    shortcutHintBadge(key: "↑↓←→", label: store.t(.notchGridFooterNav)) {
-                        stepSelection(by: 1)
+                    Image(systemName: "clipboard")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.42))
+                    Text(store.t(.noRecentClips))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.52))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 7) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                WingTabDataChip(
+                                    item: item,
+                                    index: index,
+                                    isSelected: notchModel.selectedItemID == item.id,
+                                    isPasted: notchModel.recentlyPastedID == item.id,
+                                    isPinSparkling: notchModel.pinnedSparkleID == item.id,
+                                    queuePos: store.queuePosition(for: item.id),
+                                    searchQuery: notchModel.searchQuery,
+                                    onSelect: { notchModel.selectedItemID = item.id },
+                                    onPaste: { plain in
+                                        notchModel.selectedItemID = item.id
+                                        notchModel.triggerPastedFeedback(for: item.id)
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                        store.pasteClip(item, asPlainText: plain)
+                                    },
+                                    onCopy: {
+                                        notchModel.triggerPastedFeedback(for: item.id)
+                                        store.copyClipWithoutClosing(item)
+                                    },
+                                    onTogglePin: {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                        withAnimation(motionAnim) { store.togglePin(item) }
+                                        notchModel.triggerPinSparkle(for: item.id)
+                                    },
+                                    onToggleQueue: {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                        withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
+                                    },
+                                    onPreview: {
+                                        store.selectedClipID = item.id
+                                        store.previewClipID = item.id
+                                    },
+                                    dragProvider: { notchItemDragProvider(for: item) }
+                                )
+                                .id(item.id)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 3)
                     }
-                    shortcutHintBadge(key: "⌘M", label: store.t(shelfMode.next.l10nKey)) {
-                        cycleShelfModeLive()
+                    .frame(height: 50)
+                    .mask(
+                        HStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 12)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 16)
+                        }
+                    )
+                    .onChange(of: notchModel.selectionScrollTick) { _, _ in
+                        if let newID = notchModel.selectedItemID {
+                            withAnimation(motionAnim) {
+                                proxy.scrollTo(newID, anchor: .center)
+                            }
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 10)
+        }
+        .padding(.bottom, 5)
+    }
+
+    private func wingTrailingControls(item: ClipItem?, activeIndex: Int, totalCount: Int) -> some View {
+        HStack(spacing: 5) {
+            if totalCount > 1 {
+                HStack(spacing: 1) {
+                    Button { stepSelection(by: -1) } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(activeIndex > 0 ? 0.86 : 0.28))
+                            .frame(width: 19, height: 19)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(activeIndex <= 0)
+
+                    Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 10)
+
+                    Button { stepSelection(by: 1) } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(activeIndex < totalCount - 1 ? 0.86 : 0.28))
+                            .frame(width: 19, height: 19)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(activeIndex >= totalCount - 1)
+                }
+                .padding(.horizontal, 2)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                .help(store.t(.notchWingScrollHint))
+            }
+
+            HStack(spacing: 0) {
+                notchUnifiedGlassSegmentButton(
+                    systemName: "magnifyingglass",
+                    tint: Color.accentColor,
+                    isHighlighted: notchModel.showSearchField,
+                    tooltip: "\(store.t(.notchSearchPlaceholder)) (/)"
+                ) {
+                    withAnimation(motionAnim) {
+                        notchModel.showSearchField.toggle()
+                        if notchModel.showSearchField { notchModel.searchFocusTick += 1 }
+                    }
+                }
+                Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
+                notchUnifiedGlassSegmentButton(
+                    systemName: shelfMode.systemImage,
+                    tint: Color.accentColor,
+                    isHighlighted: true,
+                    tooltip: store.t(.notchCycleModeTooltip)
+                ) {
+                    cycleShelfModeLive()
+                }
+                Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
+                notchUnifiedGlassSegmentButton(
+                    systemName: notchModel.isPinnedOpen ? "pin.fill" : "pin",
+                    tint: Color(nsColor: .systemOrange),
+                    isHighlighted: notchModel.isPinnedOpen,
+                    tooltip: "\(store.t(.notchKeepOpenTooltip)) (L)"
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(motionAnim) {
+                        notchModel.isPinnedOpen.toggle()
+                    }
+                }
+                Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
+                notchUnifiedGlassSegmentButton(
+                    systemName: "chevron.up",
+                    tooltip: "Esc"
+                ) {
+                    onCollapseRequest()
+                }
+            }
+            .padding(.horizontal, 2)
+            .background(Color.white.opacity(0.075), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
         }
     }
 
@@ -3715,9 +4113,9 @@ struct NotchShelfView: View {
                             removal: .opacity.combined(with: .offset(x: CGFloat(-notchModel.tabTransitionDirection) * 14))
                         )
                     )
-                    .onChange(of: notchModel.selectedItemID) { _, newID in
-                        if let newID {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    .onChange(of: notchModel.selectionScrollTick) { _, _ in
+                        if let newID = notchModel.selectedItemID {
+                            withAnimation(motionAnim) {
                                 proxy.scrollTo(newID, anchor: .center)
                             }
                         }
@@ -3884,12 +4282,12 @@ struct NotchShelfView: View {
                         }
                     }
                     if shellWidth >= 700 {
-                        shortcutHintBadge(key: "Space", label: store.t(.notchInlineInspectTitle)) {
-                            if selectedItem != nil {
+                        shortcutHintBadge(key: store.settings.shortcuts.quickPreview.compactKeys, label: store.t(.quickPreview)) {
+                            if let item = selectedItem {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                withAnimation(motionAnim) {
-                                    notchModel.showInlineInspector.toggle()
-                                }
+                                onCollapseRequest()
+                                store.selectedClipID = item.id
+                                store.previewClipID = item.id
                             }
                         }
                     }
@@ -3990,9 +4388,31 @@ struct NotchShelfView: View {
         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
     }
 
-    // MARK: - Multi-Format Drop Handling (Batched Files, Images, URLs & Plain Text)
+    // MARK: - Multi-Format Drop Handling (Stash, Queue, or Instant Vision OCR)
 
-    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+    private func applyPostDropAction(_ action: NotchDropAction) {
+        guard let added = store.clips.first else { return }
+        switch action {
+        case .stash:
+            break
+        case .queue:
+            if store.queuePosition(for: added.id) == nil {
+                store.toggleInPasteQueue(added)
+            }
+        case .ocr:
+            if let filename = added.imageFilename {
+                let imageURL = store.storage.imageURL(for: filename)
+                Task {
+                    if let recognized = await OCRService.recognizeText(in: imageURL), !recognized.isEmpty {
+                        store.updateOCRText(recognized, for: added.id)
+                        copyInspectorText(recognized)
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleDrop(providers: [NSItemProvider], action: NotchDropAction = .stash) -> Bool {
         let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         if !fileProviders.isEmpty {
             let group = DispatchGroup()
@@ -4022,6 +4442,7 @@ struct NotchShelfView: View {
             group.notify(queue: .main) {
                 guard !collectedURLs.isEmpty else { return }
                 store.addFilesClip(collectedURLs, sourceAppName: "Notch Drop")
+                applyPostDropAction(action)
                 notchModel.triggerDropSuccess()
             }
             return true
@@ -4036,6 +4457,7 @@ struct NotchShelfView: View {
                     let hash = ContentClassifier.sha256Hex(data)
                     Task { @MainActor in
                         store.addImageClip(image, dataHash: hash, isScreenshot: false, sourceAppName: "Notch Drop")
+                        applyPostDropAction(action)
                         notchModel.triggerDropSuccess()
                     }
                 }
@@ -4053,6 +4475,7 @@ struct NotchShelfView: View {
                     if let urlString = resolvedURL?.absoluteString, !urlString.isEmpty {
                         Task { @MainActor in
                             store.addTextClip(urlString, sourceAppName: "Notch Drop")
+                            applyPostDropAction(action)
                             notchModel.triggerDropSuccess()
                         }
                     }
@@ -4063,11 +4486,13 @@ struct NotchShelfView: View {
                     if let text = item as? String {
                         Task { @MainActor in
                             store.addTextClip(text, sourceAppName: "Notch Drop")
+                            applyPostDropAction(action)
                             notchModel.triggerDropSuccess()
                         }
                     } else if let data = item as? Data, let text = String(data: data, encoding: .utf8) {
                         Task { @MainActor in
                             store.addTextClip(text, sourceAppName: "Notch Drop")
+                            applyPostDropAction(action)
                             notchModel.triggerDropSuccess()
                         }
                     }
@@ -4577,27 +5002,27 @@ private struct NotchClipTile: View {
                     }
                     NotchTileMiniActionButton(
                         icon: item.isPinned ? "pin.slash.fill" : "pin.fill",
-                        tint: item.isPinned ? (Color(hex: "#FBBF24") ?? .yellow) : .white,
+                        tint: item.isPinned ? Color(nsColor: .systemOrange) : .white,
                         tooltip: "\(store.t(item.isPinned ? .unpin : .pinToTop)) (P)",
                         action: onTogglePin
                     )
                     NotchTileMiniActionButton(
-                        icon: queuePosition != nil ? "checkmark.circle.fill" : "text.badge.plus",
-                        tint: queuePosition != nil ? (Color(hex: "#34D399") ?? .green) : .white,
+                        icon: queuePosition != nil ? "checkmark.circle.fill" : "list.number",
+                        tint: queuePosition != nil ? Color(nsColor: .systemGreen) : .white,
                         tooltip: "\(store.t(queuePosition != nil ? .removeFromQueue : .addToQueue)) (Q)",
                         action: onToggleQueue
                     )
                 }
                 .padding(.horizontal, 3.5)
                 .padding(.vertical, 2.5)
-                .background(.black.opacity(0.78), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.6))
-                .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                .background(.black.opacity(0.80), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.40), radius: 4, y: 1.5)
             }
             Spacer()
         }
         .padding(5)
-        .transition(.scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
+        .transition(.opacity)
     }
 
     private var pastedOverlay: some View {
@@ -5036,5 +5461,466 @@ private final class NotchFileThumbnailCache {
         let image = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
         cache.setObject(image, forKey: path as NSString)
         return image
+    }
+}
+
+// MARK: - Split Inspector Left-Column Row (Silent at Rest, Crisp 0.12s Hover Micro-Actions)
+
+private struct SplitInspectorListRow: View {
+    @EnvironmentObject private var store: ClipboardStore
+    let item: ClipItem
+    let index: Int
+    let isSelected: Bool
+    let isPasted: Bool
+    let isPinSparkling: Bool
+    let queuePos: Int?
+    let searchQuery: String
+    let accent: Color
+    let onSelect: () -> Void
+    let onPaste: (Bool) -> Void
+    let onCopy: () -> Void
+    let onTogglePin: () -> Void
+    let onToggleQueue: () -> Void
+    let onPreview: () -> Void
+    let dragProvider: () -> NSItemProvider
+
+    @State private var isHovered: Bool = false
+
+    private var isSecret: Bool {
+        store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+    }
+
+    private var supportsPlainText: Bool {
+        item.type == .text || item.type == .code || item.type == .link
+    }
+
+    private var rowBackground: Color {
+        if isSelected { return Color.white.opacity(0.12) }
+        if isHovered { return Color.white.opacity(0.06) }
+        return Color.clear
+    }
+
+    private var rowBorder: Color {
+        if isPinSparkling { return Color(nsColor: .systemOrange).opacity(0.85) }
+        if isSelected { return Color.white.opacity(0.16) }
+        return Color.clear
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            leadingThumbnail
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                titleText
+                HStack(spacing: 4) {
+                    if let app = item.sourceAppName, !app.isEmpty {
+                        Text(app)
+                            .lineLimit(1)
+                        Text("·")
+                            .foregroundStyle(.white.opacity(0.28))
+                    }
+                    Text(item.localizedRelativeTimestamp(in: store.settings.language))
+                }
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 0.56 : 0.40))
+            }
+
+            Spacer(minLength: 4)
+
+            if isPasted {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+            } else if isHovered {
+                // Calm 0.12s Monochrome Hover Micro-Actions
+                HStack(spacing: 2) {
+                    hoverMicroButton(icon: "arrow.down.doc", help: store.t(.paste)) {
+                        onPaste(false)
+                    }
+                    if supportsPlainText {
+                        hoverMicroButton(icon: "text.alignleft", help: store.t(.pastePlainText)) {
+                            onPaste(true)
+                        }
+                    }
+                    hoverMicroButton(
+                        icon: item.isPinned ? "pin.fill" : "pin",
+                        tint: item.isPinned ? Color(nsColor: .systemOrange) : .white.opacity(0.80),
+                        help: store.t(item.isPinned ? .unpin : .pinToTop)
+                    ) {
+                        onTogglePin()
+                    }
+                }
+                .transition(.opacity)
+            } else {
+                HStack(spacing: 4) {
+                    if let qPos = queuePos {
+                        Text("#\(qPos)")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color(nsColor: .systemGreen).opacity(0.85), in: Capsule())
+                    } else if item.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 8))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                    }
+                    if index < 9 {
+                        Text("\(index + 1)")
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(isSelected ? 0.62 : 0.30))
+                            .frame(width: 15, height: 15)
+                            .background(Color.white.opacity(isSelected ? 0.10 : 0.045), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5.5)
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(rowBorder, lineWidth: 0.75)
+        )
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .animation(.easeOut(duration: 0.12), value: isSelected)
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                onSelect()
+            }
+        }
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            if flags.contains(.option) {
+                onToggleQueue()
+                return
+            }
+            if flags.contains(.command) {
+                onCopy()
+                return
+            }
+            onPaste(flags.contains(.shift))
+        }
+        .onDrag { dragProvider() }
+        .contextMenu {
+            Button(store.t(.paste)) { onPaste(false) }
+            Button(store.t(.pastePlainText)) { onPaste(true) }
+            Button(store.t(.copy)) { onCopy() }
+            Button(store.t(.quickPreview)) { onPreview() }
+            Divider()
+            Button(store.t(item.isPinned ? .unpin : .pinToTop)) { onTogglePin() }
+            Button(store.t(queuePos != nil ? .removeFromQueue : .addToQueue)) { onToggleQueue() }
+            Divider()
+            Button(store.t(.delete), role: .destructive) { store.deleteClip(item) }
+        }
+    }
+
+    @ViewBuilder
+    private var leadingThumbnail: some View {
+        ZStack {
+            if isSecret {
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.18))
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+            } else if item.type == .color,
+                      let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(parsed.swiftUIColor)
+                    .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.6))
+            } else if (item.type == .image || item.type == .screenshot),
+                      let thumb = store.storage.loadThumbnail(item: item) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 24, height: 24)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(Color.white.opacity(isSelected ? 0.12 : 0.07))
+                Image(systemName: item.type.systemImage)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(isSelected ? .white.opacity(0.92) : .white.opacity(0.62))
+            }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    @ViewBuilder
+    private var titleText: some View {
+        if isPasted {
+            Text(store.t(.notchPastedBadge))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .systemGreen))
+                .lineLimit(1)
+        } else if isSecret {
+            Text("••••••••••")
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.82))
+                .lineLimit(1)
+        } else if !searchQuery.isEmpty {
+            Text(SyntaxHighlighter.highlightSearchMatches(in: item.displayTitle, query: searchQuery))
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.82))
+                .lineLimit(1)
+        } else {
+            Text(item.displayTitle)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.82))
+                .lineLimit(1)
+        }
+    }
+
+    private func hoverMicroButton(icon: String, tint: Color = .white.opacity(0.84), help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 20, height: 20)
+                .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+// MARK: - Wing Tabs Horizontal Live Data Chip
+
+private struct WingTabDataChip: View {
+    @EnvironmentObject private var store: ClipboardStore
+    let item: ClipItem
+    let index: Int
+    let isSelected: Bool
+    let isPasted: Bool
+    let isPinSparkling: Bool
+    let queuePos: Int?
+    let searchQuery: String
+    let onSelect: () -> Void
+    let onPaste: (Bool) -> Void
+    let onCopy: () -> Void
+    let onTogglePin: () -> Void
+    let onToggleQueue: () -> Void
+    let onPreview: () -> Void
+    let dragProvider: () -> NSItemProvider
+
+    @State private var isHovered: Bool = false
+
+    private var isSecret: Bool {
+        store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+    }
+
+    private var supportsPlainText: Bool {
+        item.type == .text || item.type == .code || item.type == .link
+    }
+
+    private var chipBackground: Color {
+        if isPasted { return Color(nsColor: .systemGreen).opacity(0.20) }
+        if isSelected { return Color.white.opacity(0.14) }
+        if isHovered { return Color.white.opacity(0.09) }
+        return Color.white.opacity(0.055)
+    }
+
+    private var chipBorder: Color {
+        if isPasted { return Color(nsColor: .systemGreen).opacity(0.85) }
+        if isPinSparkling { return Color(nsColor: .systemOrange).opacity(0.85) }
+        if isSelected { return Color.white.opacity(0.42) }
+        if isHovered { return Color.white.opacity(0.22) }
+        return Color.white.opacity(0.09)
+    }
+
+    private var subtitleText: String {
+        if let res = item.resolutionText { return res }
+        if let app = item.sourceAppName, !app.isEmpty {
+            return "\(app) · \(item.localizedRelativeTimestamp(in: store.settings.language))"
+        }
+        return item.localizedRelativeTimestamp(in: store.settings.language)
+    }
+
+    var body: some View {
+        HStack(spacing: 7.5) {
+            leadingVisual
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                titleLine
+                Text(subtitleText)
+                    .font(.system(size: 8.8, weight: .medium))
+                    .foregroundStyle(.white.opacity(isSelected ? 0.56 : 0.40))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isPasted {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+            } else if isHovered {
+                HStack(spacing: 2) {
+                    if supportsPlainText {
+                        miniButton(icon: "text.alignleft", help: store.t(.pastePlainText)) {
+                            onPaste(true)
+                        }
+                    }
+                    miniButton(
+                        icon: item.isPinned ? "pin.fill" : "pin",
+                        tint: item.isPinned ? Color(nsColor: .systemOrange) : .white.opacity(0.82),
+                        help: store.t(item.isPinned ? .unpin : .pinToTop)
+                    ) {
+                        onTogglePin()
+                    }
+                }
+                .transition(.opacity)
+            } else {
+                trailingBadge
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(width: 168, height: 42)
+        .background(chipBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(chipBorder, lineWidth: isSelected ? 1.0 : 0.7)
+        )
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .animation(.easeOut(duration: 0.14), value: isSelected)
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                onSelect()
+            }
+        }
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            if flags.contains(.option) {
+                onToggleQueue()
+                return
+            }
+            if flags.contains(.command) {
+                onCopy()
+                return
+            }
+            onPaste(flags.contains(.shift))
+        }
+        .onDrag { dragProvider() }
+        .contextMenu {
+            Button(store.t(.paste)) { onPaste(false) }
+            Button(store.t(.pastePlainText)) { onPaste(true) }
+            Button(store.t(.copy)) { onCopy() }
+            Button(store.t(.quickPreview)) { onPreview() }
+            Divider()
+            Button(store.t(item.isPinned ? .unpin : .pinToTop)) { onTogglePin() }
+            Button(store.t(queuePos != nil ? .removeFromQueue : .addToQueue)) { onToggleQueue() }
+            Divider()
+            Button(store.t(.delete), role: .destructive) { store.deleteClip(item) }
+        }
+    }
+
+    @ViewBuilder
+    private var leadingVisual: some View {
+        ZStack {
+            if isSecret {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.18))
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+            } else if item.type == .color,
+                      let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(parsed.swiftUIColor)
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.38), lineWidth: 0.6))
+            } else if (item.type == .image || item.type == .screenshot),
+                      let thumb = store.storage.loadThumbnail(item: item) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 28, height: 28)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.6))
+            } else if item.type == .file, let path = item.filePaths?.first {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 20, height: 20)
+            } else {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.white.opacity(isSelected ? 0.13 : 0.08))
+                Image(systemName: item.type.systemImage)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isSelected ? .white.opacity(0.92) : .white.opacity(0.64))
+            }
+        }
+        .frame(width: 28, height: 28)
+    }
+
+    @ViewBuilder
+    private var titleLine: some View {
+        if isPasted {
+            Text(store.t(.notchPastedBadge))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .systemGreen))
+                .lineLimit(1)
+        } else if isSecret {
+            Text("••••••••••")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.88))
+                .lineLimit(1)
+        } else if !searchQuery.isEmpty {
+            Text(SyntaxHighlighter.highlightSearchMatches(in: item.displayTitle, query: searchQuery))
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.84))
+                .lineLimit(1)
+        } else {
+            Text(item.displayTitle)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.84))
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var trailingBadge: some View {
+        if let qPos = queuePos {
+            Text("#\(qPos)")
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4.5)
+                .padding(.vertical, 1.5)
+                .background(Color(nsColor: .systemGreen).opacity(0.85), in: Capsule())
+        } else if item.isPinned {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 8.5))
+                .foregroundStyle(Color(nsColor: .systemOrange))
+        } else if index < 9 {
+            Text("\(index + 1)")
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(isSelected ? 0.68 : 0.34))
+                .frame(width: 15, height: 15)
+                .background(Color.white.opacity(isSelected ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+    }
+
+    private func miniButton(icon: String, tint: Color = .white.opacity(0.84), help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 19, height: 19)
+                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }

@@ -78,7 +78,8 @@ final class ClipboardStore: ObservableObject {
     var onRequestHideOverlays: (() -> Void)?
     var onSettingsNotchChanged: ((Bool) -> Void)?
     var onSettingsDockChanged: ((Bool) -> Void)?
-    var onSettingsHotkeysChanged: ((TimelineHotkeyPreset, NotchHotkeyPreset) -> Void)?
+    var onSettingsHotkeysChanged: ((CustomShortcuts) -> Void)?
+    var onShortcutRecordingStateChanged: ((Bool) -> Void)?
     var onSettingsAppearanceChanged: ((AppAppearance) -> Void)?
 
     init(storage: StorageManager = StorageManager(), startMonitors: Bool = true) {
@@ -168,7 +169,7 @@ final class ClipboardStore: ObservableObject {
         }
         onSettingsNotchChanged?(settings.notchShelfEnabled)
         onSettingsDockChanged?(settings.showInDock)
-        onSettingsHotkeysChanged?(settings.timelineHotkey, settings.notchHotkey)
+        onSettingsHotkeysChanged?(settings.shortcuts)
         onSettingsAppearanceChanged?(settings.appearance)
     }
 
@@ -730,7 +731,7 @@ final class ClipboardStore: ObservableObject {
         }
     }
 
-    private func updateOCRText(_ text: String, for id: UUID) {
+    func updateOCRText(_ text: String, for id: UUID) {
         guard let idx = clips.firstIndex(where: { $0.id == id }) else { return }
         clips[idx].ocrText = text
         persistClips()
@@ -1483,6 +1484,15 @@ final class ClipboardStore: ObservableObject {
             primePasteboardWithQueueHead()
         }
         showToast(t(isQueueRecording ? .toastQueueRecordingOn : .toastQueueRecordingOff))
+    }
+
+    /// One-key global toggle: starts FIFO Paste Queue when idle, or closes & clears it cleanly when active.
+    func togglePasteQueueMode() {
+        if isQueueRecording || !pasteQueueIDs.isEmpty {
+            clearPasteQueue()
+        } else {
+            toggleQueueRecording()
+        }
     }
 
     func clearPasteQueue() {

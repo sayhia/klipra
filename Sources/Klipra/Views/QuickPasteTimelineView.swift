@@ -427,7 +427,7 @@ struct QuickPasteTimelineView: View {
                         .modifier(TimelineIconHoverStyle())
                 }
                 .buttonStyle(.plain)
-                .help("\(store.t(.tabNotchShelf)) (\(store.settings.notchHotkey.compactKeys))")
+                .help("\(store.t(.tabNotchShelf)) (\(store.settings.shortcuts.toggleNotch.compactKeys))")
 
                 Button {
                     store.togglePause()
@@ -530,7 +530,7 @@ struct QuickPasteTimelineView: View {
         }
         .buttonStyle(.plain)
         .onHover { isHoveringQueueToggle = $0 }
-        .help(store.t(.queueRecordTooltip))
+        .help("\(store.t(.queueRecordTooltip)) (\(store.settings.shortcuts.togglePasteQueue.compactKeys))")
     }
 
     private func appendSearchToken(_ token: String) {

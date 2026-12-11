@@ -56,6 +56,8 @@ struct NotchLayoutRequest: Equatable {
     let showInlineInspector: Bool
     let hasInlineQueueBar: Bool
     let isHoveringPill: Bool
+    let isMagneticNear: Bool
+    let isDragWakeActive: Bool
     let shelfMode: NotchShelfMode
     let externalDisplayMode: NotchExternalDisplayMode
     let shelfSize: NotchShelfSize
@@ -70,7 +72,9 @@ struct NotchLayoutRequest: Equatable {
         showInlineInspector: Bool = false,
         hasInlineQueueBar: Bool,
         isHoveringPill: Bool,
-        shelfMode: NotchShelfMode = .carousel,
+        isMagneticNear: Bool = false,
+        isDragWakeActive: Bool = false,
+        shelfMode: NotchShelfMode = .commandList,
         externalDisplayMode: NotchExternalDisplayMode,
         shelfSize: NotchShelfSize,
         hideInFullScreen: Bool,
@@ -83,6 +87,8 @@ struct NotchLayoutRequest: Equatable {
         self.showInlineInspector = showInlineInspector
         self.hasInlineQueueBar = hasInlineQueueBar
         self.isHoveringPill = isHoveringPill
+        self.isMagneticNear = isMagneticNear
+        self.isDragWakeActive = isDragWakeActive
         self.shelfMode = shelfMode
         self.externalDisplayMode = externalDisplayMode
         self.shelfSize = shelfSize
@@ -127,11 +133,14 @@ enum NotchGeometryEngine {
     ) -> CGFloat {
         guard hasHardwareNotch else { return 0 }
         switch mode {
-        case .commandList, .bentoGrid:
+        case .commandList:
             // Split-wing header lives inside top `notchBaseHeight` (replaces 32pt non-notch header cleanly)
             return max(8, notchBaseHeight - 24)
         case .carousel:
             return max(24, notchBaseHeight - 4)
+        case .wingTabs:
+            // Split-wing top header sits inside `notchBaseHeight`, horizontal data strip sits cleanly below camera notch!
+            return max(4, notchBaseHeight - 30)
         }
     }
 
@@ -162,9 +171,14 @@ enum NotchGeometryEngine {
         // Clamp expanded width cleanly for narrow or portrait external monitors (e.g. 720px / 900px)
         let maxSafeShellWidth = max(400, screen.frame.width - 36)
         let desiredExpandedWidth: CGFloat = {
+            if request.isDragWakeActive && request.shelfMode == .wingTabs {
+                return max(560, request.shelfMode.preferredWidth)
+            }
             switch request.shelfMode {
             case .carousel: return request.shelfSize.preferredShellWidth
-            case .commandList, .bentoGrid: return request.shelfMode.preferredWidth
+            case .commandList: return request.shelfMode.preferredWidth
+            case .wingTabs:
+                return hasNotch ? max(724, screen.hardwareNotchWidth + 504) : request.shelfMode.preferredWidth
             }
         }()
         let preferredExpandedShellWidth = min(desiredExpandedWidth, maxSafeShellWidth)
@@ -176,6 +190,11 @@ enum NotchGeometryEngine {
             mode: request.shelfMode
         )
         let expandedShellHeight: CGFloat = {
+            if request.isDragWakeActive && request.shelfMode == .wingTabs {
+                // Temporarily expand Wing Tabs just enough to host the 3-slot Drop Drawer below the notch
+                let baseH = hasNotch ? (baseHeight + 58) : request.shelfMode.baseExpandedHeight
+                return max(baseH, baseHeight + 96)
+            }
             switch request.shelfMode {
             case .carousel:
                 let searchExtra: CGFloat = request.showSearchField ? 38 : 0
@@ -184,9 +203,10 @@ enum NotchGeometryEngine {
                 return request.shelfSize.expandedBaseHeight + notchHeightDelta + searchExtra + styleExtra + inspectorExtra + queueExtra
             case .commandList:
                 return request.shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
-            case .bentoGrid:
-                let searchExtra: CGFloat = request.showSearchField ? 36 : 0
-                return request.shelfMode.baseExpandedHeight + notchHeightDelta + searchExtra + queueExtra
+            case .wingTabs:
+                let baseH = hasNotch ? (baseHeight + 58) : request.shelfMode.baseExpandedHeight
+                let searchExtra: CGFloat = request.showSearchField ? 38 : 0
+                return baseH + searchExtra + queueExtra
             }
         }()
 
@@ -211,15 +231,17 @@ enum NotchGeometryEngine {
             interactiveTopHeight = shellHeight + 10
         } else if isWhisperEdge {
             // Ultra-slim top-bezel whisper bar: 9pt interactive height so menu bar icons below are 100% untouched!
-            shellWidth = request.isHoveringPill ? 108 : 64
+            shellWidth = request.isHoveringPill ? 108 : (request.isMagneticNear ? 84 : 64)
             shellHeight = 14
             panelWidth = 172
             panelHeight = 26
             interactiveTopHeight = 9
         } else {
             let notchAwareWidth = hasNotch ? max(312, screen.hardwareNotchWidth + 136) : 204
-            shellWidth = min(request.isHoveringPill ? notchAwareWidth + 16 : notchAwareWidth, maxSafeShellWidth)
-            shellHeight = request.isHoveringPill ? baseHeight + 3 : baseHeight
+            let magneticExtraW: CGFloat = request.isHoveringPill ? 16 : (request.isMagneticNear ? 10 : 0)
+            let magneticExtraH: CGFloat = request.isHoveringPill ? 3.5 : (request.isMagneticNear ? 2.5 : 0)
+            shellWidth = min(notchAwareWidth + magneticExtraW, maxSafeShellWidth)
+            shellHeight = baseHeight + magneticExtraH
             panelWidth = min(screen.frame.width, shellWidth + 56)
             panelHeight = max(64, baseHeight + 28)
             interactiveTopHeight = baseHeight + 8

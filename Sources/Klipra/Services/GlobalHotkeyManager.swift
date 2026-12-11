@@ -5,6 +5,7 @@ enum GlobalHotkeyAction: UInt32 {
     case toggleQuickPaste = 1
     case toggleNotchShelf = 2
     case pasteNextFromQueue = 3
+    case togglePasteQueue = 4
     case quickPasteSlot1 = 11
     case quickPasteSlot2 = 12
     case quickPasteSlot3 = 13
@@ -29,57 +30,41 @@ final class GlobalHotkeyManager {
     private var eventHandlerRef: EventHandlerRef?
 
     var onAction: ((GlobalHotkeyAction) -> Void)?
+    private var lastRegisteredShortcuts: CustomShortcuts = CustomShortcuts()
 
-    func register(
-        timelinePreset: TimelineHotkeyPreset = .ctrlCmdV,
-        notchPreset: NotchHotkeyPreset = .ctrlCmdN
-    ) {
+    func register(shortcuts: CustomShortcuts) {
+        lastRegisteredShortcuts = shortcuts
         unregisterAll()
         installHandlerIfNeeded()
 
-        let ctrlCmd: UInt32 = UInt32(cmdKey | controlKey)
-        let shiftCmd: UInt32 = UInt32(cmdKey | shiftKey)
-        let optCmd: UInt32 = UInt32(cmdKey | optionKey)
+        register(keyCode: shortcuts.toggleTimeline.keyCode, modifiers: shortcuts.toggleTimeline.carbonModifiers, action: .toggleQuickPaste)
+        register(keyCode: shortcuts.toggleNotch.keyCode, modifiers: shortcuts.toggleNotch.carbonModifiers, action: .toggleNotchShelf)
+        register(keyCode: shortcuts.togglePasteQueue.keyCode, modifiers: shortcuts.togglePasteQueue.carbonModifiers, action: .togglePasteQueue)
+        register(keyCode: shortcuts.pasteNextQueue.keyCode, modifiers: shortcuts.pasteNextQueue.carbonModifiers, action: .pasteNextFromQueue)
 
-        // Toggle Quick Paste Timeline
-        switch timelinePreset {
-        case .ctrlCmdV:
-            register(keyCode: UInt32(kVK_ANSI_V), modifiers: ctrlCmd, action: .toggleQuickPaste)
-        case .shiftCmdV:
-            register(keyCode: UInt32(kVK_ANSI_V), modifiers: shiftCmd, action: .toggleQuickPaste)
-        case .optCmdV:
-            register(keyCode: UInt32(kVK_ANSI_V), modifiers: optCmd, action: .toggleQuickPaste)
-        case .optSpace:
-            register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), action: .toggleQuickPaste)
+        if let slotMods = shortcuts.quickPasteSlotsModifier.carbonModifiers {
+            let digitCodes: [(Int, GlobalHotkeyAction)] = [
+                (kVK_ANSI_1, .quickPasteSlot1),
+                (kVK_ANSI_2, .quickPasteSlot2),
+                (kVK_ANSI_3, .quickPasteSlot3),
+                (kVK_ANSI_4, .quickPasteSlot4),
+                (kVK_ANSI_5, .quickPasteSlot5),
+                (kVK_ANSI_6, .quickPasteSlot6),
+                (kVK_ANSI_7, .quickPasteSlot7),
+                (kVK_ANSI_8, .quickPasteSlot8),
+                (kVK_ANSI_9, .quickPasteSlot9)
+            ]
+            for (code, action) in digitCodes {
+                register(keyCode: UInt32(code), modifiers: slotMods, action: action)
+            }
         }
+    }
 
-        // Toggle Notch Shelf
-        switch notchPreset {
-        case .ctrlCmdN:
-            register(keyCode: UInt32(kVK_ANSI_N), modifiers: ctrlCmd, action: .toggleNotchShelf)
-        case .shiftCmdN:
-            register(keyCode: UInt32(kVK_ANSI_N), modifiers: shiftCmd, action: .toggleNotchShelf)
-        case .optCmdN:
-            register(keyCode: UInt32(kVK_ANSI_N), modifiers: optCmd, action: .toggleNotchShelf)
-        }
-
-        // Control + Command + P -> Paste Next item from Paste Queue
-        register(keyCode: UInt32(kVK_ANSI_P), modifiers: ctrlCmd, action: .pasteNextFromQueue)
-
-        // Control + Command + 1..9 -> Instant Quick Paste of recent clips
-        let digitCodes: [(Int, GlobalHotkeyAction)] = [
-            (kVK_ANSI_1, .quickPasteSlot1),
-            (kVK_ANSI_2, .quickPasteSlot2),
-            (kVK_ANSI_3, .quickPasteSlot3),
-            (kVK_ANSI_4, .quickPasteSlot4),
-            (kVK_ANSI_5, .quickPasteSlot5),
-            (kVK_ANSI_6, .quickPasteSlot6),
-            (kVK_ANSI_7, .quickPasteSlot7),
-            (kVK_ANSI_8, .quickPasteSlot8),
-            (kVK_ANSI_9, .quickPasteSlot9)
-        ]
-        for (code, action) in digitCodes {
-            register(keyCode: UInt32(code), modifiers: ctrlCmd, action: action)
+    func setSuspendedForRecording(_ suspended: Bool) {
+        if suspended {
+            unregisterAll()
+        } else {
+            register(shortcuts: lastRegisteredShortcuts)
         }
     }
 

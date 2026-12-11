@@ -44,6 +44,7 @@ struct SettingsView: View {
     @State private var selectedSection: SettingsSection
     @State private var hoveredSection: SettingsSection? = nil
     @State private var newIgnoredBundleID: String = ""
+    @State private var activeRecorderID: String? = nil
     @State private var accessibilityGranted: Bool = PasteService.hasAccessibilityPermission
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var diskUsageText: String = "—"
@@ -421,8 +422,11 @@ struct SettingsView: View {
                         }
                     }
 
-                    Picker(store.t(.notchAnimationStyleLabel), selection: $store.settings.notchAnimationStyle) {
-                        ForEach(NotchAnimationStyle.allCases) { anim in
+                    Picker(store.t(.notchAnimationStyleLabel), selection: Binding(
+                        get: { store.settings.notchAnimationStyle.normalizedPrimary },
+                        set: { store.settings.notchAnimationStyle = $0 }
+                    )) {
+                        ForEach(NotchAnimationStyle.curatedPrimary) { anim in
                             Text(store.t(anim.l10nKey)).tag(anim)
                         }
                     }
@@ -461,49 +465,74 @@ struct SettingsView: View {
                 .frame(width: 248, height: 64)
 
             case .commandList:
+                // Miniature Split Inspector (Left List + Divider + Right Live Preview)
                 VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 4.5)
-                        .fill(Color.white.opacity(0.12))
-                        .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
-                        .frame(height: 12)
-                    ForEach(0..<4, id: \.self) { i in
-                        HStack(spacing: 4) {
-                            Capsule()
-                                .fill(i == 0 ? Color.white.opacity(0.80) : Color.clear)
-                                .frame(width: 2, height: 8)
-                            RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(i == 0 ? 0.55 : 0.22)).frame(width: 10, height: 10)
-                            VStack(alignment: .leading, spacing: 1.5) {
-                                RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(i == 0 ? 0.82 : 0.30)).frame(width: i == 0 ? 78 : 62, height: 3.5)
-                                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.20)).frame(width: 42, height: 2)
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.white.opacity(0.11))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
+                        .frame(height: 11)
+                    HStack(spacing: 6) {
+                        VStack(spacing: 3.5) {
+                            ForEach(0..<4, id: \.self) { i in
+                                HStack(spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(Color.white.opacity(i == 0 ? 0.68 : 0.24))
+                                        .frame(width: 8, height: 8)
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(Color.white.opacity(i == 0 ? 0.85 : 0.30))
+                                        .frame(maxWidth: .infinity, maxHeight: 3.5)
+                                }
+                                .padding(.horizontal, 3)
+                                .padding(.vertical, 2)
+                                .background(i == 0 ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
                             }
-                            Spacer()
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
-                        .background(i == 0 ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        .frame(width: 74)
+
+                        Rectangle().fill(Color.white.opacity(0.14)).frame(width: 0.6)
+
+                        VStack(alignment: .leading, spacing: 3.5) {
+                            RoundedRectangle(cornerRadius: 3.5)
+                                .fill(Color.white.opacity(0.14))
+                                .frame(height: 28)
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(Color.white.opacity(0.45))
+                                .frame(width: 72, height: 3)
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(Color.white.opacity(0.22))
+                                .frame(width: 52, height: 2.5)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .frame(width: 174, height: 86)
+                .padding(.vertical, 8)
+                .frame(width: 222, height: 84)
 
-            case .bentoGrid:
+            case .wingTabs:
+                // Miniature Split-Wing Top Bar + Slim Horizontal Quick-Chips Strip
                 VStack(spacing: 4) {
-                    ForEach(0..<2, id: \.self) { row in
-                        HStack(spacing: 5) {
-                            ForEach(0..<3, id: \.self) { col in
-                                let active = row == 0 && col == 0
-                                RoundedRectangle(cornerRadius: 4.5)
-                                    .fill(Color.white.opacity(active ? 0.22 : 0.10))
-                                    .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(active ? Color.white.opacity(0.65) : Color.clear, lineWidth: 1))
-                                    .frame(width: 50, height: 24)
-                            }
+                    HStack(spacing: 6) {
+                        Capsule().fill(Color.white.opacity(0.28)).frame(width: 34, height: 6)
+                        Spacer(minLength: 32)
+                        HStack(spacing: 3) {
+                            Circle().fill(Color.white.opacity(0.28)).frame(width: 6, height: 6)
+                            Circle().fill(Color.white.opacity(0.28)).frame(width: 6, height: 6)
+                        }
+                    }
+                    HStack(spacing: 4) {
+                        ForEach(0..<4, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.white.opacity(i == 0 ? 0.22 : 0.09))
+                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(i == 0 ? Color.white.opacity(0.55) : Color.clear, lineWidth: 0.8))
+                                .frame(width: i == 0 ? 58 : 44, height: 17)
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(width: 196, height: 74)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .frame(width: 236, height: 42)
             }
         }
         .background(shape.fill(notchPreviewBackground(for: style, enabled: enabled)))
@@ -531,25 +560,21 @@ struct SettingsView: View {
                 }
 
             case .commandList:
-                VStack(spacing: 2.5) {
-                    Capsule().fill(tint).frame(width: 24, height: 3.5)
-                    Capsule().fill(tint.opacity(0.55)).frame(width: 24, height: 3)
-                    Capsule().fill(tint.opacity(0.38)).frame(width: 24, height: 3)
-                    Capsule().fill(tint.opacity(0.24)).frame(width: 24, height: 3)
+                HStack(spacing: 3) {
+                    VStack(spacing: 2.5) {
+                        Capsule().fill(tint).frame(width: 12, height: 3)
+                        Capsule().fill(tint.opacity(0.45)).frame(width: 12, height: 2.5)
+                        Capsule().fill(tint.opacity(0.30)).frame(width: 12, height: 2.5)
+                    }
+                    Rectangle().fill(tint.opacity(0.28)).frame(width: 0.7, height: 14)
+                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.42)).frame(width: 16, height: 14)
                 }
 
-            case .bentoGrid:
-                VStack(spacing: 2.5) {
-                    HStack(spacing: 2.5) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(tint).frame(width: 10, height: 8)
-                        RoundedRectangle(cornerRadius: 1.5).fill(tint.opacity(0.48)).frame(width: 10, height: 8)
-                        RoundedRectangle(cornerRadius: 1.5).fill(tint.opacity(0.34)).frame(width: 10, height: 8)
-                    }
-                    HStack(spacing: 2.5) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(tint.opacity(0.34)).frame(width: 10, height: 8)
-                        RoundedRectangle(cornerRadius: 1.5).fill(tint.opacity(0.28)).frame(width: 10, height: 8)
-                        RoundedRectangle(cornerRadius: 1.5).fill(tint.opacity(0.22)).frame(width: 10, height: 8)
-                    }
+            case .wingTabs:
+                HStack(spacing: 4) {
+                    Capsule().fill(tint).frame(width: 14, height: 5)
+                    Capsule().fill(tint.opacity(0.25)).frame(width: 6, height: 5)
+                    Capsule().fill(tint.opacity(0.55)).frame(width: 12, height: 5)
                 }
             }
         }
@@ -692,68 +717,233 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Shortcuts
+    // MARK: - Shortcuts (Full Free Recording for All Global & In-App Shortcuts)
 
     private var shortcutsTab: some View {
-        Form {
+        let defaults = CustomShortcuts()
+
+        return Form {
             Section(store.t(.sectionGlobalHotkeys)) {
-                Picker(store.t(.shortcutToggleTimeline), selection: $store.settings.timelineHotkey) {
-                    ForEach(TimelineHotkeyPreset.allCases) { preset in
-                        Text(preset.displayKeys).tag(preset)
+                shortcutRecorderRow(
+                    id: "global.timeline",
+                    title: store.t(.shortcutToggleTimeline),
+                    combo: $store.settings.shortcuts.toggleTimeline,
+                    defaultCombo: defaults.toggleTimeline,
+                    isGlobal: true
+                )
+
+                shortcutRecorderRow(
+                    id: "global.notch",
+                    title: store.t(.shortcutToggleNotch),
+                    combo: $store.settings.shortcuts.toggleNotch,
+                    defaultCombo: defaults.toggleNotch,
+                    isGlobal: true
+                )
+
+                shortcutRecorderRow(
+                    id: "global.toggleQueue",
+                    title: store.t(.shortcutTogglePasteQueue),
+                    combo: $store.settings.shortcuts.togglePasteQueue,
+                    defaultCombo: defaults.togglePasteQueue,
+                    isGlobal: true
+                )
+
+                shortcutRecorderRow(
+                    id: "global.pasteNextQueue",
+                    title: store.t(.shortcutPasteQueue),
+                    combo: $store.settings.shortcuts.pasteNextQueue,
+                    defaultCombo: defaults.pasteNextQueue,
+                    isGlobal: true
+                )
+
+                Picker(store.t(.shortcutQuickPasteSlots), selection: $store.settings.shortcuts.quickPasteSlotsModifier) {
+                    ForEach(QuickPasteSlotsModifierPreset.allCases) { preset in
+                        Text(preset == .disabled ? store.t(.shortcutDisabled) : preset.displayRange).tag(preset)
                     }
                 }
-
-                Picker(store.t(.shortcutToggleNotch), selection: $store.settings.notchHotkey) {
-                    ForEach(NotchHotkeyPreset.allCases) { preset in
-                        Text(preset.displayKeys).tag(preset)
-                    }
-                }
-
-                shortcutRow(store.t(.shortcutPasteQueue), keys: "⌘ V / ⌃ ⌘ P")
-                shortcutRow(store.t(.shortcutQuickPasteSlots), keys: "⌃ ⌘ 1 … 9")
 
                 HStack {
                     Spacer()
                     Button(store.t(.resetDefaultShortcuts)) {
+                        activeRecorderID = nil
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        store.settings.shortcuts = CustomShortcuts()
                         store.settings.timelineHotkey = .ctrlCmdV
                         store.settings.notchHotkey = .ctrlCmdN
+                        store.settings.pasteQueueHotkey = .ctrlCmdE
                         store.showToast(store.t(.toastShortcutsReset))
                     }
-                    .disabled(store.settings.timelineHotkey == .ctrlCmdV && store.settings.notchHotkey == .ctrlCmdN)
+                    .disabled(!store.settings.shortcuts.hasCustomizations)
                 }
             }
 
             Section(store.t(.sectionInsideTimeline)) {
+                shortcutRecorderRow(
+                    id: "app.quickPreview",
+                    title: store.t(.shortcutQuickPreview),
+                    combo: $store.settings.shortcuts.quickPreview,
+                    defaultCombo: defaults.quickPreview,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.focusSearch",
+                    title: store.t(.shortcutFocusSearch),
+                    combo: $store.settings.shortcuts.focusSearch,
+                    defaultCombo: defaults.focusSearch,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.pinClip",
+                    title: store.t(.shortcutPinSelected),
+                    combo: $store.settings.shortcuts.pinClip,
+                    defaultCombo: defaults.pinClip,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.enqueueClip",
+                    title: store.t(.addToQueue),
+                    combo: $store.settings.shortcuts.enqueueClip,
+                    defaultCombo: defaults.enqueueClip,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.deleteClip",
+                    title: store.t(.shortcutDeleteSelected),
+                    combo: $store.settings.shortcuts.deleteClip,
+                    defaultCombo: defaults.deleteClip,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.undoDelete",
+                    title: store.t(.shortcutUndoDelete),
+                    combo: $store.settings.shortcuts.undoDelete,
+                    defaultCombo: defaults.undoDelete,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.newSnippet",
+                    title: store.t(.shortcutNewSnippet),
+                    combo: $store.settings.shortcuts.newSnippet,
+                    defaultCombo: defaults.newSnippet,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.copyPlainText",
+                    title: store.t(.shortcutCopyPlainOnly),
+                    combo: $store.settings.shortcuts.copyPlainText,
+                    defaultCombo: defaults.copyPlainText,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.toggleSort",
+                    title: "\(store.t(.sortRecent)) / \(store.t(.sortMostUsed))",
+                    combo: $store.settings.shortcuts.toggleSort,
+                    defaultCombo: defaults.toggleSort,
+                    isGlobal: false
+                )
+                shortcutRecorderRow(
+                    id: "app.resetFilters",
+                    title: store.t(.shortcutResetFilters),
+                    combo: $store.settings.shortcuts.resetFilters,
+                    defaultCombo: defaults.resetFilters,
+                    isGlobal: false
+                )
                 shortcutRow(store.t(.shortcutNavigateCards), keys: "← / → / Scroll")
                 shortcutRow(store.t(.shortcutJumpEdge), keys: "⌘ ← / ⌘ →")
                 shortcutRow(store.t(.shortcutCycleTabs), keys: "Tab / ⇧ Tab")
-                shortcutRow("\(store.t(.sortRecent)) / \(store.t(.sortMostUsed))", keys: "⌘ ⇧ S")
                 shortcutRow(store.t(.shortcutPasteSelected), keys: "Return")
                 shortcutRow(store.t(.shortcutPastePlainOCR), keys: "⇧ Return")
-                shortcutRow(store.t(.shortcutQuickPreview), keys: "Space")
-                shortcutRow(store.t(.shortcutCopyPlainOnly), keys: "⌘ ⇧ C")
-                shortcutRow(store.t(.shortcutResetFilters), keys: "⌘ ⇧ R")
-                shortcutRow(store.t(.shortcutPreviewSave), keys: "⌘ S")
-                shortcutRow(store.t(.shortcutNewSnippet), keys: "⌘ N")
-                shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F / ⌘ L")
-                shortcutRow(store.t(.shortcutPinSelected), keys: "⌘ P")
-                shortcutRow(store.t(.shortcutDeleteSelected), keys: "⌘ ⌫")
-                shortcutRow(store.t(.shortcutUndoDelete), keys: "⌘ Z")
                 shortcutRow(store.t(.shortcutSelectAll), keys: "⌘ A / ⌘Click / ⇧Click")
                 shortcutRow(store.t(.settings), keys: "⌘ ,")
                 shortcutRow(store.t(.close), keys: "Esc / ⌘ W")
             }
 
             Section(store.t(.tabNotchShelf)) {
-                shortcutRow(store.t(.notchModeSectionLabel), keys: "⌘ M")
+                shortcutRecorderRow(
+                    id: "notch.cycleMode",
+                    title: store.t(.notchModeSectionLabel),
+                    combo: $store.settings.shortcuts.cycleNotchMode,
+                    defaultCombo: defaults.cycleNotchMode,
+                    isGlobal: false
+                )
                 shortcutRow(store.t(.notchKeepOpenActive), keys: "L")
-                shortcutRow(store.t(.pinToTop), keys: "P")
-                shortcutRow(store.t(.shortcutFocusSearch), keys: "⌘ F")
-                shortcutRow(store.t(.shortcutQuickPasteSlots), keys: "⌘ 1 … 9")
+                shortcutRow(store.t(.shortcutQuickPasteSlots), keys: "1 … 9 / ⌘ 1 … 9")
             }
         }
         .formStyle(.grouped)
+        .onChange(of: activeRecorderID) { _, newID in
+            store.onShortcutRecordingStateChanged?(newID != nil)
+        }
+        .onDisappear {
+            activeRecorderID = nil
+            store.onShortcutRecordingStateChanged?(false)
+        }
+    }
+
+    private func shortcutRecorderRow(
+        id: String,
+        title: String,
+        combo: Binding<KeyCombo>,
+        defaultCombo: KeyCombo,
+        isGlobal: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+            Spacer()
+            if combo.wrappedValue != defaultCombo {
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    combo.wrappedValue = defaultCombo
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(store.t(.shortcutResetSingleTooltip))
+            }
+
+            ShortcutRecorderPill(
+                combo: combo.wrappedValue,
+                isRecording: activeRecorderID == id,
+                allowUnmodifiedSpecialKey: !isGlobal,
+                recordingPlaceholder: store.t(.shortcutPressKeys),
+                onToggleRecording: {
+                    activeRecorderID = (activeRecorderID == id) ? nil : id
+                },
+                onCancel: {
+                    if activeRecorderID == id {
+                        activeRecorderID = nil
+                    }
+                },
+                onRecorded: { newCombo in
+                    if isGlobal {
+                        let others = otherGlobalCombos(excluding: id)
+                        if others.contains(newCombo) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                            store.showToast(store.t(.shortcutConflictToast))
+                            activeRecorderID = nil
+                            return
+                        }
+                    }
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    combo.wrappedValue = newCombo
+                    activeRecorderID = nil
+                }
+            )
+        }
+    }
+
+    private func otherGlobalCombos(excluding id: String) -> [KeyCombo] {
+        let s = store.settings.shortcuts
+        var list: [KeyCombo] = []
+        if id != "global.timeline" { list.append(s.toggleTimeline) }
+        if id != "global.notch" { list.append(s.toggleNotch) }
+        if id != "global.toggleQueue" { list.append(s.togglePasteQueue) }
+        if id != "global.pasteNextQueue" { list.append(s.pasteNextQueue) }
+        return list
     }
 
     private func shortcutRow(_ title: String, keys: String) -> some View {
@@ -1536,5 +1726,96 @@ private struct NotchMaterialOptionCard: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
+    }
+}
+
+// MARK: - Native macOS Keyboard Shortcut Recorder Pill
+
+private final class ShortcutMonitorBox: ObservableObject {
+    var monitor: Any?
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        stop()
+    }
+}
+
+private struct ShortcutRecorderPill: View {
+    let combo: KeyCombo
+    let isRecording: Bool
+    let allowUnmodifiedSpecialKey: Bool
+    let recordingPlaceholder: String
+    let onToggleRecording: () -> Void
+    let onCancel: () -> Void
+    let onRecorded: (KeyCombo) -> Void
+
+    @StateObject private var monitorBox = ShortcutMonitorBox()
+    @State private var isHovering: Bool = false
+
+    private var pillFill: Color {
+        if isRecording { return Color.accentColor.opacity(0.14) }
+        return Color.primary.opacity(isHovering ? 0.10 : 0.065)
+    }
+
+    private var pillBorder: Color {
+        if isRecording { return Color.accentColor }
+        return Color.primary.opacity(isHovering ? 0.24 : 0.14)
+    }
+
+    var body: some View {
+        Button {
+            onToggleRecording()
+        } label: {
+            Text(isRecording ? recordingPlaceholder : combo.displayKeys)
+                .font(.system(size: 11.5, weight: .semibold, design: isRecording ? .default : .monospaced))
+                .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 96, minHeight: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(pillFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(pillBorder, lineWidth: isRecording ? 1.2 : 0.75)
+                )
+                .animation(.easeOut(duration: 0.12), value: isRecording)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .onChange(of: isRecording) { _, active in
+            if active {
+                startMonitoring()
+            } else {
+                monitorBox.stop()
+            }
+        }
+        .onDisappear {
+            monitorBox.stop()
+        }
+    }
+
+    private func startMonitoring() {
+        monitorBox.stop()
+        monitorBox.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Escape cancels recording cleanly
+            if event.keyCode == 53 {
+                onCancel()
+                return nil
+            }
+            if let captured = KeyCombo.from(event: event, allowUnmodifiedSpecialKey: allowUnmodifiedSpecialKey) {
+                onRecorded(captured)
+                return nil
+            }
+            // Swallow invalid bare keys while recording so they don't beep or scroll settings
+            return nil
+        }
     }
 }

@@ -291,6 +291,87 @@ final class QuickPastePanelController: NSObject {
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
         let isEditingTextField = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let shortcuts = store.settings.shortcuts
+
+        // --- Customizable In-App Shortcuts (checked dynamically first) ---
+        if shortcuts.focusSearch.matches(event) || (modifiers == .command && event.keyCode == 37) {
+            store.searchFocusTrigger = UUID()
+            return nil
+        }
+
+        if shortcuts.quickPreview.matches(event) {
+            if !isEditingTextField || shortcuts.quickPreview.carbonModifiers != 0 {
+                if store.previewClipID != nil {
+                    store.previewClipID = nil
+                } else if let selected = store.selectedClip {
+                    store.previewClipID = selected.id
+                }
+                return nil
+            }
+        }
+
+        if shortcuts.pinClip.matches(event), let selected = store.selectedClip {
+            if !isEditingTextField || shortcuts.pinClip.carbonModifiers != 0 {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                store.togglePin(selected)
+                return nil
+            }
+        }
+
+        if shortcuts.enqueueClip.matches(event), let selected = store.selectedClip {
+            if !isEditingTextField || shortcuts.enqueueClip.carbonModifiers != 0 {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                store.toggleInPasteQueue(selected)
+                return nil
+            }
+        }
+
+        if shortcuts.deleteClip.matches(event), !isEditingTextField {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            if store.hasMultiSelection {
+                store.deleteMultiSelected()
+                return nil
+            } else if let selected = store.selectedClip {
+                store.deleteClip(selected)
+                return nil
+            }
+        }
+
+        if shortcuts.undoDelete.matches(event), !isEditingTextField && store.canUndoDelete {
+            store.undoLastDelete()
+            return nil
+        }
+
+        if shortcuts.newSnippet.matches(event) {
+            if !isEditingTextField || shortcuts.newSnippet.carbonModifiers != 0 {
+                store.newSnippetTrigger = UUID()
+                return nil
+            }
+        }
+
+        if shortcuts.copyPlainText.matches(event), !isEditingTextField, let selected = store.selectedClip {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            store.copyClipWithoutClosing(selected, asPlainText: true)
+            return nil
+        }
+
+        if shortcuts.toggleSort.matches(event) {
+            let allOrders = ClipSortOrder.allCases
+            if let idx = allOrders.firstIndex(of: store.sortOrder) {
+                let next = allOrders[(idx + 1) % allOrders.count]
+                store.sortOrder = next
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                store.showToast(store.t(next.l10nKey))
+            }
+            return nil
+        }
+
+        if shortcuts.resetFilters.matches(event) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            store.resetAllFilters()
+            store.showToast(store.t(.toastFiltersReset))
+            return nil
+        }
 
         switch event.keyCode {
         case 53: // Escape: close preview -> clear multi-select -> clear search -> hide timeline
@@ -399,36 +480,10 @@ final class QuickPastePanelController: NSObject {
                 return nil
             }
 
-        case 8: // Cmd+C -> Copy selected clip without closing Timeline; Cmd+Shift+C -> Copy as Plain Text / OCR
-            if !isEditingTextField, let selected = store.selectedClip {
-                if modifiers == .command {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    store.copyClipWithoutClosing(selected, asPlainText: false)
-                    return nil
-                } else if modifiers == [.command, .shift] {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    store.copyClipWithoutClosing(selected, asPlainText: true)
-                    return nil
-                }
-            }
-
-        case 15: // Cmd+Shift+R -> Reset all active filters cleanly
-            if modifiers == [.command, .shift] {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.resetAllFilters()
-                store.showToast(store.t(.toastFiltersReset))
-                return nil
-            }
-
-        case 1: // Cmd+Shift+S -> Cycle sort order
-            if modifiers == [.command, .shift] {
-                let allOrders = ClipSortOrder.allCases
-                if let idx = allOrders.firstIndex(of: store.sortOrder) {
-                    let next = allOrders[(idx + 1) % allOrders.count]
-                    store.sortOrder = next
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.showToast(store.t(next.l10nKey))
-                }
+        case 8: // Cmd+C -> Copy selected clip without closing Timeline
+            if !isEditingTextField, modifiers == .command, let selected = store.selectedClip {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                store.copyClipWithoutClosing(selected, asPlainText: false)
                 return nil
             }
 
@@ -452,45 +507,10 @@ final class QuickPastePanelController: NSObject {
                 return nil
             }
 
-        case 45: // Cmd+N -> New snippet
-            if modifiers == .command {
-                store.newSnippetTrigger = UUID()
-                return nil
-            }
-
-        case 6: // Cmd+Z -> Undo last delete (when not typing in search field)
-            if modifiers == .command && !isEditingTextField && store.canUndoDelete {
-                store.undoLastDelete()
-                return nil
-            }
-
-        case 14: // Cmd+E -> Toggle selected clip in Paste Queue
-            if modifiers == .command, let selected = store.selectedClip {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.toggleInPasteQueue(selected)
-                return nil
-            }
-
         case 36, 76: // Return / Enter
             if store.previewClipID == nil, let selected = store.selectedClip {
                 let plain = modifiers.contains(.shift)
                 store.pasteClip(selected, asPlainText: plain)
-                return nil
-            }
-
-        case 49: // Spacebar -> Quick Preview toggle
-            if !isEditingTextField {
-                if store.previewClipID != nil {
-                    store.previewClipID = nil
-                } else if let selected = store.selectedClip {
-                    store.previewClipID = selected.id
-                }
-                return nil
-            }
-
-        case 3, 37: // Cmd+F / Cmd+L -> Focus search field
-            if modifiers == .command {
-                store.searchFocusTrigger = UUID()
                 return nil
             }
 
@@ -503,25 +523,6 @@ final class QuickPastePanelController: NSObject {
                         store.pasteClip(list[idx])
                         return nil
                     }
-                }
-            }
-
-        case 35: // Cmd+P -> Pin/Unpin
-            if modifiers == .command, let selected = store.selectedClip {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.togglePin(selected)
-                return nil
-            }
-
-        case 51: // Cmd+Backspace -> Delete selected (or multi-selected) clips (only when not editing search text)
-            if modifiers == .command && !isEditingTextField {
-                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                if store.hasMultiSelection {
-                    store.deleteMultiSelected()
-                    return nil
-                } else if let selected = store.selectedClip {
-                    store.deleteClip(selected)
-                    return nil
                 }
             }
 

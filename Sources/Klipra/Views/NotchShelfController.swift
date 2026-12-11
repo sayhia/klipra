@@ -145,9 +145,9 @@ final class NotchShelfController: NSObject {
             }
             .store(in: &cancellables)
 
-        // Resize expanded panel smoothly when inline Style Ribbon or Quick Inspector opens/closes
+        // Resize expanded panel smoothly when inline Style Ribbon, Quick Inspector, or Drag-to-Wake Drawer toggles
         notchModel.$showStyleDrawer
-            .combineLatest(notchModel.$showInlineInspector)
+            .combineLatest(notchModel.$showInlineInspector, notchModel.$isDragWakeActive)
             .removeDuplicates { $0 == $1 }
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -314,6 +314,8 @@ final class NotchShelfController: NSObject {
         notchModel.isPinnedOpen = false
         notchModel.isExpanded = false
         notchModel.isHoveringPill = false
+        notchModel.isMagneticNear = false
+        notchModel.isDragWakeActive = false
         notchModel.capturePulseClip = nil
         panel?.orderOut(nil)
     }
@@ -365,6 +367,8 @@ final class NotchShelfController: NSObject {
         forceShowInFullScreen = false
         notchModel.isPinnedOpen = false
         notchModel.isHoveringPill = false
+        notchModel.isMagneticNear = false
+        notchModel.isDragWakeActive = false
         notchModel.showStyleDrawer = false
         notchModel.showInlineInspector = false
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -387,11 +391,11 @@ final class NotchShelfController: NSObject {
         withAnimation(
             reduceMotion
                 ? .easeOut(duration: 0.14)
-                : .interpolatingSpring(mass: 0.84, stiffness: 285, damping: 22)
+                : store.settings.notchAnimationStyle.expandAnimation(reduceMotion: false)
         ) {
             notchModel.capturePulseClip = clip
         }
-        schedulePulseDismiss(after: peekLabel != nil ? 3.2 : 2.3)
+        schedulePulseDismiss(after: peekLabel != nil ? 3.0 : 1.4)
     }
 
     private func schedulePulseDismiss(after delay: TimeInterval) {
@@ -581,6 +585,8 @@ final class NotchShelfController: NSObject {
             showInlineInspector: notchModel.showInlineInspector,
             hasInlineQueueBar: !store.pasteQueueIDs.isEmpty,
             isHoveringPill: notchModel.isHoveringPill,
+            isMagneticNear: notchModel.isMagneticNear,
+            isDragWakeActive: notchModel.isDragWakeActive || notchModel.isDropTargeted,
             shelfMode: store.settings.notchShelfMode,
             externalDisplayMode: store.settings.notchExternalDisplayMode,
             shelfSize: store.settings.notchShelfSize,
@@ -695,6 +701,9 @@ final class NotchShelfController: NSObject {
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
         let isEditingText = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let shortcuts = store.settings.shortcuts
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
 
         // Cmd+W -> Collapse Notch Shelf cleanly (standard macOS panel close)
         if modifiers == .command && event.keyCode == 13 {
@@ -703,10 +712,11 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
-        // Cmd+F, Cmd+L, or '/' (when not typing) -> Toggle & focus inline Notch search bar
-        if (modifiers == .command && (event.charactersIgnoringModifiers?.lowercased() == "f" || event.charactersIgnoringModifiers?.lowercased() == "l"))
+        // Custom Focus Search shortcut, Cmd+L, or '/' (when not typing) -> Toggle & focus inline Notch search bar
+        if shortcuts.focusSearch.matches(event)
+            || (modifiers == .command && event.charactersIgnoringModifiers?.lowercased() == "l")
             || (!isEditingText && modifiers.isEmpty && event.charactersIgnoringModifiers == "/") {
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+            withAnimation(selAnim) {
                 if store.settings.notchShelfMode != .commandList {
                     notchModel.showSearchField = true
                 }
@@ -715,13 +725,11 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
-        // Cmd+M -> Cycle Notch Form & Interaction Mode live (Carousel / Command Pod / Bento Grid)
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "m" {
+        // Custom Cycle Notch Mode shortcut (default Cmd+M)
+        if shortcuts.cycleNotchMode.matches(event) {
             let nextMode = store.settings.notchShelfMode.next
             performHaptic(.alignment)
-            withAnimation(store.settings.notchAnimationStyle.expandAnimation(
-                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            )) {
+            withAnimation(store.settings.notchAnimationStyle.expandAnimation(reduceMotion: reduceMotion)) {
                 store.settings.notchShelfMode = nextMode
                 notchModel.showInlineInspector = false
                 notchModel.showStyleDrawer = false
@@ -730,6 +738,19 @@ final class NotchShelfController: NSObject {
                 store.tf(.notchModeSwitchedFormat, store.t(nextMode.l10nKey))
             )
             return nil
+        }
+
+        // Custom Quick Preview shortcut (default Space) -> Unified Quick Preview across ALL 3 Notch modes!
+        if shortcuts.quickPreview.matches(event) {
+            let allowEmptyCommandPreview = store.settings.notchShelfMode == .commandList && notchModel.searchQuery.isEmpty
+            let canTrigger = (!isEditingText || allowEmptyCommandPreview || shortcuts.quickPreview.carbonModifiers != 0)
+            if canTrigger, let selected = notchModel.selectedItem(in: store) {
+                suppressFocusRestoreOnNextCollapse = true
+                collapse(force: true)
+                store.selectedClipID = selected.id
+                store.previewClipID = selected.id
+                return nil
+            }
         }
 
         // Cmd+S -> Cycle Notch Visual Style live with subtle confirmation banner
@@ -745,15 +766,23 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
-        // Cmd+Z -> Undo last delete right inside expanded Notch Shelf (works in empty Command Pod too!)
-        if (!isEditingText || notchModel.searchQuery.isEmpty),
-           modifiers == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "z" {
+        // Custom Undo Delete shortcut (default Cmd+Z)
+        if (!isEditingText || notchModel.searchQuery.isEmpty), shortcuts.undoDelete.matches(event) {
             if store.undoLastDelete() {
                 performHaptic(.levelChange)
                 notchModel.ensureValidSelection(from: store)
                 return nil
             }
+        }
+
+        // Custom Copy Plain Text / OCR shortcut (default Cmd+Shift+C)
+        if (!isEditingText || notchModel.searchQuery.isEmpty),
+           shortcuts.copyPlainText.matches(event),
+           let selected = notchModel.selectedItem(in: store) {
+            store.copyClipWithoutClosing(selected, asPlainText: true)
+            notchModel.triggerPastedFeedback(for: selected.id)
+            performHaptic(.levelChange)
+            return nil
         }
 
         // Cmd+C -> Copy selected item without closing shelf (when not selecting text in search box)
@@ -767,31 +796,40 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
-        // Cmd+P -> Pin/Unpin selected item across all 4 modes (even while typing in Command Pod!)
-        if modifiers == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "p",
+        // Custom Pin/Unpin shortcut (default Cmd+P)
+        if shortcuts.pinClip.matches(event),
+           (!isEditingText || shortcuts.pinClip.carbonModifiers != 0),
            let selected = notchModel.selectedItem(in: store) {
             performHaptic(.alignment)
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+            withAnimation(selAnim) {
                 store.togglePin(selected)
             }
             notchModel.triggerPinSparkle(for: selected.id)
             return nil
         }
 
-        // Cmd+E -> Toggle selected item in/out of FIFO Paste Queue across all 4 modes
-        if modifiers == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "e",
+        // Custom Enqueue shortcut (default Cmd+E)
+        if shortcuts.enqueueClip.matches(event),
+           (!isEditingText || shortcuts.enqueueClip.carbonModifiers != 0),
            let selected = notchModel.selectedItem(in: store) {
             performHaptic(.alignment)
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+            withAnimation(selAnim) {
                 store.toggleInPasteQueue(selected)
             }
             return nil
         }
 
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
+        // Custom Delete shortcut (default Cmd+Backspace)
+        if shortcuts.deleteClip.matches(event),
+           (!isEditingText || notchModel.searchQuery.isEmpty),
+           let selected = notchModel.selectedItem(in: store) {
+            performHaptic(.generic)
+            withAnimation(selAnim) {
+                store.deleteClip(selected)
+                notchModel.ensureValidSelection(from: store)
+            }
+            return nil
+        }
 
         switch event.keyCode {
         case 53: // Layered Escape: Inline Inspector -> Style Drawer -> Search -> Collapse Shelf
@@ -823,7 +861,7 @@ final class NotchShelfController: NSObject {
                 let prev = notchModel.selectedItemID
                 withAnimation(selAnim) {
                     if modifiers == .command {
-                        notchModel.selectedItemID = notchModel.items(from: store).first?.id
+                        notchModel.selectAndScroll(to: notchModel.items(from: store).first?.id)
                     } else {
                         notchModel.moveSelection(by: -1, in: store)
                     }
@@ -842,7 +880,7 @@ final class NotchShelfController: NSObject {
                 let prev = notchModel.selectedItemID
                 withAnimation(selAnim) {
                     if modifiers == .command {
-                        notchModel.selectedItemID = notchModel.items(from: store).last?.id
+                        notchModel.selectAndScroll(to: notchModel.items(from: store).last?.id)
                     } else {
                         notchModel.moveSelection(by: 1, in: store)
                     }
@@ -856,21 +894,12 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 125: // Down arrow: Command Pod moves row down (even while searching!), Bento Grid moves 1 row down (+3)
+        case 125: // Down arrow: Split Inspector & Wing Tabs step forward; otherwise blur search
             let mode = store.settings.notchShelfMode
-            if mode == .commandList {
+            if mode == .commandList || (mode == .wingTabs && !isEditingText) {
                 let prev = notchModel.selectedItemID
                 withAnimation(selAnim) {
                     notchModel.moveSelection(by: 1, in: store)
-                }
-                if notchModel.selectedItemID != prev {
-                    performHaptic(.alignment)
-                }
-                return nil
-            } else if mode == .bentoGrid && !isEditingText {
-                let prev = notchModel.selectedItemID
-                withAnimation(selAnim) {
-                    notchModel.moveSelection(by: 3, in: store)
                 }
                 if notchModel.selectedItemID != prev {
                     performHaptic(.alignment)
@@ -882,21 +911,12 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 126: // Up arrow: Command Pod moves row up (even while searching!), Bento Grid moves 1 row up (-3)
+        case 126: // Up arrow: Split Inspector & Wing Tabs step backward
             let mode = store.settings.notchShelfMode
-            if mode == .commandList {
+            if mode == .commandList || (mode == .wingTabs && !isEditingText) {
                 let prev = notchModel.selectedItemID
                 withAnimation(selAnim) {
                     notchModel.moveSelection(by: -1, in: store)
-                }
-                if notchModel.selectedItemID != prev {
-                    performHaptic(.alignment)
-                }
-                return nil
-            } else if mode == .bentoGrid && !isEditingText {
-                let prev = notchModel.selectedItemID
-                withAnimation(selAnim) {
-                    notchModel.moveSelection(by: -3, in: store)
                 }
                 if notchModel.selectedItemID != prev {
                     performHaptic(.alignment)
@@ -906,36 +926,32 @@ final class NotchShelfController: NSObject {
 
         case 115: // Home -> first
             if !isEditingText {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                    notchModel.selectedItemID = notchModel.items(from: store).first?.id
+                withAnimation(selAnim) {
+                    notchModel.selectAndScroll(to: notchModel.items(from: store).first?.id)
                 }
                 return nil
             }
 
         case 119: // End -> last
             if !isEditingText {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                    notchModel.selectedItemID = notchModel.items(from: store).last?.id
+                withAnimation(selAnim) {
+                    notchModel.selectAndScroll(to: notchModel.items(from: store).last?.id)
                 }
                 return nil
             }
 
-        case 18, 19, 20, 21, 23, 22, 26, 28, 25: // Cmd+1..9 -> Instant paste slot (Bento Grid maps Cmd+1..6 to active page!)
-            if modifiers == .command || modifiers == [.command, .option] {
+        case 18, 19, 20, 21, 23, 22, 26, 28, 25: // 1..9 (when not typing) or Cmd+1..9 -> Instant paste slot (Option+Cmd -> queue)
+            let isBareDigit = !isEditingText && modifiers.isEmpty
+            if isBareDigit || modifiers == .command || modifiers == [.command, .option] {
                 let map: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8]
                 if let idx = map[event.keyCode] {
-                    let list: [ClipItem]
-                    if store.settings.notchShelfMode == .bentoGrid {
-                        list = notchModel.bentoPageInfo(in: store, pageSize: 6).pageItems
-                    } else {
-                        list = notchModel.items(from: store)
-                    }
+                    let list = notchModel.items(from: store)
                     if idx < list.count {
                         let target = list[idx]
                         notchModel.selectedItemID = target.id
                         if modifiers.contains(.option) {
                             performHaptic(.alignment)
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                            withAnimation(selAnim) {
                                 store.toggleInPasteQueue(target)
                             }
                         } else {
@@ -973,37 +989,20 @@ final class NotchShelfController: NSObject {
                 return nil
             }
 
-        case 49: // Space -> Carousel toggles In-Notch Quick Inspector; other modes & Shift+Space open full Quick Preview
-            let allowEmptyCommandSpace = store.settings.notchShelfMode == .commandList && notchModel.searchQuery.isEmpty
-            if (!isEditingText || allowEmptyCommandSpace), let selected = notchModel.selectedItem(in: store) {
-                if modifiers.contains(.shift) || store.settings.notchShelfMode != .carousel {
-                    suppressFocusRestoreOnNextCollapse = true
-                    collapse(force: true)
-                    store.selectedClipID = selected.id
-                    store.previewClipID = selected.id
-                } else {
-                    performHaptic(.alignment)
-                    withAnimation(selAnim) {
-                        notchModel.showInlineInspector.toggle()
-                    }
-                }
-                return nil
-            }
-
         case 12: // Q -> Toggle selected item in/out of FIFO Paste Queue
             if !isEditingText, modifiers.isEmpty, let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.alignment)
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                withAnimation(selAnim) {
                     store.toggleInPasteQueue(selected)
                 }
                 return nil
             }
 
-        case 35: // P (when not typing) or Cmd+P -> Pin/Unpin selected item
-            if ((!isEditingText && modifiers.isEmpty) || modifiers == .command),
+        case 35: // P (bare key when not typing) -> Pin/Unpin selected item
+            if !isEditingText, modifiers.isEmpty,
                let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.alignment)
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                withAnimation(selAnim) {
                     store.togglePin(selected)
                 }
                 notchModel.triggerPinSparkle(for: selected.id)
@@ -1013,16 +1012,14 @@ final class NotchShelfController: NSObject {
         case 37: // L -> Toggle Keep Shelf Open lock
             if !isEditingText, modifiers.isEmpty {
                 performHaptic(.alignment)
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                withAnimation(selAnim) {
                     notchModel.isPinnedOpen.toggle()
                 }
                 return nil
             }
 
-        case 51: // Backspace (when not typing) or Cmd+Backspace (when not editing non-empty search text) -> Delete selected item
-            let canDelete = (!isEditingText && modifiers.isEmpty)
-                || (modifiers == .command && (!isEditingText || notchModel.searchQuery.isEmpty))
-            if canDelete, let selected = notchModel.selectedItem(in: store) {
+        case 51: // Bare Backspace (when not typing) -> Delete selected item
+            if !isEditingText, modifiers.isEmpty, let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.generic)
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                     store.deleteClip(selected)
@@ -1039,18 +1036,20 @@ final class NotchShelfController: NSObject {
     }
 
     private func handleScrollWheelEvent(_ event: NSEvent) -> Bool {
-        // On collapsed pill: pull down expands; gentle sideways scroll peeks recent clips in the Dynamic Island!
+        // On collapsed pill: discrete mouse wheel or horizontal trackpad flick cycles recent clips like a watch crown;
+        // decisive downward trackpad pull expands immediately.
         if !notchModel.isExpanded {
-            if event.scrollingDeltaY < -3.5 {
+            if event.hasPreciseScrollingDeltas && event.scrollingDeltaY < -6.0 && abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) * 1.6 {
                 expandAnimated()
                 return true
             }
-            if abs(event.scrollingDeltaX) > max(3.5, abs(event.scrollingDeltaY)), !store.clips.isEmpty {
+            let crownDelta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+            if (!event.hasPreciseScrollingDeltas && abs(crownDelta) > 0.1) || abs(event.scrollingDeltaX) > max(3.5, abs(event.scrollingDeltaY)), !store.clips.isEmpty {
                 let now = Date()
-                guard now.timeIntervalSince(lastDiscreteScrollAt) >= 0.16 else { return true }
+                guard now.timeIntervalSince(lastDiscreteScrollAt) >= 0.14 else { return true }
                 lastDiscreteScrollAt = now
-                let step = event.scrollingDeltaX < 0 ? 1 : -1
-                let count = min(store.clips.count, 10)
+                let step = crownDelta < 0 ? 1 : -1
+                let count = min(store.clips.count, 12)
                 collapsedPeekIndex = (collapsedPeekIndex + step + count) % count
                 let peekClip = store.clips[collapsedPeekIndex]
                 performHaptic(.alignment)
@@ -1068,15 +1067,14 @@ final class NotchShelfController: NSObject {
             return false
         }
 
-        // In Command Pod mode, let native 120Hz trackpad inertia scroll the vertical list smoothly!
+        // In Split Inspector mode, let native 120Hz trackpad inertia scroll the left list & right preview smoothly!
         let mode = store.settings.notchShelfMode
         if mode == .commandList && event.hasPreciseScrollingDeltas {
             return false
         }
 
-        // Decisive upward two-finger trackpad flick collapses expanded shelf smoothly (only in Carousel/Mini Strip)
+        // Decisive upward two-finger trackpad flick collapses expanded shelf smoothly (in Filmstrip & Wing Tabs)
         if mode != .commandList,
-           mode != .bentoGrid,
            event.hasPreciseScrollingDeltas,
            event.momentumPhase.isEmpty,
            dy > 14,
@@ -1095,20 +1093,14 @@ final class NotchShelfController: NSObject {
 
         guard abs(dominantDelta) > 0.01 else { return true }
 
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
+
         let applyScrollStep: (Int) -> Void = { [weak self] step in
             guard let self else { return }
             let prev = self.notchModel.selectedItemID
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
-                if mode == .bentoGrid {
-                    let pageInfo = self.notchModel.bentoPageInfo(in: self.store, pageSize: 6)
-                    if pageInfo.totalPages > 1 {
-                        self.notchModel.jumpToBentoPage(pageInfo.page + step, in: self.store)
-                    } else {
-                        self.notchModel.moveSelection(by: step, in: self.store)
-                    }
-                } else {
-                    self.notchModel.moveSelection(by: step, in: self.store)
-                }
+            withAnimation(selAnim) {
+                self.notchModel.moveSelection(by: step, in: self.store)
             }
             if self.notchModel.selectedItemID != prev {
                 self.performHaptic(.alignment)
@@ -1116,9 +1108,9 @@ final class NotchShelfController: NSObject {
         }
 
         if !event.hasPreciseScrollingDeltas {
-            // Discrete mouse wheel: shifts one card (or flips one Bento page)
+            // Discrete mouse wheel: watch-crown detent step
             let now = Date()
-            let minInterval: TimeInterval = (mode == .bentoGrid) ? 0.16 : 0.055
+            let minInterval: TimeInterval = (mode == .wingTabs) ? 0.075 : 0.055
             guard now.timeIntervalSince(lastDiscreteScrollAt) >= minInterval else {
                 return true
             }
@@ -1127,13 +1119,13 @@ final class NotchShelfController: NSObject {
             return true
         }
 
-        // Continuous trackpad / Magic Mouse: ignore inertia tail
+        // Continuous trackpad / Magic Mouse: ignore inertia tail for crisp detent stepping
         if !event.momentumPhase.isEmpty {
             return true
         }
 
         scrollAccumulator += dominantDelta
-        let threshold: CGFloat = (mode == .bentoGrid) ? 44 : 32
+        let threshold: CGFloat = (mode == .wingTabs) ? 26 : 32
         if abs(scrollAccumulator) >= threshold {
             applyScrollStep(scrollAccumulator < 0 ? 1 : -1)
             scrollAccumulator = 0
@@ -1242,20 +1234,62 @@ final class NotchShelfController: NSObject {
         return store.settings.notchShelfMode == .commandList && editingText && !notchModel.searchQuery.isEmpty
     }
 
+    private func isCursorInExpandedHalo(expandX: CGFloat, expandY: CGFloat) -> Bool {
+        guard store.settings.notchShelfEnabled, let panel, !notchModel.isExpanded else { return false }
+        let mouseLoc = NSEvent.mouseLocation
+        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        guard let screen else { return false }
+        let metrics = NotchScreenMetrics.from(screen: screen)
+        let sol = NotchGeometryEngine.solve(
+            screen: metrics,
+            request: makeLayoutRequest(expanded: false, pulsing: notchModel.capturePulseClip != nil)
+        )
+        guard !sol.isSuppressedForFullScreen else { return false }
+        let halo = NSRect(
+            x: sol.hotZoneRect.minX - expandX,
+            y: sol.hotZoneRect.minY - expandY,
+            width: sol.hotZoneRect.width + expandX * 2,
+            height: sol.hotZoneRect.height + expandY
+        )
+        return halo.contains(mouseLoc)
+    }
+
     private func evaluateCursorHoverState() {
         guard store.settings.notchShelfEnabled, panel != nil else { return }
         let inside = isCursorInsideCurrentHotZone()
+        let isDraggingNow = NSEvent.pressedMouseButtons != 0
 
-        // Always keep collapsed pre-warm visual state synced with real cursor position
-        if !notchModel.isExpanded && notchModel.isHoveringPill != inside {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
-                notchModel.isHoveringPill = inside
+        // Reset Drag-to-Wake flag smoothly once mouse button is released and no active drop target remains
+        if notchModel.isDragWakeActive && !isDraggingNow && !notchModel.isDropTargeted {
+            withAnimation(store.settings.notchAnimationStyle.selectionAnimation(
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )) {
+                notchModel.isDragWakeActive = false
             }
         }
 
-        // Fast-path: user is dragging a file/image/text into the top notch -> expand immediately
-        if inside && !notchModel.isExpanded && NSEvent.pressedMouseButtons != 0 {
+        // Magnetic Hover Pull: subtle 3pt expansion as cursor approaches the collapsed Notch halo
+        if !notchModel.isExpanded {
+            let nearMagnetic = inside || isCursorInExpandedHalo(expandX: 28, expandY: 18)
+            let anim = store.settings.notchAnimationStyle.selectionAnimation(
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )
+            if notchModel.isMagneticNear != nearMagnetic {
+                withAnimation(anim) {
+                    notchModel.isMagneticNear = nearMagnetic
+                }
+            }
+            if notchModel.isHoveringPill != inside {
+                withAnimation(anim) {
+                    notchModel.isHoveringPill = inside
+                }
+            }
+        }
+
+        // Drag-to-Wake Fast-Path: dragging any file/image/text toward the top notch corridor opens Drop Drawer immediately!
+        if !notchModel.isExpanded && isDraggingNow && (inside || isCursorInExpandedHalo(expandX: 54, expandY: 22)) {
             lastCursorInsideHotZone = true
+            notchModel.isDragWakeActive = true
             expandAnimated()
             return
         }

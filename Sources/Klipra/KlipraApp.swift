@@ -78,8 +78,12 @@ final class AppCoordinator: ObservableObject {
             self?.applyActivationPolicy(showInDock: showInDock)
         }
 
-        store.onSettingsHotkeysChanged = { [weak self] timelinePreset, notchPreset in
-            self?.hotkeys.register(timelinePreset: timelinePreset, notchPreset: notchPreset)
+        store.onSettingsHotkeysChanged = { [weak self] shortcuts in
+            self?.hotkeys.register(shortcuts: shortcuts)
+        }
+
+        store.onShortcutRecordingStateChanged = { [weak self] isRecording in
+            self?.hotkeys.setSuspendedForRecording(isRecording)
         }
 
         store.onSettingsAppearanceChanged = { appearance in
@@ -148,6 +152,9 @@ final class AppCoordinator: ObservableObject {
                 self.toggleQuickPaste()
             case .toggleNotchShelf:
                 self.toggleNotchShelf()
+            case .togglePasteQueue:
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                self.store.togglePasteQueueMode()
             case .pasteNextFromQueue:
                 if let front = NSWorkspace.shared.frontmostApplication,
                    front.bundleIdentifier != Bundle.main.bundleIdentifier {
@@ -164,10 +171,7 @@ final class AppCoordinator: ObservableObject {
                 }
             }
         }
-        hotkeys.register(
-            timelinePreset: store.settings.timelineHotkey,
-            notchPreset: store.settings.notchHotkey
-        )
+        hotkeys.register(shortcuts: store.settings.shortcuts)
     }
 
     func showQuickPaste() {

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import SwiftUI
 
@@ -344,6 +345,293 @@ struct KlipraBackupPayload: Codable {
     }
 }
 
+// MARK: - Freely Recordable Keyboard Shortcut Model
+
+/// Represents any macOS keyboard shortcut using ANSI virtual key code + Carbon modifier bitmask.
+struct KeyCombo: Codable, Equatable, Hashable {
+    var keyCode: UInt32
+    var carbonModifiers: UInt32
+
+    static let cmdMask: UInt32 = UInt32(cmdKey)
+    static let shiftMask: UInt32 = UInt32(shiftKey)
+    static let optionMask: UInt32 = UInt32(optionKey)
+    static let controlMask: UInt32 = UInt32(controlKey)
+    static let allCarbonModifiersMask: UInt32 = cmdMask | shiftMask | optionMask | controlMask
+
+    init(keyCode: UInt32, carbonModifiers: UInt32) {
+        self.keyCode = keyCode
+        self.carbonModifiers = carbonModifiers & Self.allCarbonModifiersMask
+    }
+
+    init(keyCode: Int, carbonModifiers: UInt32) {
+        self.init(keyCode: UInt32(keyCode), carbonModifiers: carbonModifiers)
+    }
+
+    var eventModifierFlags: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if carbonModifiers & Self.controlMask != 0 { flags.insert(.control) }
+        if carbonModifiers & Self.optionMask != 0 { flags.insert(.option) }
+        if carbonModifiers & Self.shiftMask != 0 { flags.insert(.shift) }
+        if carbonModifiers & Self.cmdMask != 0 { flags.insert(.command) }
+        return flags
+    }
+
+    static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        let clean = flags.intersection([.control, .option, .shift, .command])
+        var mask: UInt32 = 0
+        if clean.contains(.control) { mask |= controlMask }
+        if clean.contains(.option) { mask |= optionMask }
+        if clean.contains(.shift) { mask |= shiftMask }
+        if clean.contains(.command) { mask |= cmdMask }
+        return mask
+    }
+
+    static func isFunctionKey(_ keyCode: UInt32) -> Bool {
+        let fKeys: Set<UInt32> = [
+            UInt32(kVK_F1), UInt32(kVK_F2), UInt32(kVK_F3), UInt32(kVK_F4),
+            UInt32(kVK_F5), UInt32(kVK_F6), UInt32(kVK_F7), UInt32(kVK_F8),
+            UInt32(kVK_F9), UInt32(kVK_F10), UInt32(kVK_F11), UInt32(kVK_F12)
+        ]
+        return fKeys.contains(keyCode)
+    }
+
+    /// Creates a validated shortcut from a live macOS key-down `NSEvent`.
+    /// Rejects bare `Esc` (reserved for cancelling recording) and bare typing keys when modifiers are required.
+    static func from(event: NSEvent, allowUnmodifiedSpecialKey: Bool = false) -> KeyCombo? {
+        let code = UInt32(event.keyCode)
+        // Escape (53) is reserved for cancelling recording
+        if code == UInt32(kVK_Escape) { return nil }
+        // Ignore pure modifier keys
+        let modifierOnlyCodes: Set<UInt32> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+        if modifierOnlyCodes.contains(code) { return nil }
+
+        let mods = carbonModifiers(from: event.modifierFlags)
+        let isSpecialUnmodified = isFunctionKey(code)
+            || code == UInt32(kVK_Space)
+            || code == UInt32(kVK_Delete)
+            || code == UInt32(kVK_ForwardDelete)
+
+        if mods == 0 {
+            if allowUnmodifiedSpecialKey && isSpecialUnmodified {
+                return KeyCombo(keyCode: code, carbonModifiers: 0)
+            }
+            if isFunctionKey(code) {
+                return KeyCombo(keyCode: code, carbonModifiers: 0)
+            }
+            return nil
+        }
+
+        // Reject bare Shift+letter for global hotkeys (would break normal capital letter typing)
+        if !allowUnmodifiedSpecialKey && mods == shiftMask && !isFunctionKey(code) {
+            return nil
+        }
+
+        return KeyCombo(keyCode: code, carbonModifiers: mods)
+    }
+
+    func matches(_ event: NSEvent) -> Bool {
+        guard UInt32(event.keyCode) == keyCode else { return false }
+        let mods = Self.carbonModifiers(from: event.modifierFlags)
+        return mods == carbonModifiers
+    }
+
+    var modifierSymbols: [String] {
+        var parts: [String] = []
+        if carbonModifiers & Self.controlMask != 0 { parts.append("⌃") }
+        if carbonModifiers & Self.optionMask != 0 { parts.append("⌥") }
+        if carbonModifiers & Self.shiftMask != 0 { parts.append("⇧") }
+        if carbonModifiers & Self.cmdMask != 0 { parts.append("⌘") }
+        return parts
+    }
+
+    var keySymbol: String {
+        Self.keyDisplayName(for: keyCode)
+    }
+
+    var displayKeys: String {
+        let parts = modifierSymbols + [keySymbol]
+        return parts.joined(separator: " ")
+    }
+
+    var compactKeys: String {
+        let mods = modifierSymbols.joined()
+        return mods + keySymbol
+    }
+
+    static func keyDisplayName(for code: UInt32) -> String {
+        switch Int(code) {
+        case kVK_ANSI_A: return "A"
+        case kVK_ANSI_B: return "B"
+        case kVK_ANSI_C: return "C"
+        case kVK_ANSI_D: return "D"
+        case kVK_ANSI_E: return "E"
+        case kVK_ANSI_F: return "F"
+        case kVK_ANSI_G: return "G"
+        case kVK_ANSI_H: return "H"
+        case kVK_ANSI_I: return "I"
+        case kVK_ANSI_J: return "J"
+        case kVK_ANSI_K: return "K"
+        case kVK_ANSI_L: return "L"
+        case kVK_ANSI_M: return "M"
+        case kVK_ANSI_N: return "N"
+        case kVK_ANSI_O: return "O"
+        case kVK_ANSI_P: return "P"
+        case kVK_ANSI_Q: return "Q"
+        case kVK_ANSI_R: return "R"
+        case kVK_ANSI_S: return "S"
+        case kVK_ANSI_T: return "T"
+        case kVK_ANSI_U: return "U"
+        case kVK_ANSI_V: return "V"
+        case kVK_ANSI_W: return "W"
+        case kVK_ANSI_X: return "X"
+        case kVK_ANSI_Y: return "Y"
+        case kVK_ANSI_Z: return "Z"
+        case kVK_ANSI_0: return "0"
+        case kVK_ANSI_1: return "1"
+        case kVK_ANSI_2: return "2"
+        case kVK_ANSI_3: return "3"
+        case kVK_ANSI_4: return "4"
+        case kVK_ANSI_5: return "5"
+        case kVK_ANSI_6: return "6"
+        case kVK_ANSI_7: return "7"
+        case kVK_ANSI_8: return "8"
+        case kVK_ANSI_9: return "9"
+        case kVK_Space: return "Space"
+        case kVK_Return, kVK_ANSI_KeypadEnter: return "↩"
+        case kVK_Tab: return "⇥"
+        case kVK_Delete: return "⌫"
+        case kVK_ForwardDelete: return "⌦"
+        case kVK_Escape: return "Esc"
+        case kVK_LeftArrow: return "←"
+        case kVK_RightArrow: return "→"
+        case kVK_UpArrow: return "↑"
+        case kVK_DownArrow: return "↓"
+        case kVK_Home: return "Home"
+        case kVK_End: return "End"
+        case kVK_PageUp: return "PgUp"
+        case kVK_PageDown: return "PgDn"
+        case kVK_ANSI_Minus: return "-"
+        case kVK_ANSI_Equal: return "="
+        case kVK_ANSI_LeftBracket: return "["
+        case kVK_ANSI_RightBracket: return "]"
+        case kVK_ANSI_Backslash: return "\\"
+        case kVK_ANSI_Semicolon: return ";"
+        case kVK_ANSI_Quote: return "'"
+        case kVK_ANSI_Comma: return ","
+        case kVK_ANSI_Period: return "."
+        case kVK_ANSI_Slash: return "/"
+        case kVK_ANSI_Grave: return "`"
+        case kVK_F1: return "F1"
+        case kVK_F2: return "F2"
+        case kVK_F3: return "F3"
+        case kVK_F4: return "F4"
+        case kVK_F5: return "F5"
+        case kVK_F6: return "F6"
+        case kVK_F7: return "F7"
+        case kVK_F8: return "F8"
+        case kVK_F9: return "F9"
+        case kVK_F10: return "F10"
+        case kVK_F11: return "F11"
+        case kVK_F12: return "F12"
+        default: return "Key\(code)"
+        }
+    }
+}
+
+enum QuickPasteSlotsModifierPreset: String, Codable, CaseIterable, Identifiable {
+    case ctrlCmd
+    case optCmd
+    case ctrlOpt
+    case ctrlShift
+    case disabled
+
+    var id: String { rawValue }
+
+    var carbonModifiers: UInt32? {
+        switch self {
+        case .ctrlCmd: return KeyCombo.controlMask | KeyCombo.cmdMask
+        case .optCmd: return KeyCombo.optionMask | KeyCombo.cmdMask
+        case .ctrlOpt: return KeyCombo.controlMask | KeyCombo.optionMask
+        case .ctrlShift: return KeyCombo.controlMask | KeyCombo.shiftMask
+        case .disabled: return nil
+        }
+    }
+
+    var displayRange: String {
+        switch self {
+        case .ctrlCmd: return "⌃ ⌘ 1 … 9"
+        case .optCmd: return "⌥ ⌘ 1 … 9"
+        case .ctrlOpt: return "⌃ ⌥ 1 … 9"
+        case .ctrlShift: return "⌃ ⇧ 1 … 9"
+        case .disabled: return "—"
+        }
+    }
+
+    var compactPrefix: String? {
+        switch self {
+        case .ctrlCmd: return "⌃⌘"
+        case .optCmd: return "⌥⌘"
+        case .ctrlOpt: return "⌃⌥"
+        case .ctrlShift: return "⌃⇧"
+        case .disabled: return nil
+        }
+    }
+}
+
+/// Complete customizable keyboard shortcuts across Global Hotkeys and In-App actions.
+struct CustomShortcuts: Codable, Equatable {
+    // Global Hotkeys (work from any app via Carbon)
+    var toggleTimeline: KeyCombo = KeyCombo(keyCode: kVK_ANSI_V, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+    var toggleNotch: KeyCombo = KeyCombo(keyCode: kVK_ANSI_N, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+    var togglePasteQueue: KeyCombo = KeyCombo(keyCode: kVK_ANSI_E, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+    var pasteNextQueue: KeyCombo = KeyCombo(keyCode: kVK_ANSI_P, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+    var quickPasteSlotsModifier: QuickPasteSlotsModifierPreset = .ctrlCmd
+
+    // In-App Panel Shortcuts (Timeline & Notch Shelf)
+    var quickPreview: KeyCombo = KeyCombo(keyCode: kVK_Space, carbonModifiers: 0)
+    var focusSearch: KeyCombo = KeyCombo(keyCode: kVK_ANSI_F, carbonModifiers: KeyCombo.cmdMask)
+    var pinClip: KeyCombo = KeyCombo(keyCode: kVK_ANSI_P, carbonModifiers: KeyCombo.cmdMask)
+    var enqueueClip: KeyCombo = KeyCombo(keyCode: kVK_ANSI_E, carbonModifiers: KeyCombo.cmdMask)
+    var deleteClip: KeyCombo = KeyCombo(keyCode: kVK_Delete, carbonModifiers: KeyCombo.cmdMask)
+    var undoDelete: KeyCombo = KeyCombo(keyCode: kVK_ANSI_Z, carbonModifiers: KeyCombo.cmdMask)
+    var newSnippet: KeyCombo = KeyCombo(keyCode: kVK_ANSI_N, carbonModifiers: KeyCombo.cmdMask)
+    var copyPlainText: KeyCombo = KeyCombo(keyCode: kVK_ANSI_C, carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask)
+    var cycleNotchMode: KeyCombo = KeyCombo(keyCode: kVK_ANSI_M, carbonModifiers: KeyCombo.cmdMask)
+    var toggleSort: KeyCombo = KeyCombo(keyCode: kVK_ANSI_S, carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask)
+    var resetFilters: KeyCombo = KeyCombo(keyCode: kVK_ANSI_R, carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask)
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = CustomShortcuts()
+        toggleTimeline = try c.decodeIfPresent(KeyCombo.self, forKey: .toggleTimeline) ?? d.toggleTimeline
+        toggleNotch = try c.decodeIfPresent(KeyCombo.self, forKey: .toggleNotch) ?? d.toggleNotch
+        togglePasteQueue = try c.decodeIfPresent(KeyCombo.self, forKey: .togglePasteQueue) ?? d.togglePasteQueue
+        pasteNextQueue = try c.decodeIfPresent(KeyCombo.self, forKey: .pasteNextQueue) ?? d.pasteNextQueue
+        quickPasteSlotsModifier = try c.decodeIfPresent(QuickPasteSlotsModifierPreset.self, forKey: .quickPasteSlotsModifier) ?? d.quickPasteSlotsModifier
+        quickPreview = try c.decodeIfPresent(KeyCombo.self, forKey: .quickPreview) ?? d.quickPreview
+        focusSearch = try c.decodeIfPresent(KeyCombo.self, forKey: .focusSearch) ?? d.focusSearch
+        pinClip = try c.decodeIfPresent(KeyCombo.self, forKey: .pinClip) ?? d.pinClip
+        enqueueClip = try c.decodeIfPresent(KeyCombo.self, forKey: .enqueueClip) ?? d.enqueueClip
+        deleteClip = try c.decodeIfPresent(KeyCombo.self, forKey: .deleteClip) ?? d.deleteClip
+        undoDelete = try c.decodeIfPresent(KeyCombo.self, forKey: .undoDelete) ?? d.undoDelete
+        newSnippet = try c.decodeIfPresent(KeyCombo.self, forKey: .newSnippet) ?? d.newSnippet
+        copyPlainText = try c.decodeIfPresent(KeyCombo.self, forKey: .copyPlainText) ?? d.copyPlainText
+        cycleNotchMode = try c.decodeIfPresent(KeyCombo.self, forKey: .cycleNotchMode) ?? d.cycleNotchMode
+        toggleSort = try c.decodeIfPresent(KeyCombo.self, forKey: .toggleSort) ?? d.toggleSort
+        resetFilters = try c.decodeIfPresent(KeyCombo.self, forKey: .resetFilters) ?? d.resetFilters
+    }
+
+    var hasCustomizations: Bool {
+        self != CustomShortcuts()
+    }
+
+    var allGlobalCombos: [KeyCombo] {
+        [toggleTimeline, toggleNotch, togglePasteQueue, pasteNextQueue]
+    }
+}
+
 enum TimelineHotkeyPreset: String, Codable, CaseIterable, Identifiable {
     case ctrlCmdV
     case shiftCmdV
@@ -351,6 +639,15 @@ enum TimelineHotkeyPreset: String, Codable, CaseIterable, Identifiable {
     case optSpace
 
     var id: String { rawValue }
+
+    var keyCombo: KeyCombo {
+        switch self {
+        case .ctrlCmdV: return KeyCombo(keyCode: kVK_ANSI_V, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+        case .shiftCmdV: return KeyCombo(keyCode: kVK_ANSI_V, carbonModifiers: KeyCombo.shiftMask | KeyCombo.cmdMask)
+        case .optCmdV: return KeyCombo(keyCode: kVK_ANSI_V, carbonModifiers: KeyCombo.optionMask | KeyCombo.cmdMask)
+        case .optSpace: return KeyCombo(keyCode: kVK_Space, carbonModifiers: KeyCombo.optionMask)
+        }
+    }
 
     var displayKeys: String {
         switch self {
@@ -378,6 +675,14 @@ enum NotchHotkeyPreset: String, Codable, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var keyCombo: KeyCombo {
+        switch self {
+        case .ctrlCmdN: return KeyCombo(keyCode: kVK_ANSI_N, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+        case .shiftCmdN: return KeyCombo(keyCode: kVK_ANSI_N, carbonModifiers: KeyCombo.shiftMask | KeyCombo.cmdMask)
+        case .optCmdN: return KeyCombo(keyCode: kVK_ANSI_N, carbonModifiers: KeyCombo.optionMask | KeyCombo.cmdMask)
+        }
+    }
+
     var displayKeys: String {
         switch self {
         case .ctrlCmdN: return "⌃ ⌘ N"
@@ -391,6 +696,42 @@ enum NotchHotkeyPreset: String, Codable, CaseIterable, Identifiable {
         case .ctrlCmdN: return "⌃⌘N"
         case .shiftCmdN: return "⇧⌘N"
         case .optCmdN: return "⌥⌘N"
+        }
+    }
+}
+
+enum PasteQueueHotkeyPreset: String, Codable, CaseIterable, Identifiable {
+    case ctrlCmdE
+    case shiftCmdE
+    case optCmdQ
+    case optCmdE
+
+    var id: String { rawValue }
+
+    var keyCombo: KeyCombo {
+        switch self {
+        case .ctrlCmdE: return KeyCombo(keyCode: kVK_ANSI_E, carbonModifiers: KeyCombo.controlMask | KeyCombo.cmdMask)
+        case .shiftCmdE: return KeyCombo(keyCode: kVK_ANSI_E, carbonModifiers: KeyCombo.shiftMask | KeyCombo.cmdMask)
+        case .optCmdQ: return KeyCombo(keyCode: kVK_ANSI_Q, carbonModifiers: KeyCombo.optionMask | KeyCombo.cmdMask)
+        case .optCmdE: return KeyCombo(keyCode: kVK_ANSI_E, carbonModifiers: KeyCombo.optionMask | KeyCombo.cmdMask)
+        }
+    }
+
+    var displayKeys: String {
+        switch self {
+        case .ctrlCmdE: return "⌃ ⌘ E"
+        case .shiftCmdE: return "⇧ ⌘ E"
+        case .optCmdQ: return "⌥ ⌘ Q"
+        case .optCmdE: return "⌥ ⌘ E"
+        }
+    }
+
+    var compactKeys: String {
+        switch self {
+        case .ctrlCmdE: return "⌃⌘E"
+        case .shiftCmdE: return "⇧⌘E"
+        case .optCmdQ: return "⌥⌘Q"
+        case .optCmdE: return "⌥⌘E"
         }
     }
 }
@@ -468,55 +809,55 @@ enum CardDensity: String, Codable, CaseIterable, Identifiable {
 }
 
 enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
-    case carousel
     case commandList
-    case bentoGrid
+    case carousel
+    case wingTabs
 
     var id: String { rawValue }
 
     var preferredWidth: CGFloat {
         switch self {
+        case .commandList: return 708
         case .carousel: return 788
-        case .commandList: return 520
-        case .bentoGrid: return 588
+        case .wingTabs: return 724
         }
     }
 
     var baseExpandedHeight: CGFloat {
         switch self {
+        case .commandList: return 344
         case .carousel: return 220
-        case .commandList: return 358
-        case .bentoGrid: return 288
+        case .wingTabs: return 88
         }
     }
 
     var systemImage: String {
         switch self {
-        case .carousel: return "rectangle.split.3x1.fill"
-        case .commandList: return "list.bullet.rectangle.portrait.fill"
-        case .bentoGrid: return "square.grid.3x2.fill"
+        case .commandList: return "sidebar.left"
+        case .carousel: return "film.stack"
+        case .wingTabs: return "rectangle.split.2x1.fill"
         }
     }
 
     var next: NotchShelfMode {
         let all = Self.allCases
-        guard let idx = all.firstIndex(of: self) else { return .carousel }
+        guard let idx = all.firstIndex(of: self) else { return .commandList }
         return all[(idx + 1) % all.count]
     }
 
     var l10nKey: L10nKey {
         switch self {
-        case .carousel: return .notchModeCarousel
         case .commandList: return .notchModeCommandList
-        case .bentoGrid: return .notchModeBentoGrid
+        case .carousel: return .notchModeCarousel
+        case .wingTabs: return .notchModeWingTabs
         }
     }
 
     var subtitleL10nKey: L10nKey {
         switch self {
-        case .carousel: return .notchModeCarouselDesc
         case .commandList: return .notchModeCommandListDesc
-        case .bentoGrid: return .notchModeBentoGridDesc
+        case .carousel: return .notchModeCarouselDesc
+        case .wingTabs: return .notchModeWingTabsDesc
         }
     }
 }
@@ -647,16 +988,27 @@ enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
     case bouncy
     case minimal
 
+    /// Streamlined 2-preset motion system in Settings: Apple Liquid Native & Crisp Linear.
+    static let curatedPrimary: [NotchAnimationStyle] = [.silky, .minimal]
+
     var id: String { rawValue }
+
+    var normalizedPrimary: NotchAnimationStyle {
+        self == .minimal ? .minimal : .silky
+    }
+
+    var isCrispLinear: Bool {
+        self == .minimal
+    }
 
     func expandAnimation(reduceMotion: Bool) -> Animation {
         if reduceMotion || self == .minimal {
             return .easeOut(duration: 0.14)
         }
         switch self {
-        case .silky: return .interpolatingSpring(mass: 0.88, stiffness: 265, damping: 23)
-        case .snappy: return .spring(response: 0.22, dampingFraction: 0.90)
-        case .bouncy: return .interpolatingSpring(mass: 0.80, stiffness: 290, damping: 16.5)
+        case .silky: return .spring(response: 0.26, dampingFraction: 0.88)
+        case .snappy: return .spring(response: 0.20, dampingFraction: 0.90)
+        case .bouncy: return .interpolatingSpring(mass: 0.80, stiffness: 290, damping: 18)
         case .minimal: return .easeOut(duration: 0.14)
         }
     }
@@ -666,9 +1018,9 @@ enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
             return .easeInOut(duration: 0.12)
         }
         switch self {
-        case .silky: return .spring(response: 0.27, dampingFraction: 0.88, blendDuration: 0.05)
-        case .snappy: return .spring(response: 0.20, dampingFraction: 0.94)
-        case .bouncy: return .spring(response: 0.30, dampingFraction: 0.78)
+        case .silky: return .spring(response: 0.24, dampingFraction: 0.90)
+        case .snappy: return .spring(response: 0.18, dampingFraction: 0.94)
+        case .bouncy: return .spring(response: 0.28, dampingFraction: 0.80)
         case .minimal: return .easeInOut(duration: 0.12)
         }
     }
@@ -678,9 +1030,9 @@ enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
             return .easeOut(duration: 0.12)
         }
         switch self {
-        case .silky: return .spring(response: 0.24, dampingFraction: 0.82)
-        case .snappy: return .spring(response: 0.17, dampingFraction: 0.90)
-        case .bouncy: return .spring(response: 0.28, dampingFraction: 0.68)
+        case .silky: return .spring(response: 0.20, dampingFraction: 0.88)
+        case .snappy: return .spring(response: 0.16, dampingFraction: 0.90)
+        case .bouncy: return .spring(response: 0.24, dampingFraction: 0.74)
         case .minimal: return .easeOut(duration: 0.12)
         }
     }
@@ -848,12 +1200,14 @@ struct AppSettings: Codable, Equatable {
     var cardDensity: CardDensity = .comfortable
     var timelineHotkey: TimelineHotkeyPreset = .ctrlCmdV
     var notchHotkey: NotchHotkeyPreset = .ctrlCmdN
+    var pasteQueueHotkey: PasteQueueHotkeyPreset = .ctrlCmdE
+    var shortcuts: CustomShortcuts = CustomShortcuts()
     var historyLimit: Int = 500
     var directPasteEnabled: Bool = true
     var pasteAsPlainTextByDefault: Bool = false
     var notchShelfEnabled: Bool = true
     var notchHoverToOpen: Bool = true
-    var notchShelfMode: NotchShelfMode = .carousel
+    var notchShelfMode: NotchShelfMode = .commandList
     var notchVisualStyle: NotchVisualStyle = .obsidian
     var notchAccentTint: NotchAccentTint = .dynamic
     var notchCardStyle: NotchCardStyle = .richVisual
@@ -895,12 +1249,32 @@ struct AppSettings: Codable, Equatable {
         cardDensity = try container.decodeIfPresent(CardDensity.self, forKey: .cardDensity) ?? defaults.cardDensity
         timelineHotkey = try container.decodeIfPresent(TimelineHotkeyPreset.self, forKey: .timelineHotkey) ?? defaults.timelineHotkey
         notchHotkey = try container.decodeIfPresent(NotchHotkeyPreset.self, forKey: .notchHotkey) ?? defaults.notchHotkey
+        pasteQueueHotkey = try container.decodeIfPresent(PasteQueueHotkeyPreset.self, forKey: .pasteQueueHotkey) ?? defaults.pasteQueueHotkey
+        if let decodedShortcuts = try container.decodeIfPresent(CustomShortcuts.self, forKey: .shortcuts) {
+            shortcuts = decodedShortcuts
+        } else {
+            var migrated = CustomShortcuts()
+            migrated.toggleTimeline = timelineHotkey.keyCombo
+            migrated.toggleNotch = notchHotkey.keyCombo
+            migrated.togglePasteQueue = pasteQueueHotkey.keyCombo
+            shortcuts = migrated
+        }
         historyLimit = try container.decodeIfPresent(Int.self, forKey: .historyLimit) ?? defaults.historyLimit
         directPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .directPasteEnabled) ?? defaults.directPasteEnabled
         pasteAsPlainTextByDefault = try container.decodeIfPresent(Bool.self, forKey: .pasteAsPlainTextByDefault) ?? defaults.pasteAsPlainTextByDefault
         notchShelfEnabled = try container.decodeIfPresent(Bool.self, forKey: .notchShelfEnabled) ?? defaults.notchShelfEnabled
         notchHoverToOpen = try container.decodeIfPresent(Bool.self, forKey: .notchHoverToOpen) ?? defaults.notchHoverToOpen
-        notchShelfMode = (try? container.decodeIfPresent(NotchShelfMode.self, forKey: .notchShelfMode)) ?? defaults.notchShelfMode
+        if let rawMode = try? container.decodeIfPresent(String.self, forKey: .notchShelfMode) {
+            if let parsed = NotchShelfMode(rawValue: rawMode) {
+                notchShelfMode = parsed
+            } else if rawMode == "bentoGrid" || rawMode == "miniStrip" {
+                notchShelfMode = .wingTabs
+            } else {
+                notchShelfMode = defaults.notchShelfMode
+            }
+        } else {
+            notchShelfMode = defaults.notchShelfMode
+        }
         notchVisualStyle = try container.decodeIfPresent(NotchVisualStyle.self, forKey: .notchVisualStyle) ?? defaults.notchVisualStyle
         notchAccentTint = try container.decodeIfPresent(NotchAccentTint.self, forKey: .notchAccentTint) ?? defaults.notchAccentTint
         notchCardStyle = try container.decodeIfPresent(NotchCardStyle.self, forKey: .notchCardStyle) ?? defaults.notchCardStyle

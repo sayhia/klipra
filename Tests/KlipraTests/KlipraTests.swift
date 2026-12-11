@@ -1325,6 +1325,7 @@ final class KlipraTests: XCTestCase {
                 showInlineInspector: false,
                 hasInlineQueueBar: false,
                 isHoveringPill: false,
+                shelfMode: .carousel,
                 externalDisplayMode: .autoHideEdge,
                 shelfSize: .standard,
                 hideInFullScreen: true,
@@ -1341,6 +1342,7 @@ final class KlipraTests: XCTestCase {
                 showInlineInspector: true,
                 hasInlineQueueBar: true,
                 isHoveringPill: false,
+                shelfMode: .carousel,
                 externalDisplayMode: .autoHideEdge,
                 shelfSize: .standard,
                 hideInFullScreen: true,
@@ -1360,13 +1362,13 @@ final class KlipraTests: XCTestCase {
     }
 
     func testNotchFourDifferentiatedFormModesGeometryAndBackwardsCompat() throws {
-        // Legacy JSON without notchShelfMode defaults cleanly to .carousel
+        // Legacy JSON without notchShelfMode defaults cleanly to .commandList (Split Inspector)
         let legacyJSON = #"{"notchShelfEnabled":true,"notchVisualStyle":"obsidian"}"#
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
-        XCTAssertEqual(decoded.notchShelfMode, .carousel)
+        XCTAssertEqual(decoded.notchShelfMode, .commandList)
 
         // Round-trip every NotchShelfMode & verify full cycling
-        var modeCursor = NotchShelfMode.carousel
+        var modeCursor = NotchShelfMode.commandList
         var seen: [NotchShelfMode] = []
         for _ in 0..<NotchShelfMode.allCases.count {
             seen.append(modeCursor)
@@ -1377,13 +1379,15 @@ final class KlipraTests: XCTestCase {
             modeCursor = modeCursor.next
         }
         XCTAssertEqual(Set(seen), Set(NotchShelfMode.allCases))
-        // Legacy "miniStrip" settings JSON gracefully falls back to .carousel without failing decode!
-        let legacyMiniStripJSON = #"{"notchShelfMode":"miniStrip","notchShelfEnabled":true}"#
-        let migrated = try JSONDecoder().decode(AppSettings.self, from: Data(legacyMiniStripJSON.utf8))
-        XCTAssertEqual(migrated.notchShelfMode, .carousel)
-        XCTAssertTrue(migrated.notchShelfEnabled)
+        // Legacy "miniStrip" & "bentoGrid" settings JSON gracefully migrate to .wingTabs without failing decode!
+        for legacyRaw in ["miniStrip", "bentoGrid"] {
+            let legacyModeJSON = #"{"notchShelfMode":"\#(legacyRaw)","notchShelfEnabled":true}"#
+            let migrated = try JSONDecoder().decode(AppSettings.self, from: Data(legacyModeJSON.utf8))
+            XCTAssertEqual(migrated.notchShelfMode, .wingTabs)
+            XCTAssertTrue(migrated.notchShelfEnabled)
+        }
 
-        XCTAssertEqual(modeCursor, .carousel)
+        XCTAssertEqual(modeCursor, .commandList)
         XCTAssertEqual(NotchShelfMode.allCases.count, 3)
         XCTAssertEqual(NotchVisualStyle.curatedPrimary.count, 4)
 
@@ -1413,8 +1417,8 @@ final class KlipraTests: XCTestCase {
         }
 
         let carousel = solve(.carousel)
-        let commandPod = solve(.commandList)
-        let bentoGrid = solve(.bentoGrid)
+        let splitInspector = solve(.commandList)
+        let wingTabs = solve(.wingTabs)
 
         // Every mode on a notched MacBook reserves >= safeAreaTop clearance above its interactive UI
         for mode in NotchShelfMode.allCases {
@@ -1437,18 +1441,19 @@ final class KlipraTests: XCTestCase {
             )
         }
 
-        // Command Pod has Spotlight proportions (< 540pt wide, > 340pt tall)
-        XCTAssertLessThan(commandPod.shellWidth, 540)
-        XCTAssertGreaterThan(commandPod.shellHeight, 340)
-        // Bento Grid is medium width and taller than Visual Deck carousel
-        XCTAssertGreaterThan(bentoGrid.shellWidth, commandPod.shellWidth)
-        XCTAssertLessThan(bentoGrid.shellWidth, carousel.shellWidth)
-        XCTAssertGreaterThan(bentoGrid.shellHeight, carousel.shellHeight)
+        // Split Inspector has spacious 2-column Raycast proportions (708pt wide, > 340pt tall)
+        XCTAssertEqual(splitInspector.shellWidth, 708, accuracy: 1)
+        XCTAssertGreaterThan(splitInspector.shellHeight, 340)
+        // Wing Tabs is ultra-slim (< 105pt tall, less than half of Filmstrip Tray!)
+        XCTAssertLessThanOrEqual(wingTabs.shellHeight, 105)
+        XCTAssertLessThan(wingTabs.shellHeight, carousel.shellHeight * 0.5)
+        // Filmstrip Tray is wide horizontal visual deck
+        XCTAssertGreaterThan(carousel.shellWidth, splitInspector.shellWidth)
         // All 3 modes have distinct (width, height) silhouettes
         let silhouettes = Set([
             "\(Int(carousel.shellWidth))x\(Int(carousel.shellHeight))",
-            "\(Int(commandPod.shellWidth))x\(Int(commandPod.shellHeight))",
-            "\(Int(bentoGrid.shellWidth))x\(Int(bentoGrid.shellHeight))"
+            "\(Int(splitInspector.shellWidth))x\(Int(splitInspector.shellHeight))",
+            "\(Int(wingTabs.shellWidth))x\(Int(wingTabs.shellHeight))"
         ])
         XCTAssertEqual(silhouettes.count, 3)
     }
@@ -1672,8 +1677,8 @@ final class KlipraTests: XCTestCase {
                 XCTAssertTrue(sol.hasHardwareNotch)
                 XCTAssertGreaterThanOrEqual(sol.notchBaseHeight, screen.safeAreaTop)
                 XCTAssertLessThanOrEqual(sol.panelFrame.width, screen.frame.width)
-                // Split-wing Command Pod & Bento Grid must stay sleek without bloated blank top foreheads
-                if mode == .commandList || mode == .bentoGrid {
+                // Split-wing Split Inspector & Wing Tabs must stay sleek without bloated blank top foreheads
+                if mode == .commandList || mode == .wingTabs {
                     let delta = sol.shellHeight - mode.baseExpandedHeight
                     XCTAssertLessThanOrEqual(delta, 20, "\(mode) split-wing header should add compact delta only")
                 }
@@ -1820,10 +1825,10 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(emerald.shadePalette.count, 5)
         XCTAssertGreaterThanOrEqual(emerald.harmonyPalette.count, 3)
 
-        // Ensure 3 curated notch modes only (miniStrip permanently removed & falls back cleanly in AppSettings)
-        XCTAssertEqual(NotchShelfMode.allCases, [.carousel, .commandList, .bentoGrid])
+        // Ensure 3 curated notch modes only (legacy miniStrip & bentoGrid migrate cleanly to .wingTabs)
+        XCTAssertEqual(NotchShelfMode.allCases, [.commandList, .carousel, .wingTabs])
         let legacySettings = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"notchShelfMode":"miniStrip"}"#.utf8))
-        XCTAssertEqual(legacySettings.notchShelfMode, .carousel)
+        XCTAssertEqual(legacySettings.notchShelfMode, .wingTabs)
     }
 
     // MARK: - Holistic Polish Phase 2 Regression Tests (v1.8.0)
@@ -1926,7 +1931,7 @@ final class KlipraTests: XCTestCase {
                 )
                 XCTAssertFalse(sol.hasHardwareNotch)
                 XCTAssertLessThanOrEqual(sol.panelFrame.width, externalScreen.frame.width)
-                XCTAssertGreaterThan(sol.shellHeight, 80)
+                XCTAssertGreaterThanOrEqual(sol.shellHeight, 44)
             }
         }
     }
@@ -2022,7 +2027,7 @@ final class KlipraTests: XCTestCase {
         settings.cardDensity = .compact
         settings.historyLimit = 750
         settings.autoCheckUpdates = false
-        settings.notchShelfMode = .bentoGrid
+        settings.notchShelfMode = .wingTabs
         settings.notchVisualStyle = .titanium
         settings.notchExternalDisplayMode = .belowMenuBar
         settings.notchTriggerMode = .hoverInstant
@@ -2035,11 +2040,167 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(decoded.cardDensity, .compact)
         XCTAssertEqual(decoded.historyLimit, 750)
         XCTAssertEqual(decoded.autoCheckUpdates, false)
-        XCTAssertEqual(decoded.notchShelfMode, .bentoGrid)
+        XCTAssertEqual(decoded.notchShelfMode, .wingTabs)
         XCTAssertEqual(decoded.notchVisualStyle, .titanium)
         XCTAssertEqual(decoded.notchExternalDisplayMode, .belowMenuBar)
         XCTAssertEqual(decoded.notchTriggerMode, .hoverInstant)
         XCTAssertEqual(decoded.notchCollapseDelay, .relaxed)
         XCTAssertEqual(decoded.ignoredBundleIDs, ["com.1password.1password", "com.bitwarden.desktop"])
+    }
+
+    func testNotchMagneticHoverDragWakeAndDualTrackMotionPresets() {
+        // Dual-track curated motion presets
+        XCTAssertEqual(NotchAnimationStyle.curatedPrimary, [.silky, .minimal])
+        XCTAssertEqual(NotchAnimationStyle.silky.normalizedPrimary, .silky)
+        XCTAssertEqual(NotchAnimationStyle.snappy.normalizedPrimary, .silky)
+        XCTAssertEqual(NotchAnimationStyle.bouncy.normalizedPrimary, .silky)
+        XCTAssertEqual(NotchAnimationStyle.minimal.normalizedPrimary, .minimal)
+        XCTAssertTrue(NotchAnimationStyle.minimal.isCrispLinear)
+        XCTAssertFalse(NotchAnimationStyle.silky.isCrispLinear)
+
+        // Magnetic Hover Pull gently expands collapsed notch before full hover
+        let mbp = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
+            safeAreaTop: 37,
+            hardwareNotchWidth: 196
+        )
+        let idleSol = NotchGeometryEngine.solve(
+            screen: mbp,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                isMagneticNear: false,
+                shelfMode: .wingTabs,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        let magneticSol = NotchGeometryEngine.solve(
+            screen: mbp,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                isMagneticNear: true,
+                shelfMode: .wingTabs,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertGreaterThan(magneticSol.shellWidth, idleSol.shellWidth)
+        XCTAssertGreaterThan(magneticSol.shellHeight, idleSol.shellHeight)
+
+        // Drag-to-Wake in Wing Tabs dynamically expands height for 3-slot Drop Drawer
+        let wingNormal = NotchGeometryEngine.solve(
+            screen: mbp,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                isDragWakeActive: false,
+                shelfMode: .wingTabs,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        let wingDragWake = NotchGeometryEngine.solve(
+            screen: mbp,
+            request: NotchLayoutRequest(
+                isExpanded: true,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                isDragWakeActive: true,
+                shelfMode: .wingTabs,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertGreaterThan(wingDragWake.shellHeight, wingNormal.shellHeight + 30)
+    }
+
+    @MainActor
+    func testPasteQueueGlobalHotkeyPresetAndToggleMode() throws {
+        // Legacy JSON without pasteQueueHotkey defaults cleanly to .ctrlCmdE
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{}"#.utf8))
+        XCTAssertEqual(legacy.pasteQueueHotkey, .ctrlCmdE)
+        XCTAssertEqual(PasteQueueHotkeyPreset.allCases.count, 4)
+
+        // Round-trip every PasteQueueHotkeyPreset
+        for preset in PasteQueueHotkeyPreset.allCases {
+            var s = AppSettings()
+            s.pasteQueueHotkey = preset
+            let rt = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+            XCTAssertEqual(rt.pasteQueueHotkey, preset)
+            XCTAssertFalse(preset.displayKeys.isEmpty)
+            XCTAssertFalse(preset.compactKeys.isEmpty)
+        }
+
+        // Toggle Paste Queue Mode: OFF -> ON (recording) -> OFF (stops & clears)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraQueueToggle_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        XCTAssertFalse(store.isQueueRecording)
+        XCTAssertTrue(store.pasteQueueIDs.isEmpty)
+
+        // Press 1: starts recording
+        store.togglePasteQueueMode()
+        XCTAssertTrue(store.isQueueRecording)
+
+        // Enqueue an item while active, then press 2: closes & clears cleanly
+        let c1 = store.addTextClip("Queued item")
+        XCTAssertEqual(store.pasteQueueIDs, [c1.id])
+        store.togglePasteQueueMode()
+        XCTAssertFalse(store.isQueueRecording)
+        XCTAssertTrue(store.pasteQueueIDs.isEmpty)
+    }
+
+    func testCustomShortcutsKeyComboFormattingRoundTripAndLegacyMigration() throws {
+        // KeyCombo formatting & display/compact symbols
+        let optSpace = KeyCombo(keyCode: 49, carbonModifiers: KeyCombo.optionMask)
+        XCTAssertEqual(optSpace.displayKeys, "⌥ Space")
+        XCTAssertEqual(optSpace.compactKeys, "⌥Space")
+
+        let cmdShiftK = KeyCombo(keyCode: 40, carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask)
+        XCTAssertEqual(cmdShiftK.displayKeys, "⇧ ⌘ K")
+        XCTAssertEqual(cmdShiftK.compactKeys, "⇧⌘K")
+
+        // Legacy settings JSON without `shortcuts` migrates old presets seamlessly
+        let legacyJSON = #"{"timelineHotkey":"optSpace","notchHotkey":"optCmdN","pasteQueueHotkey":"optCmdQ"}"#
+        let migrated = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(migrated.shortcuts.toggleTimeline, TimelineHotkeyPreset.optSpace.keyCombo)
+        XCTAssertEqual(migrated.shortcuts.toggleNotch, NotchHotkeyPreset.optCmdN.keyCombo)
+        XCTAssertEqual(migrated.shortcuts.togglePasteQueue, PasteQueueHotkeyPreset.optCmdQ.keyCombo)
+        XCTAssertTrue(migrated.shortcuts.hasCustomizations)
+
+        // Full CustomShortcuts round-trip
+        var custom = AppSettings()
+        custom.shortcuts.toggleTimeline = optSpace
+        custom.shortcuts.quickPreview = cmdShiftK
+        custom.shortcuts.quickPasteSlotsModifier = .optCmd
+        let rt = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(custom))
+        XCTAssertEqual(rt.shortcuts.toggleTimeline, optSpace)
+        XCTAssertEqual(rt.shortcuts.quickPreview, cmdShiftK)
+        XCTAssertEqual(rt.shortcuts.quickPasteSlotsModifier, .optCmd)
+        XCTAssertEqual(rt.shortcuts.allGlobalCombos.count, 4)
     }
 }
