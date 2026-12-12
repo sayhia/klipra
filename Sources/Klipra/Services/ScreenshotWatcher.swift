@@ -1,16 +1,14 @@
-import AppKit
 import Foundation
+import ImageIO
 
 final class ScreenshotWatcher {
     private final class DirectoryMonitor {
         let directory: URL
-        var fd: Int32
         var source: DispatchSourceFileSystemObject?
         var knownFiles: Set<String>
 
-        init(directory: URL, fd: Int32, knownFiles: Set<String>) {
+        init(directory: URL, knownFiles: Set<String>) {
             self.directory = directory
-            self.fd = fd
             self.knownFiles = knownFiles
         }
     }
@@ -25,10 +23,17 @@ final class ScreenshotWatcher {
         "cleanshot", "shottr", "pixpin", "snipaste", "xnapper", "ishot"
     ]
 
+    private static let pngEndMarker = Data([0x49, 0x45, 0x4E, 0x44]) // IEND
+
     private var monitors: [DirectoryMonitor] = []
+    private var activeSignature: (paths: [String], customPrefix: String?)?
     private let queue = DispatchQueue(label: "com.klipra.screenshot-watcher", qos: .utility)
 
     var onScreenshotDetected: ((URL) -> Void)?
+
+    deinit {
+        stop()
+    }
 
     static func resolveMacOSScreenshotDirectory() -> URL {
         if let defaults = UserDefaults(suiteName: "com.apple.screencapture"),
@@ -67,27 +72,65 @@ final class ScreenshotWatcher {
     }
 
     static func isLikelyScreenshotFilename(_ name: String, customPrefix: String? = nil) -> Bool {
+        isLikelyScreenshotFilename(name, loweredCustomPrefix: customPrefix?.lowercased())
+    }
+
+    private static func isLikelyScreenshotFilename(_ name: String, loweredCustomPrefix: String?) -> Bool {
         guard !name.hasPrefix(".") else { return false }
         let ext = (name as NSString).pathExtension.lowercased()
         guard supportedImageExtensions.contains(ext) else { return false }
         let lower = name.lowercased()
-        if let customPrefix, !customPrefix.isEmpty, lower.contains(customPrefix.lowercased()) {
+        if let loweredCustomPrefix, !loweredCustomPrefix.isEmpty, lower.contains(loweredCustomPrefix) {
             return true
         }
         return screenshotFilenameKeywords.contains { lower.contains($0) }
     }
 
+    /// Verifies image headers via ImageIO (and PNG trailing `IEND`) without decoding the full bitmap
+    /// or reading multi-megabyte screenshots into memory twice.
+    static func isReadableCompleteImage(at fileURL: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else {
+            return false
+        }
+        if fileURL.pathExtension.lowercased() == "png" {
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+            defer { try? handle.close() }
+            guard let fileSize = try? handle.seekToEnd(), fileSize >= 12 else { return false }
+            let tailStart = fileSize > 64 ? fileSize - 64 : 0
+            guard (try? handle.seek(toOffset: tailStart)) != nil,
+                  let tail = try? handle.readToEnd(),
+                  tail.range(of: pngEndMarker) != nil else {
+                return false
+            }
+        }
+        return true
+    }
+
     func start() {
-        stop()
         let directories = Self.resolveWatchedDirectories()
-        let customPrefix = Self.customMacOSScreenshotPrefix()
+        let loweredPrefix = Self.customMacOSScreenshotPrefix()?.lowercased()
+        let paths = directories.map { $0.standardizedFileURL.path }
+        if !monitors.isEmpty,
+           let activeSignature,
+           activeSignature.paths == paths,
+           activeSignature.customPrefix == loweredPrefix {
+            return
+        }
+        stop()
+        activeSignature = (paths, loweredPrefix)
 
         for directory in directories {
             let fd = open(directory.path, O_EVTONLY)
             guard fd >= 0 else { continue }
 
-            let initialKnown = currentImageFilenames(in: directory, customPrefix: customPrefix)
-            let monitor = DirectoryMonitor(directory: directory, fd: fd, knownFiles: initialKnown)
+            let initialKnown = currentImageFilenames(in: directory, loweredCustomPrefix: loweredPrefix)
+            let monitor = DirectoryMonitor(directory: directory, knownFiles: initialKnown)
             let src = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd,
                 eventMask: [.write, .rename, .extend],
@@ -95,13 +138,11 @@ final class ScreenshotWatcher {
             )
             src.setEventHandler { [weak self, weak monitor] in
                 guard let self, let monitor else { return }
-                self.scanForNewScreenshots(in: monitor, customPrefix: customPrefix)
+                self.scanForNewScreenshots(in: monitor, loweredCustomPrefix: loweredPrefix)
             }
-            src.setCancelHandler { [weak monitor] in
-                if let fd = monitor?.fd, fd >= 0 {
-                    close(fd)
-                    monitor?.fd = -1
-                }
+            // Capture `fd` directly by value so `close(fd)` still runs after `stop()` releases `monitor`.
+            src.setCancelHandler {
+                close(fd)
             }
             monitor.source = src
             monitors.append(monitor)
@@ -110,6 +151,7 @@ final class ScreenshotWatcher {
     }
 
     func stop() {
+        activeSignature = nil
         for monitor in monitors {
             monitor.source?.cancel()
             monitor.source = nil
@@ -117,15 +159,15 @@ final class ScreenshotWatcher {
         monitors.removeAll()
     }
 
-    private func currentImageFilenames(in directory: URL, customPrefix: String?) -> Set<String> {
+    private func currentImageFilenames(in directory: URL, loweredCustomPrefix: String?) -> Set<String> {
         guard let entries = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
             return []
         }
-        return Set(entries.filter { Self.isLikelyScreenshotFilename($0, customPrefix: customPrefix) })
+        return Set(entries.filter { Self.isLikelyScreenshotFilename($0, loweredCustomPrefix: loweredCustomPrefix) })
     }
 
-    private func scanForNewScreenshots(in monitor: DirectoryMonitor, customPrefix: String?) {
-        let current = currentImageFilenames(in: monitor.directory, customPrefix: customPrefix)
+    private func scanForNewScreenshots(in monitor: DirectoryMonitor, loweredCustomPrefix: String?) {
+        let current = currentImageFilenames(in: monitor.directory, loweredCustomPrefix: loweredCustomPrefix)
         let added = current.subtracting(monitor.knownFiles)
         monitor.knownFiles = current
 
@@ -135,16 +177,14 @@ final class ScreenshotWatcher {
         }
     }
 
-    /// Retries reading newly written screenshots with exponential backoff so large 5K Retina PNGs
+    /// Retries validating newly written screenshots with exponential backoff so large 5K Retina PNGs
     /// or iCloud Desktop flush delays are never dropped prematurely.
     private func deliverScreenshotWithRetry(_ fileURL: URL, retryDelays: [TimeInterval]) {
         guard let delay = retryDelays.first else { return }
         let remaining = Array(retryDelays.dropFirst())
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
-            if let data = try? Data(contentsOf: fileURL),
-               !data.isEmpty,
-               NSImage(data: data) != nil {
+            if Self.isReadableCompleteImage(at: fileURL) {
                 DispatchQueue.main.async { [weak self] in
                     self?.onScreenshotDetected?(fileURL)
                 }

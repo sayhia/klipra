@@ -39,6 +39,7 @@ struct QuickPasteTimelineView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(KlipraGlassRimOverlay(cornerRadius: 16, lineWidth: 0.9))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
@@ -68,6 +69,12 @@ struct QuickPasteTimelineView: View {
         }
         .onDisappear {
             isTimelineVisible = false
+            isHoveringCarousel = false
+            isHoveringAddCollection = false
+            isHoveringSourceFilter = false
+            isHoveringQueueToggle = false
+            isHoveringCheatSheet = false
+            dropTargetedCollectionID = nil
         }
         .task(id: isTimelineVisible) {
             guard isTimelineVisible else { return }
@@ -108,7 +115,10 @@ struct QuickPasteTimelineView: View {
                         }
                         Divider()
                         Button(store.t(.clearSearchHistory), role: .destructive) {
-                            store.clearRecentSearches()
+                            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                                store.clearRecentSearches()
+                            }
                         }
                     } label: {
                         Image(systemName: "clock.arrow.circlepath")
@@ -119,6 +129,7 @@ struct QuickPasteTimelineView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help(store.t(.recentSearchesLabel))
+                    .accessibilityLabel(store.t(.recentSearchesLabel))
                 }
 
                 // Quick Structured Search Syntax Helper Menu
@@ -155,6 +166,7 @@ struct QuickPasteTimelineView: View {
                 if !store.searchQuery.isEmpty {
                     Text("\(store.filteredClips.count)/\(store.clips.count)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
@@ -162,7 +174,7 @@ struct QuickPasteTimelineView: View {
                         .background(Color.primary.opacity(0.08), in: Capsule())
 
                     Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                             store.searchQuery = ""
                         }
                     } label: {
@@ -170,7 +182,10 @@ struct QuickPasteTimelineView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                    .klipraHoverEffect(idleOpacity: 0.78, hoverOpacity: 1.0)
+                    .help(store.t(.resetFilters))
+                    .accessibilityLabel(store.t(.resetFilters))
                 }
             }
             .padding(.horizontal, 10)
@@ -184,7 +199,8 @@ struct QuickPasteTimelineView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 1)
             )
-            .animation(.easeOut(duration: 0.14), value: isSearchFocused)
+            .shadow(color: Color.accentColor.opacity(isSearchFocused ? 0.14 : 0), radius: 5, y: 0)
+            .animation(KlipraMotion.micro(reduceMotion: reduceMotion), value: isSearchFocused)
 
             pillDivider
 
@@ -223,8 +239,8 @@ struct QuickPasteTimelineView: View {
                                 Capsule()
                                     .strokeBorder(col.accentColor, lineWidth: isDropTarget ? 2 : 0)
                             )
-                            .scaleEffect(isDropTarget ? 1.07 : 1.0)
-                            .animation(.spring(response: 0.2, dampingFraction: 0.78), value: isDropTarget)
+                            .scaleEffect(isDropTarget && !reduceMotion ? 1.07 : 1.0)
+                            .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isDropTarget)
                             .onDrop(
                                 of: [.utf8PlainText, .fileURL, .image, .url, .data],
                                 isTargeted: Binding(
@@ -239,6 +255,7 @@ struct QuickPasteTimelineView: View {
                                 )
                             ) { _ in
                                 guard let clipID = store.draggingClipID else { return false }
+                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                 store.addClip(clipID, toCollection: col.id)
                                 store.draggingClipID = nil
                                 return true
@@ -248,7 +265,10 @@ struct QuickPasteTimelineView: View {
                                     editingCollection = col
                                 }
                                 Button(store.t(.deleteCollection), role: .destructive) {
-                                    store.deleteCollection(col)
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                                    withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                                        store.deleteCollection(col)
+                                    }
                                 }
                             }
                             .popover(
@@ -272,11 +292,12 @@ struct QuickPasteTimelineView: View {
                             .foregroundStyle(isHoveringAddCollection ? .primary : .secondary)
                             .frame(width: 24, height: 24)
                             .background(Color.primary.opacity(isHoveringAddCollection ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .animation(.easeOut(duration: 0.12), value: isHoveringAddCollection)
+                            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringAddCollection)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                     .onHover { isHoveringAddCollection = $0 }
                     .help(store.t(.newCollection))
+                    .accessibilityLabel(store.t(.newCollection))
                     .popover(isPresented: $showNewCollectionPopover) {
                         NewCollectionSheet()
                             .environmentObject(store)
@@ -299,14 +320,19 @@ struct QuickPasteTimelineView: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .padding(.trailing, 10)
             }
+            .klipraHorizontalEdgeFade(trailing: 14)
 
             // Right utility actions
             HStack(spacing: 5) {
                 // Source App Filter Menu
                 Menu {
                     Button {
-                        store.selectedSourceApp = nil
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.selectedSourceApp = nil
+                        }
                     } label: {
                         Label(store.t(.allApps), systemImage: store.selectedSourceApp == nil ? "checkmark" : "app.dashed")
                     }
@@ -314,7 +340,10 @@ struct QuickPasteTimelineView: View {
                         Divider()
                         ForEach(store.availableSourceApps, id: \.self) { appName in
                             Button {
-                                store.selectedSourceApp = appName
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                                    store.selectedSourceApp = appName
+                                }
                             } label: {
                                 Label(appName, systemImage: store.selectedSourceApp == appName ? "checkmark" : "app")
                             }
@@ -350,13 +379,14 @@ struct QuickPasteTimelineView: View {
                                   ? Color.accentColor.opacity(isHoveringSourceFilter ? 0.18 : 0.12)
                                   : Color.primary.opacity(isHoveringSourceFilter ? 0.10 : 0.05))
                     )
-                    .animation(.easeOut(duration: 0.12), value: isHoveringSourceFilter)
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringSourceFilter)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .onHover { isHoveringSourceFilter = $0 }
                 .help(store.t(.filterByApp))
+                .accessibilityLabel(store.t(.filterByApp))
 
                 // Paste Queue Recording Mode Toggle
                 queueRecordingToolbarButton
@@ -369,8 +399,9 @@ struct QuickPasteTimelineView: View {
                         .font(.system(size: 12.5))
                         .modifier(TimelineIconHoverStyle())
                 }
-                .buttonStyle(.plain)
-                .help("\(store.t(.newSnippet)) (⌘N)")
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
+                .help("\(store.t(.newSnippet)) (\(store.settings.shortcuts.newSnippet.compactKeys))")
+                .accessibilityLabel(store.t(.newSnippet))
                 .popover(isPresented: $showNewSnippetPopover) {
                     NewSnippetSheet()
                         .environmentObject(store)
@@ -384,7 +415,7 @@ struct QuickPasteTimelineView: View {
                         .font(.system(size: 12.5))
                         .modifier(TimelineIconHoverStyle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                 .help(store.t(.eyedropperTooltip))
                 .accessibilityLabel(store.t(.eyedropperTooltip))
 
@@ -396,7 +427,7 @@ struct QuickPasteTimelineView: View {
                         .font(.system(size: 12.5))
                         .modifier(TimelineIconHoverStyle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                 .help(store.t(.takeScreenshotTooltip))
                 .accessibilityLabel(store.t(.takeScreenshotTooltip))
 
@@ -418,6 +449,7 @@ struct QuickPasteTimelineView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(store.t(.languageTooltip))
+                .accessibilityLabel(store.t(.languageTooltip))
 
                 Button {
                     onToggleNotch()
@@ -426,19 +458,22 @@ struct QuickPasteTimelineView: View {
                         .font(.system(size: 13))
                         .modifier(TimelineIconHoverStyle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                 .help("\(store.t(.tabNotchShelf)) (\(store.settings.shortcuts.toggleNotch.compactKeys))")
+                .accessibilityLabel(store.t(.tabNotchShelf))
 
                 Button {
                     store.togglePause()
                 } label: {
                     Image(systemName: store.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 11.5))
+                        .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(store.isPaused ? .orange : .primary)
                         .modifier(TimelineIconHoverStyle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                 .help(store.t(store.isPaused ? .resumeCaptureTooltip : .pauseCaptureTooltip))
+                .accessibilityLabel(store.t(store.isPaused ? .resumeCaptureTooltip : .pauseCaptureTooltip))
 
                 Button {
                     onOpenSettings()
@@ -456,7 +491,7 @@ struct QuickPasteTimelineView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                 .help(store.t(.settings))
                 .accessibilityLabel(store.t(.settings))
 
@@ -468,7 +503,7 @@ struct QuickPasteTimelineView: View {
                         .foregroundStyle(.secondary)
                         .modifier(TimelineIconHoverStyle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
                 .help("\(store.t(.close)) (Esc)")
                 .accessibilityLabel(store.t(.close))
             }
@@ -480,13 +515,13 @@ struct QuickPasteTimelineView: View {
     private var queueRecordingToolbarButton: some View {
         let isRecording = store.isQueueRecording
         let hasItems = !store.pasteQueueIDs.isEmpty
-        let emerald = Color(nsColor: .systemGreen)
-        let fgColor: Color = isRecording ? .red : (hasItems ? emerald : .primary)
+        let queueAccent = store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+        let fgColor: Color = isRecording ? .red : (hasItems ? queueAccent : .primary)
         let fillColor: Color = {
             if isRecording {
                 return Color.red.opacity(isHoveringQueueToggle ? 0.18 : 0.12)
             } else if hasItems {
-                return emerald.opacity(isHoveringQueueToggle ? 0.20 : 0.13)
+                return queueAccent.opacity(isHoveringQueueToggle ? 0.20 : 0.13)
             } else {
                 return Color.primary.opacity(isHoveringQueueToggle ? 0.10 : 0.05)
             }
@@ -506,12 +541,11 @@ struct QuickPasteTimelineView: View {
         } label: {
             HStack(spacing: 4) {
                 if isRecording {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 6, height: 6)
+                    KlipraStatusDot(color: .red, size: 6, isPulsing: true)
                 } else {
-                    Image(systemName: "list.number")
+                    Image(systemName: hasItems && store.isQueuePaused ? "pause.circle.fill" : "list.number")
                         .font(.system(size: 11.5, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 if let badgeLabel {
                     Text(badgeLabel)
@@ -526,11 +560,14 @@ struct QuickPasteTimelineView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(fillColor)
             )
-            .animation(.easeOut(duration: 0.12), value: isHoveringQueueToggle)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringQueueToggle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.93))
         .onHover { isHoveringQueueToggle = $0 }
         .help("\(store.t(.queueRecordTooltip)) (\(store.settings.shortcuts.togglePasteQueue.compactKeys))")
+        .accessibilityLabel(store.t(.queueRecordTooltip))
+        .accessibilityValue(store.t(store.isQueueRecording ? .queueRecordingBadge : .queueStartRecording))
+        .accessibilityAddTraits(store.isQueueRecording ? .isSelected : [])
     }
 
     private func appendSearchToken(_ token: String) {
@@ -571,7 +608,7 @@ struct QuickPasteTimelineView: View {
             namespace: filterPillNamespace
         ) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                 store.activeFilter = filter
             }
         }
@@ -588,6 +625,7 @@ struct QuickPasteTimelineView: View {
                     Image(systemName: store.searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
                         .font(.system(size: 26, weight: .light))
                         .foregroundStyle(.secondary.opacity(0.65))
+                        .contentTransition(.symbolEffect(.replace))
                     Text(store.searchQuery.isEmpty
                          ? store.t(.emptyTimelineTitle)
                          : store.tf(.emptySearchTitle, store.searchQuery))
@@ -600,7 +638,7 @@ struct QuickPasteTimelineView: View {
                     if !store.searchQuery.isEmpty || store.activeFilter != .all || store.selectedSourceApp != nil {
                         Button(store.t(.resetFilters)) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                 store.resetAllFilters()
                             }
                         }
@@ -628,14 +666,14 @@ struct QuickPasteTimelineView: View {
                                         isSelected: store.selectedClipID == item.id,
                                         quickSlotNumber: slot,
                                         onSelect: {
-                                            store.selectedClipID = item.id
+                                            store.selectClipIfNeeded(item.id)
                                         },
                                         onPaste: {
                                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                             store.pasteClip(item)
                                         },
                                         onPreview: {
-                                            store.selectedClipID = item.id
+                                            store.selectClipIfNeeded(item.id)
                                             store.previewClipID = item.id
                                         }
                                     )
@@ -650,21 +688,13 @@ struct QuickPasteTimelineView: View {
                                 if reduceMotion {
                                     proxy.scrollTo(newID, anchor: .center)
                                 } else {
-                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                         proxy.scrollTo(newID, anchor: .center)
                                     }
                                 }
                             }
                         }
-                        .mask(
-                            HStack(spacing: 0) {
-                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 10)
-                                Color.black
-                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 10)
-                            }
-                        )
+                        .klipraHorizontalEdgeFade(leading: 10, trailing: 10)
                     }
 
                     if isHoveringCarousel {
@@ -674,7 +704,7 @@ struct QuickPasteTimelineView: View {
                                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                     store.moveSelection(by: -1)
                                 }
-                                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                                .transition(KlipraMotion.scaleFade(scale: 0.85, reduceMotion: reduceMotion))
                             }
                             Spacer()
                             if canStepRight {
@@ -682,7 +712,7 @@ struct QuickPasteTimelineView: View {
                                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                     store.moveSelection(by: 1)
                                 }
-                                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                                .transition(KlipraMotion.scaleFade(scale: 0.85, reduceMotion: reduceMotion))
                             }
                         }
                         .padding(.horizontal, 10)
@@ -703,7 +733,7 @@ struct QuickPasteTimelineView: View {
                                     .fill(Color.primary.opacity(0.28))
                                     .frame(width: thumbW, height: 2)
                                     .offset(x: offsetX)
-                                    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: selectedIndex)
+                                    .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: selectedIndex)
                             }
                         }
                         .frame(height: 2)
@@ -712,15 +742,21 @@ struct QuickPasteTimelineView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .animation(.easeOut(duration: 0.16), value: isHoveringCarousel)
+                .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: isHoveringCarousel)
                 .onHover { isHoveringCarousel = $0 }
+                .onDisappear { isHoveringCarousel = false }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func timelineNavButton(systemName: String, action: @escaping () -> Void) -> some View {
-        TimelineCarouselNavButton(systemName: systemName, action: action)
+        let arrow = systemName == "chevron.left" ? "←" : "→"
+        return TimelineCarouselNavButton(
+            systemName: systemName,
+            accessibilityLabel: "\(store.t(.hintNavigate)) \(arrow)",
+            action: action
+        )
     }
 
     // MARK: - Bottom Keyboard Hint Bar
@@ -733,6 +769,7 @@ struct QuickPasteTimelineView: View {
                 HStack(spacing: 7) {
                     Text(store.tf(.selectedCountFormat, store.multiSelectedClipIDs.count))
                         .font(.system(size: 10.5, weight: .bold))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
@@ -754,7 +791,9 @@ struct QuickPasteTimelineView: View {
                         tint: Color(nsColor: .systemGreen)
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.addMultiSelectedToQueue()
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.addMultiSelectedToQueue()
+                        }
                     }
 
                     BatchActionCapsuleButton(
@@ -763,7 +802,9 @@ struct QuickPasteTimelineView: View {
                         tint: .orange
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.pinAllMultiSelected()
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.pinAllMultiSelected()
+                        }
                     }
 
                     if !store.collections.isEmpty {
@@ -793,18 +834,25 @@ struct QuickPasteTimelineView: View {
                         tint: .red
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                        store.deleteMultiSelected()
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.deleteMultiSelected()
+                        }
                     }
 
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.clearMultiSelection()
+                        withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                            store.clearMultiSelection()
+                        }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                    .klipraHoverEffect(idleOpacity: 0.78, hoverOpacity: 1.0)
+                    .help(store.t(.close))
+                    .accessibilityLabel(store.t(.close))
                 }
             } else if !store.pasteQueueIDs.isEmpty || store.isQueueRecording {
                 HStack(spacing: 6) {
@@ -813,54 +861,60 @@ struct QuickPasteTimelineView: View {
                     } label: {
                         HStack(spacing: 5) {
                             if store.isQueueRecording {
-                                Circle()
-                                    .fill(Color.red)
-                                    .frame(width: 6, height: 6)
+                                KlipraStatusDot(color: .red, size: 6, isPulsing: true)
                             } else {
-                                Image(systemName: "list.number")
+                                Image(systemName: store.isQueuePaused ? "pause.circle.fill" : "list.number")
                                     .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Color(nsColor: .systemGreen))
+                                    .foregroundStyle(store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen))
+                                    .contentTransition(.symbolEffect(.replace))
                             }
                             Text(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count))
                                 .font(.system(size: 10.5, weight: .semibold))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
                             if store.isQueueRecording {
                                 Text(store.t(.queueRecordingBadge))
                                     .font(.system(size: 9.5, weight: .bold))
                                     .foregroundStyle(Color(nsColor: .systemRed))
+                            } else if store.isQueuePaused {
+                                Text(store.t(.queuePausedBadge))
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color(nsColor: .systemOrange))
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
+                    .klipraHoverEffect(idleOpacity: 0.88, hoverOpacity: 1.0)
                     .popover(isPresented: $showPasteQueuePopover) {
                         PasteQueuePopoverView()
                             .environmentObject(store)
                     }
 
                     if !store.pasteQueueIDs.isEmpty {
-                        Button {
+                        TimelineQueuePasteNextButton(
+                            title: "\(store.t(.pasteNextQueue)) ⌘V",
+                            tooltip: "\(store.t(.pasteNextQueue)) (⌘V / \(store.settings.shortcuts.pasteNextQueue.compactKeys))",
+                            accessibilityLabel: store.t(.pasteNextQueue)
+                        ) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                             store.pasteNextFromQueue()
-                        } label: {
-                            Text("\(store.t(.pasteNextQueue)) ⌘V")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
-                        .buttonStyle(.plain)
                     }
 
                     Button {
-                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.clearPasteQueue()
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.clearPasteQueue()
+                        }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                    .klipraHoverEffect(idleOpacity: 0.78, hoverOpacity: 1.0)
                     .help(store.t(.clearQueue))
+                    .accessibilityLabel(store.t(.clearQueue))
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -873,21 +927,25 @@ struct QuickPasteTimelineView: View {
                 keyHint("← → / ⇅", store.t(.hintNavigate))
                 keyHint("↩", store.t(.hintPaste))
                 keyHint("⇧↩", store.t(.hintPlainText))
-                keyHint("Space", store.t(.hintPreview))
-                keyHint("⌘P", store.t(.hintPin))
-                keyHint("⌘⌫", store.t(.hintDelete))
+                let shortcuts = store.settings.shortcuts
+                keyHint(shortcuts.quickPreview.compactKeys, store.t(.hintPreview))
+                keyHint(shortcuts.pinClip.compactKeys, store.t(.hintPin))
+                keyHint(shortcuts.deleteClip.compactKeys, store.t(.hintDelete))
             }
 
             if store.canUndoDelete {
                 Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.undoLastDelete()
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        _ = store.undoLastDelete()
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.uturn.backward")
                             .font(.system(size: 9.5, weight: .semibold))
-                        Text("\(store.t(.undoDelete)) (⌘Z)")
+                        Text("\(store.t(.undoDelete)) (\(store.settings.shortcuts.undoDelete.compactKeys))")
                             .font(.system(size: 10, weight: .medium))
+                            .monospacedDigit()
                     }
                     .foregroundStyle(.primary.opacity(0.88))
                     .padding(.horizontal, 8)
@@ -895,7 +953,8 @@ struct QuickPasteTimelineView: View {
                     .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
+                .klipraHoverEffect(brightness: 0.06)
                 .transition(.opacity)
             }
 
@@ -925,31 +984,34 @@ struct QuickPasteTimelineView: View {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(isHoveringCheatSheet ? Color.primary.opacity(0.09) : Color.clear)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringCheatSheet)
                 .onHover { isHoveringCheatSheet = $0 }
                 .help("\(store.t(.shortcutCheatSheet)) (⌘/)")
+                .accessibilityLabel(store.t(.shortcutCheatSheet))
                 .popover(isPresented: $showCheatSheetPopover) {
                     ShortcutCheatSheetPopover()
                         .environmentObject(store)
                 }
 
-                Circle()
-                    .fill(store.isPaused ? Color.orange : Color.green)
-                    .frame(width: 6, height: 6)
+                KlipraStatusDot(color: store.isPaused ? .orange : .green, size: 6)
                 Text(store.isPaused
                      ? store.t(.paused)
                      : store.tf(.localFirstStatus, store.clips.count))
                     .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 7)
         .background(Color.primary.opacity(0.035))
-        .animation(.spring(response: 0.24, dampingFraction: 0.80), value: store.canUndoDelete)
-        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: store.hasMultiSelection)
-        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: store.pasteQueueIDs.isEmpty)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: store.canUndoDelete)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: store.hasMultiSelection)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: store.pasteQueueIDs.isEmpty)
     }
 
     private func keyHint(_ key: String, _ label: String) -> some View {
@@ -971,6 +1033,7 @@ struct QuickPasteTimelineView: View {
 }
 
 private struct TimelineFilterPillButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let icon: String
     let tint: Color
@@ -997,7 +1060,7 @@ private struct TimelineFilterPillButton: View {
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
                         .background(
-                            Capsule().fill(isActive ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
+                            Capsule().fill(isActive ? Color.primary.opacity(0.11) : Color.primary.opacity(0.07))
                         )
                 }
             }
@@ -1019,17 +1082,21 @@ private struct TimelineFilterPillButton: View {
             }
             .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(isHovering ? 0.90 : 0.68))
             .fixedSize(horizontal: true, vertical: false)
-            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
 private struct TimelineCarouselNavButton: View {
     let systemName: String
+    let accessibilityLabel: String
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
@@ -1043,15 +1110,20 @@ private struct TimelineCarouselNavButton: View {
                     Circle()
                         .strokeBorder(Color.primary.opacity(isHovering ? 0.22 : 0.12), lineWidth: 0.8)
                 )
-                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .contentShape(Circle())
+                .scaleEffect(isHovering && !reduceMotion ? 1.06 : 1.0)
+                .shadow(color: .black.opacity(isHovering ? 0.22 : 0.16), radius: isHovering ? 6 : 5, y: 2)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.92))
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityLabel(accessibilityLabel)
     }
 }
 
 private struct BatchActionCapsuleButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let systemImage: String
     let tint: Color
@@ -1070,14 +1142,16 @@ private struct BatchActionCapsuleButton: View {
                         .fill(tint.opacity(isHovering ? 0.18 : 0.11))
                 )
                 .foregroundStyle(tint)
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
     }
 }
 
 private struct TimelineIconHoverStyle: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
@@ -1087,7 +1161,35 @@ private struct TimelineIconHoverStyle: ViewModifier {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color.primary.opacity(isHovered ? 0.10 : 0.04))
             )
-            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
             .onHover { isHovered = $0 }
+            .onDisappear { isHovered = false }
+    }
+}
+
+private struct TimelineQueuePasteNextButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let tooltip: String
+    let accessibilityLabel: String
+    let action: () -> Void
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .brightness(isHovering ? 0.05 : 0)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.94))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(accessibilityLabel)
     }
 }

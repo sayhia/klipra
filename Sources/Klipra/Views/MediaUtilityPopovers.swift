@@ -5,6 +5,7 @@ import SwiftUI
 
 struct QRCodePopoverView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let content: String
 
@@ -16,6 +17,7 @@ struct QRCodePopoverView: View {
     @State private var cachedQRImage: NSImage? = nil
     @State private var isHoveringCopy = false
     @State private var isHoveringSave = false
+    @State private var isHoveringCopyText = false
 
     private func refreshQRCode() {
         cachedQRImage = MediaUtilities.generateQRCode(
@@ -57,6 +59,8 @@ struct QRCodePopoverView: View {
 
                 Text(store.tf(.charsCountFormat, content.count))
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
@@ -75,6 +79,9 @@ struct QRCodePopoverView: View {
                         .resizable()
                         .scaledToFit()
                         .padding(18)
+                        .id(correctionLevel)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                        .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: correctionLevel)
                 } else {
                     VStack(spacing: 8) {
                         Image(systemName: "qrcode")
@@ -131,10 +138,20 @@ struct QRCodePopoverView: View {
                     } label: {
                         Image(systemName: copiedTextFeedback ? "checkmark.circle.fill" : "doc.on.doc")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(copiedTextFeedback ? .green : .secondary)
+                            .foregroundStyle(copiedTextFeedback ? Color.green : Color.primary.opacity(isHoveringCopyText ? 0.92 : 0.56))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isHoveringCopyText ? Color.primary.opacity(0.09) : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .animation(KlipraMotion.hover, value: isHoveringCopyText)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                    .onHover { isHoveringCopyText = $0 }
                     .help(store.t(.copy))
+                    .accessibilityLabel(store.t(.copy))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -150,6 +167,7 @@ struct QRCodePopoverView: View {
                     HStack(spacing: 5) {
                         Image(systemName: copiedImageFeedback ? "checkmark.circle.fill" : "photo.on.rectangle")
                             .font(.system(size: 11.5, weight: .semibold))
+                            .contentTransition(.symbolEffect(.replace))
                         Text(copiedImageFeedback ? store.t(.copied) : store.t(.copyQRImage))
                             .font(.system(size: 12, weight: .semibold))
                     }
@@ -161,9 +179,9 @@ struct QRCodePopoverView: View {
                             .brightness(isHoveringCopy ? 0.04 : 0)
                     )
                     .foregroundStyle(.white)
-                    .animation(.easeOut(duration: 0.12), value: isHoveringCopy)
+                    .animation(KlipraMotion.hover, value: isHoveringCopy)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
                 .onHover { isHoveringCopy = $0 }
                 .disabled(cachedQRImage == nil)
                 .opacity(cachedQRImage == nil ? 0.45 : 1.0)
@@ -184,9 +202,9 @@ struct QRCodePopoverView: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.primary.opacity(isHoveringSave ? 0.12 : 0.07))
                     )
-                    .animation(.easeOut(duration: 0.12), value: isHoveringSave)
+                    .animation(KlipraMotion.hover, value: isHoveringSave)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
                 .onHover { isHoveringSave = $0 }
                 .disabled(cachedQRImage == nil)
                 .opacity(cachedQRImage == nil ? 0.45 : 1.0)
@@ -194,8 +212,17 @@ struct QRCodePopoverView: View {
         }
         .padding(16)
         .frame(width: 288)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: copiedImageFeedback)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: copiedTextFeedback)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: copiedImageFeedback)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: copiedTextFeedback)
+        .onDisappear {
+            imageFeedbackToken += 1
+            textFeedbackToken += 1
+            copiedImageFeedback = false
+            copiedTextFeedback = false
+            isHoveringCopy = false
+            isHoveringSave = false
+            isHoveringCopyText = false
+        }
     }
 
     private func triggerImageFeedback() {
@@ -259,6 +286,7 @@ private struct ScannerReticleOverlay: Shape {
 
 struct DataURIPopoverView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
 
     @Namespace private var formatNamespace
@@ -267,6 +295,7 @@ struct DataURIPopoverView: View {
     @State private var copyFeedbackToken = 0
     @State private var cachedPayload: DataURIPayload? = nil
     @State private var isHoveringCopy = false
+    @State private var hoveredFormat: DataURIFormat? = nil
 
     private var payload: DataURIPayload? {
         cachedPayload
@@ -300,6 +329,8 @@ struct DataURIPopoverView: View {
 
                     Text(payload.formattedByteSize)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
@@ -311,9 +342,10 @@ struct DataURIPopoverView: View {
             HStack(spacing: 3) {
                 ForEach(DataURIFormat.allCases) { format in
                     let isSelected = selectedFormat == format
+                    let isHovered = hoveredFormat == format
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                             selectedFormat = format
                             copiedFeedback = false
                         }
@@ -327,11 +359,19 @@ struct DataURIPopoverView: View {
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .fill(Color.accentColor)
                                         .matchedGeometryEffect(id: "dataURIActiveFormat", in: formatNamespace)
+                                } else if isHovered {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(Color.primary.opacity(0.075))
                                 }
                             }
-                            .foregroundStyle(isSelected ? .white : .primary.opacity(0.78))
+                            .foregroundStyle(isSelected ? .white : .primary.opacity(isHovered ? 0.96 : 0.78))
+                            .animation(KlipraMotion.hover, value: isHovered)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
+                    .onHover { hovering in
+                        hoveredFormat = hovering ? format : (hoveredFormat == format ? nil : hoveredFormat)
+                    }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .padding(3)
@@ -357,6 +397,7 @@ struct DataURIPopoverView: View {
                         Spacer()
                         Text(store.tf(.charsCountFormat, outputCount))
                             .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
                             .contentTransition(.numericText())
                             .foregroundStyle(.secondary)
                     }
@@ -384,6 +425,7 @@ struct DataURIPopoverView: View {
                 HStack(spacing: 6) {
                     Image(systemName: copiedFeedback ? "checkmark.circle.fill" : "doc.on.doc.fill")
                         .font(.system(size: 12, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                     Text(copiedFeedback
                          ? store.t(.copied)
                          : store.tf(.copySelectedFormat, store.t(selectedFormat.l10nKey)))
@@ -397,21 +439,30 @@ struct DataURIPopoverView: View {
                         .brightness(isHoveringCopy ? 0.04 : 0)
                 )
                 .foregroundStyle(.white)
-                .animation(.easeOut(duration: 0.12), value: isHoveringCopy)
+                .animation(KlipraMotion.hover, value: isHoveringCopy)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
             .onHover { isHoveringCopy = $0 }
             .disabled(payload == nil)
+            .opacity(payload == nil ? 0.45 : 1.0)
         }
         .padding(16)
         .frame(width: 344)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: selectedFormat)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: copiedFeedback)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: selectedFormat)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: copiedFeedback)
         .onAppear {
             cachedPayload = store.dataURIPayload(for: item)
         }
         .onChange(of: item.id) { _, _ in
+            copyFeedbackToken += 1
+            copiedFeedback = false
             cachedPayload = store.dataURIPayload(for: item)
+        }
+        .onDisappear {
+            copyFeedbackToken += 1
+            copiedFeedback = false
+            isHoveringCopy = false
+            hoveredFormat = nil
         }
     }
 }

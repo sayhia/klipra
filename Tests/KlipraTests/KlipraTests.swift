@@ -1,4 +1,6 @@
+import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import Klipra
 
@@ -2202,5 +2204,176 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(rt.shortcuts.quickPreview, cmdShiftK)
         XCTAssertEqual(rt.shortcuts.quickPasteSlotsModifier, .optCmd)
         XCTAssertEqual(rt.shortcuts.allGlobalCombos.count, 4)
+    }
+
+    func testNotchShelfModePreviousIsExactInverseOfNext() {
+        for mode in NotchShelfMode.allCases {
+            XCTAssertEqual(mode.next.previous, mode)
+            XCTAssertEqual(mode.previous.next, mode)
+        }
+        var cursor = NotchShelfMode.allCases[0]
+        for _ in NotchShelfMode.allCases {
+            cursor = cursor.previous
+        }
+        XCTAssertEqual(cursor, NotchShelfMode.allCases[0])
+    }
+
+    func testKlipraMotionAndShakeEffectContracts() {
+        // Reduce-motion variants remain distinct from default springs
+        XCTAssertNotEqual(KlipraMotion.snappy(reduceMotion: true), KlipraMotion.snappy(reduceMotion: false))
+        XCTAssertNotEqual(KlipraMotion.gentle(reduceMotion: true), KlipraMotion.gentle(reduceMotion: false))
+        XCTAssertNotEqual(KlipraMotion.detent(reduceMotion: true), KlipraMotion.detent(reduceMotion: false))
+
+        let size = CGSize(width: 100, height: 24)
+        for settled: CGFloat in [0, 1, 2] {
+            let transform = KlipraShakeEffect(animatableData: settled).effectValue(size: size)
+            XCTAssertEqual(transform.m31, 0, accuracy: 0.0001)
+            XCTAssertEqual(transform.m32, 0, accuracy: 0.0001)
+        }
+        let midCycle = KlipraShakeEffect(amplitude: 6, shakesPerUnit: 3, animatableData: 0.083333).effectValue(size: size)
+        XCTAssertGreaterThan(abs(midCycle.m31), 3.0)
+    }
+
+    func testKeyComboReverseShiftMatchingAndVisualStylePrevious() {
+        let cmdM = KeyCombo(keyCode: kVK_ANSI_M, carbonModifiers: KeyCombo.cmdMask)
+        XCTAssertTrue(cmdM.matchesWithAddedShift(keyCode: UInt32(kVK_ANSI_M), carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask))
+        XCTAssertFalse(cmdM.matchesWithAddedShift(keyCode: UInt32(kVK_ANSI_M), carbonModifiers: KeyCombo.cmdMask))
+        XCTAssertFalse(cmdM.matchesWithAddedShift(keyCode: UInt32(kVK_ANSI_M), carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask | KeyCombo.optionMask))
+        XCTAssertFalse(cmdM.matchesWithAddedShift(keyCode: UInt32(kVK_ANSI_N), carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask))
+        XCTAssertEqual(cmdM.shiftedCompactKeys, "⇧⌘M")
+
+        let optK = KeyCombo(keyCode: kVK_ANSI_K, carbonModifiers: KeyCombo.optionMask)
+        XCTAssertTrue(optK.matchesWithAddedShift(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: KeyCombo.optionMask | KeyCombo.shiftMask))
+        XCTAssertEqual(optK.shiftedCompactKeys, "⌥⇧K")
+
+        let alreadyShifted = KeyCombo(keyCode: kVK_ANSI_M, carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask)
+        XCTAssertFalse(alreadyShifted.matchesWithAddedShift(keyCode: UInt32(kVK_ANSI_M), carbonModifiers: KeyCombo.cmdMask | KeyCombo.shiftMask))
+        XCTAssertNil(alreadyShifted.shiftedCompactKeys)
+
+        let unmodified = KeyCombo(keyCode: kVK_Space, carbonModifiers: 0)
+        XCTAssertFalse(unmodified.matchesWithAddedShift(keyCode: UInt32(kVK_Space), carbonModifiers: KeyCombo.shiftMask))
+        XCTAssertNil(unmodified.shiftedCompactKeys)
+
+        for style in NotchVisualStyle.allCases {
+            XCTAssertEqual(style.next.previous, style)
+            XCTAssertEqual(style.previous.next, style)
+        }
+    }
+
+    func testClipItemNormalizeTagEdgeCases() {
+        XCTAssertEqual(ClipItem.normalizeTag("#My  Tag "), "my-tag")
+        XCTAssertEqual(ClipItem.normalizeTag("##Release\tNotes!"), "release-notes")
+        XCTAssertEqual(ClipItem.normalizeTag("  api_key  "), "api_key")
+        XCTAssertEqual(ClipItem.normalizeTag("a#b#c"), "a-b-c")
+        XCTAssertEqual(ClipItem.normalizeTag("   ###---   "), "")
+        XCTAssertEqual(ClipItem.normalizeTag("工作 清单"), "工作-清单")
+    }
+
+    func testSearchQueryParserNegationAliasesAndFullWidthColon() {
+        let q = ParsedSearchQuery.parse("type：code -app：safari tag:#Release -tag:draft -#temp -#ff00aa -is:pinned -is：secret")
+        XCTAssertFalse(q.isEmpty)
+        XCTAssertEqual(q.requiredType, .code)
+        XCTAssertEqual(q.excludedAppFragments, ["safari"])
+        XCTAssertEqual(q.requiredTags, ["release"])
+        XCTAssertEqual(q.excludedTags, ["draft", "temp"])
+        XCTAssertEqual(q.excludedTextTokens, ["#ff00aa"])
+        XCTAssertTrue(q.excludePinned)
+        XCTAssertTrue(q.excludeSecret)
+
+        let now = Date()
+        let passClip = ClipItem(
+            type: .code,
+            textContent: "let value = 42",
+            sourceAppName: "Xcode",
+            isPinned: false,
+            tags: ["release", "swift"],
+            contentHash: "p1"
+        )
+        let pinnedClip = ClipItem(
+            type: .code,
+            textContent: "let value = 42",
+            sourceAppName: "Xcode",
+            isPinned: true,
+            tags: ["release"],
+            contentHash: "p2"
+        )
+        let excludedTagClip = ClipItem(
+            type: .code,
+            textContent: "let value = 42",
+            sourceAppName: "Xcode",
+            isPinned: false,
+            tags: ["release", "draft"],
+            contentHash: "p3"
+        )
+        let secretClip = ClipItem(
+            type: .code,
+            textContent: "sk-proj-1234567890abcdefghijklmnop",
+            sourceAppName: "Xcode",
+            isPinned: false,
+            tags: ["release"],
+            contentHash: "p4"
+        )
+        let safariClip = ClipItem(
+            type: .code,
+            textContent: "let value = 42",
+            sourceAppName: "Safari",
+            isPinned: false,
+            tags: ["release"],
+            contentHash: "p5"
+        )
+
+        XCTAssertTrue(q.matches(passClip, now: now))
+        XCTAssertFalse(q.matches(pinnedClip, now: now))
+        XCTAssertFalse(q.matches(excludedTagClip, now: now))
+        XCTAssertFalse(q.matches(secretClip, now: now))
+        XCTAssertFalse(q.matches(safariClip, now: now))
+        XCTAssertFalse(ParsedSearchQuery.parse("-is:pin").isEmpty)
+        XCTAssertFalse(ParsedSearchQuery.parse("-is:sensitive").isEmpty)
+        XCTAssertFalse(ParsedSearchQuery.parse("-tag:archive").isEmpty)
+    }
+
+    func testSearchQueryParserSymmetricNegationsAndCurlyQuotes() {
+        let q = ParsedSearchQuery.parse("##Release! #release -has:ocr -has：tags -#123 “exact match” -“skip phrase”")
+        XCTAssertFalse(q.isEmpty)
+        XCTAssertEqual(q.requiredTags, ["release"])
+        XCTAssertTrue(q.excludeOCR)
+        XCTAssertTrue(q.excludeAnyTag)
+        XCTAssertEqual(q.excludedTextTokens, ["#123", "skip phrase"])
+        XCTAssertEqual(q.freeTextTokens, ["exact match"])
+
+        let now = Date()
+        let noOCR = ClipItem(type: .image, ocrText: "   ", contentHash: "o1")
+        let withOCR = ClipItem(type: .image, ocrText: "Invoice 2026", contentHash: "o2")
+        let qNoOCR = ParsedSearchQuery.parse("-is:ocr")
+        XCTAssertFalse(qNoOCR.isEmpty)
+        XCTAssertTrue(qNoOCR.matches(noOCR, now: now))
+        XCTAssertFalse(qNoOCR.matches(withOCR, now: now))
+
+        let untagged = ClipItem(type: .text, textContent: "plain", tags: [], contentHash: "t1")
+        let tagged = ClipItem(type: .text, textContent: "plain", tags: ["work"], contentHash: "t2")
+        let qUntagged = ParsedSearchQuery.parse("-has:tag")
+        XCTAssertFalse(qUntagged.isEmpty)
+        XCTAssertTrue(qUntagged.matches(untagged, now: now))
+        XCTAssertFalse(qUntagged.matches(tagged, now: now))
+    }
+
+    func testColorParserAlphaSwiftUIStringAndHueWrap() {
+        let translucent = ParsedColor(red: 1.0, green: 0.0, blue: 0.001, alpha: 0.5)
+        XCTAssertEqual(translucent.swiftUIString, "Color(red: 1.000, green: 0.000, blue: 0.001, opacity: 0.50)")
+        XCTAssertTrue(translucent.hslString.hasPrefix("hsl(0°, "))
+
+        let opaque = ParsedColor(red: 0.0, green: 0.5, blue: 1.0, alpha: 1.0)
+        XCTAssertEqual(opaque.swiftUIString, "Color(red: 0.000, green: 0.500, blue: 1.000)")
+    }
+
+    func testSnippetTemplateEnginePOSIXNumericFormat() {
+        let sample = Date(timeIntervalSince1970: 1_767_225_600) // 2026-01-01T00:00:00Z
+        let expanded = SnippetTemplateEngine.expand("{{date}}|{{date_compact}}|{{time}}", now: sample)
+        let parts = expanded.split(separator: "|")
+        XCTAssertEqual(parts.count, 3)
+        XCTAssertEqual(parts[0].count, 10)
+        XCTAssertEqual(parts[1].count, 8)
+        XCTAssertEqual(parts[2].count, 8)
+        XCTAssertFalse(expanded.contains("AM") || expanded.contains("PM"))
     }
 }

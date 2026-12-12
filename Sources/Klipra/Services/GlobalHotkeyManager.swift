@@ -26,16 +26,32 @@ enum GlobalHotkeyAction: UInt32 {
 
 final class GlobalHotkeyManager {
     private static let signature: OSType = 0x4B4C5052 // "KLPR"
+    private static let quickSlotDigitCodes: [(Int, GlobalHotkeyAction)] = [
+        (kVK_ANSI_1, .quickPasteSlot1),
+        (kVK_ANSI_2, .quickPasteSlot2),
+        (kVK_ANSI_3, .quickPasteSlot3),
+        (kVK_ANSI_4, .quickPasteSlot4),
+        (kVK_ANSI_5, .quickPasteSlot5),
+        (kVK_ANSI_6, .quickPasteSlot6),
+        (kVK_ANSI_7, .quickPasteSlot7),
+        (kVK_ANSI_8, .quickPasteSlot8),
+        (kVK_ANSI_9, .quickPasteSlot9)
+    ]
     private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
 
     var onAction: ((GlobalHotkeyAction) -> Void)?
     private var lastRegisteredShortcuts: CustomShortcuts = CustomShortcuts()
+    private var hasRegisteredShortcuts: Bool = false
 
     func register(shortcuts: CustomShortcuts) {
+        if hasRegisteredShortcuts && shortcuts == lastRegisteredShortcuts {
+            return
+        }
         lastRegisteredShortcuts = shortcuts
         unregisterAll()
         installHandlerIfNeeded()
+        hasRegisteredShortcuts = true
 
         register(keyCode: shortcuts.toggleTimeline.keyCode, modifiers: shortcuts.toggleTimeline.carbonModifiers, action: .toggleQuickPaste)
         register(keyCode: shortcuts.toggleNotch.keyCode, modifiers: shortcuts.toggleNotch.carbonModifiers, action: .toggleNotchShelf)
@@ -43,18 +59,7 @@ final class GlobalHotkeyManager {
         register(keyCode: shortcuts.pasteNextQueue.keyCode, modifiers: shortcuts.pasteNextQueue.carbonModifiers, action: .pasteNextFromQueue)
 
         if let slotMods = shortcuts.quickPasteSlotsModifier.carbonModifiers {
-            let digitCodes: [(Int, GlobalHotkeyAction)] = [
-                (kVK_ANSI_1, .quickPasteSlot1),
-                (kVK_ANSI_2, .quickPasteSlot2),
-                (kVK_ANSI_3, .quickPasteSlot3),
-                (kVK_ANSI_4, .quickPasteSlot4),
-                (kVK_ANSI_5, .quickPasteSlot5),
-                (kVK_ANSI_6, .quickPasteSlot6),
-                (kVK_ANSI_7, .quickPasteSlot7),
-                (kVK_ANSI_8, .quickPasteSlot8),
-                (kVK_ANSI_9, .quickPasteSlot9)
-            ]
-            for (code, action) in digitCodes {
+            for (code, action) in Self.quickSlotDigitCodes {
                 register(keyCode: UInt32(code), modifiers: slotMods, action: action)
             }
         }
@@ -69,6 +74,7 @@ final class GlobalHotkeyManager {
     }
 
     func unregisterAll() {
+        hasRegisteredShortcuts = false
         for ref in hotKeyRefs {
             UnregisterEventHotKey(ref)
         }
@@ -125,8 +131,8 @@ final class GlobalHotkeyManager {
                     return noErr
                 }
                 let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-                DispatchQueue.main.async {
-                    manager.onAction?(action)
+                DispatchQueue.main.async { [weak manager] in
+                    manager?.onAction?(action)
                 }
                 return noErr
             },

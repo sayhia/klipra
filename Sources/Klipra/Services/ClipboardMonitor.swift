@@ -35,6 +35,21 @@ final class ClipboardMonitor {
         NSPasteboard.PasteboardType("org.webmproject.webp"),
         .tiff
     ]
+    private static let orderedImagePasteboardTypeSet = Set(orderedImagePasteboardTypes)
+    private static let legacyFilenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    private static let pureTextPasteboardTypes: Set<NSPasteboard.PasteboardType> = [
+        .string,
+        .rtf,
+        .html,
+        .tabularText,
+        NSPasteboard.PasteboardType("public.utf8-plain-text"),
+        NSPasteboard.PasteboardType("public.utf16-external-plain-text"),
+        NSPasteboard.PasteboardType("NSStringPboardType"),
+        NSPasteboard.PasteboardType("NeXT plain ascii pasteboard type")
+    ]
+    static let temporaryImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "tiff", "tif", "heic", "heif", "bmp", "gif"
+    ]
 
     private static let knownScreenshotToolKeywords: [String] = [
         "screenshot", "screencapture", "snipaste", "pixpin", "cleanshot",
@@ -43,7 +58,6 @@ final class ClipboardMonitor {
 
     private var timer: Timer?
     private var lastChangeCount: Int = NSPasteboard.general.changeCount
-    private var suppressUntil: Date = .distantPast
     private var isPaused: Bool = false
 
     var onCapture: ((CapturedClipboardPayload) -> Void)?
@@ -59,6 +73,7 @@ final class ClipboardMonitor {
         let newTimer = Timer(timeInterval: 0.22, repeats: true) { [weak self] _ in
             self?.pollPasteboard()
         }
+        newTimer.tolerance = 0.05
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
     }
@@ -73,8 +88,11 @@ final class ClipboardMonitor {
         lastChangeCount = NSPasteboard.general.changeCount
     }
 
-    func suppressNextCapture(for interval: TimeInterval = 0.8) {
-        suppressUntil = Date().addingTimeInterval(interval)
+    /// Marks the pasteboard's current contents as already seen. Klipra calls this right before and right after
+    /// each of its own writes, so the write's changeCount is consumed without being captured. There is no time
+    /// window: a real copy made a moment later still has a newer changeCount and is captured normally.
+    /// (Own writes also carry `PasteService.internalMarkerType`, which `pollPasteboard` skips as a second guard.)
+    func suppressNextCapture() {
         lastChangeCount = NSPasteboard.general.changeCount
     }
 
@@ -88,16 +106,26 @@ final class ClipboardMonitor {
             || lowerPath.contains("/screenshot")
         guard isTempDir else { return false }
         let ext = url.pathExtension.lowercased()
-        return ext.isEmpty || ["png", "jpg", "jpeg", "webp", "tiff", "tif", "heic", "heif", "bmp", "gif"].contains(ext)
+        return ext.isEmpty || temporaryImageExtensions.contains(ext)
     }
 
     static func isLikelyScreenshotSource(bundleID: String?, appName: String?) -> Bool {
-        let combined = "\(bundleID ?? "") \(appName ?? "")".lowercased()
-        return knownScreenshotToolKeywords.contains { combined.contains($0) }
+        for keyword in knownScreenshotToolKeywords {
+            if let bundleID, bundleID.range(of: keyword, options: .caseInsensitive) != nil {
+                return true
+            }
+            if let appName, appName.range(of: keyword, options: .caseInsensitive) != nil {
+                return true
+            }
+        }
+        return false
     }
 
-    private func extractClipboardImage(from pb: NSPasteboard) -> (image: NSImage, dataHash: String)? {
-        for pbType in Self.orderedImagePasteboardTypes {
+    private func extractClipboardImage(
+        from pb: NSPasteboard,
+        availableTypes: Set<NSPasteboard.PasteboardType>
+    ) -> (image: NSImage, dataHash: String)? {
+        for pbType in Self.orderedImagePasteboardTypes where availableTypes.contains(pbType) {
             if let data = pb.data(forType: pbType), !data.isEmpty, let image = NSImage(data: data) {
                 return (image, ContentClassifier.sha256Hex(data))
             }
@@ -124,11 +152,7 @@ final class ClipboardMonitor {
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
 
-        if Date() < suppressUntil {
-            return
-        }
-
-        let types = pb.types ?? []
+        guard let types = pb.types, !types.isEmpty else { return }
         let typeSet = Set(types)
 
         // Deterministically skip Klipra's own pasteboard writes WITHOUT dropping screenshots
@@ -152,15 +176,24 @@ final class ClipboardMonitor {
             return
         }
 
-        let hasDirectImageType = !typeSet.isDisjoint(with: Set(Self.orderedImagePasteboardTypes))
-        let isShotSource = Self.isLikelyScreenshotSource(bundleID: bundleID, appName: appName)
+        let hasDirectImageType = !typeSet.isDisjoint(with: Self.orderedImagePasteboardTypeSet)
+        var cachedIsShotSource: Bool?
+        func isShotSource() -> Bool {
+            if let cached = cachedIsShotSource { return cached }
+            let value = Self.isLikelyScreenshotSource(bundleID: bundleID, appName: appName)
+            cachedIsShotSource = value
+            return value
+        }
 
         // 1. Check file URLs — EXCEPT if a screenshot/IM app placed BOTH a temporary/cache image URL
         //    AND raw image data on the pasteboard (prefer durable image bytes so temp cleanup never breaks it!).
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+        let mayContainFileURL = typeSet.contains(.fileURL) || typeSet.contains(Self.legacyFilenamesType)
+        if mayContainFileURL,
+           let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
             let preferRawImage = urls.count == 1
-                && (hasDirectImageType && (Self.isTemporaryOrCacheImageFile(urls[0]) || isShotSource))
+                && hasDirectImageType
+                && (Self.isTemporaryOrCacheImageFile(urls[0]) || isShotSource())
             if !preferRawImage {
                 onCapture?(CapturedClipboardPayload(
                     content: .files(urls),
@@ -171,10 +204,12 @@ final class ClipboardMonitor {
             }
         }
 
-        // 2. Check images across all formats (PNG, JPEG, HEIC, WebP, TIFF, and lazy NSImage providers)
-        if let extracted = extractClipboardImage(from: pb) {
+        // 2. Check images across all advertised formats and lazy/promised NSImage providers
+        let mayContainImage = hasDirectImageType
+            || (!typeSet.isSubset(of: Self.pureTextPasteboardTypes) && pb.canReadObject(forClasses: [NSImage.self], options: nil))
+        if mayContainImage, let extracted = extractClipboardImage(from: pb, availableTypes: typeSet) {
             let isOwnAppFront = (bundleID == Bundle.main.bundleIdentifier)
-            let isShot = isShotSource || isOwnAppFront
+            let isShot = isShotSource() || isOwnAppFront
             let effectiveAppName = isOwnAppFront ? "Screenshot" : appName
             let effectiveBundleID = isOwnAppFront ? "com.apple.screencaptureui" : bundleID
             onCapture?(CapturedClipboardPayload(
@@ -191,7 +226,7 @@ final class ClipboardMonitor {
         }
 
         // 3. Check string content
-        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let text = pb.string(forType: .string), text.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
             onCapture?(CapturedClipboardPayload(
                 content: .text(text),
                 sourceAppName: appName,

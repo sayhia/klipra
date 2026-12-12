@@ -2,21 +2,31 @@ import Darwin
 import Foundation
 
 struct DecodedTimestamp: Equatable {
+    private static let localFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    private static let utcISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+
     let date: Date
     let isMilliseconds: Bool
 
     var localFormatted: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        formatter.timeZone = .current
-        return formatter.string(from: date)
+        Self.localFormatter.string(from: date)
     }
 
     var iso8601UTC: String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        Self.utcISOFormatter.string(from: date)
     }
 }
 
@@ -63,9 +73,11 @@ struct TextMetrics: Equatable {
     /// Analyzes text metrics with CJK-aware reading speed (~350 CJK chars/min, ~220 Latin words/min).
     static func analyze(_ text: String) -> TextMetrics {
         let charCount = text.count
-        let lineCount = max(1, text.components(separatedBy: .newlines).count)
+        let lineCount = SmartDataDetector.lineCount(of: text)
         let byteCount = text.utf8.count
         var cjkCount = 0
+        var words = 0
+        var inWord = false
         for scalar in text.unicodeScalars {
             let v = scalar.value
             if (0x4E00...0x9FFF).contains(v)
@@ -74,8 +86,13 @@ struct TextMetrics: Equatable {
                 || (0xAC00...0xD7AF).contains(v) {
                 cjkCount += 1
             }
+            if scalar.properties.isWhitespace {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                words += 1
+            }
         }
-        let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
         // Estimate reading minutes for meaningful multi-sentence passages
         let readingScore = (Double(cjkCount) / 350.0) + (Double(max(0, words - cjkCount / 2)) / 220.0)
         let minutes = (words >= 80 || cjkCount >= 160) ? max(1, Int(ceil(readingScore))) : 0
@@ -91,6 +108,104 @@ struct TextMetrics: Equatable {
 }
 
 enum SmartDataDetector {
+    struct CardSmartSummary: Equatable {
+        let detectedTimestamp: DecodedTimestamp?
+        let hasTemplate: Bool
+        let hasBase64: Bool
+        let detectedCron: String?
+        let hasJWT: Bool
+        let detectedMath: MathEvaluationResult?
+        let detectedCurl: ParsedCurlRequest?
+
+        var hasAnyBadge: Bool {
+            detectedTimestamp != nil || hasTemplate || hasBase64 || detectedCron != nil || hasJWT || detectedMath != nil || detectedCurl != nil
+        }
+    }
+
+    private final class CardSmartSummaryBox: NSObject {
+        let value: CardSmartSummary
+        init(_ value: CardSmartSummary) { self.value = value }
+    }
+
+    private static let cardSummaryCache: NSCache<NSString, CardSmartSummaryBox> = {
+        let cache = NSCache<NSString, CardSmartSummaryBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static let base64AllowedCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+    private static let urlTrailingTrimCharacters = CharacterSet(charactersIn: ".,;:!?)")
+    private static let cronValidCharacters = CharacterSet(charactersIn: "0123456789*/,-")
+
+    /// Counts logical lines (treating CRLF as a single line break) via direct UTF-8 iteration.
+    static func lineCount(of text: String) -> Int {
+        let utf8 = text.utf8
+        var idx = utf8.startIndex
+        let end = utf8.endIndex
+        guard idx < end else { return 1 }
+        var count = 1
+        while idx < end {
+            let b = utf8[idx]
+            idx = utf8.index(after: idx)
+            if b == 0x0D {
+                count += 1
+                if idx < end && utf8[idx] == 0x0A {
+                    idx = utf8.index(after: idx)
+                }
+            } else if b == 0x0A {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    /// Computes and memoizes the mutually exclusive smart badge detections shown on compact text cards.
+    static func cardSmartSummary(for rawText: String, language: AppLanguage) -> CardSmartSummary {
+        let byteCount = rawText.utf8.count
+        guard byteCount >= 3 else {
+            return CardSmartSummary(
+                detectedTimestamp: nil,
+                hasTemplate: false,
+                hasBase64: false,
+                detectedCron: nil,
+                hasJWT: false,
+                detectedMath: nil,
+                detectedCurl: nil
+            )
+        }
+        let shouldCache = byteCount <= 8192
+        let key: NSString? = shouldCache ? ("\(language.rawValue)\0\(rawText)" as NSString) : nil
+        if let key, let cached = cardSummaryCache.object(forKey: key) {
+            return cached.value
+        }
+        let detectedTimestamp = byteCount <= 32 ? detectUnixTimestamp(rawText) : nil
+        let hasTemplate = detectedTimestamp == nil && SnippetTemplateEngine.containsTemplate(rawText)
+        let hasBase64 = detectedTimestamp == nil && !hasTemplate && byteCount <= 4160 && decodeBase64Text(rawText) != nil
+        let detectedCron = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && byteCount <= 128)
+            ? describeCronExpression(rawText, language: language)
+            : nil
+        let hasJWT = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && byteCount <= 8192)
+            && decodeJWT(rawText) != nil
+        let detectedMath = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && byteCount <= 160)
+            ? evaluateSimpleMath(rawText)
+            : nil
+        let detectedCurl = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && detectedMath == nil)
+            ? parseCurlCommand(rawText)
+            : nil
+        let summary = CardSmartSummary(
+            detectedTimestamp: detectedTimestamp,
+            hasTemplate: hasTemplate,
+            hasBase64: hasBase64,
+            detectedCron: detectedCron,
+            hasJWT: hasJWT,
+            detectedMath: detectedMath,
+            detectedCurl: detectedCurl
+        )
+        if let key {
+            cardSummaryCache.setObject(CardSmartSummaryBox(summary), forKey: key)
+        }
+        return summary
+    }
     private static let trackingParamExact: Set<String> = [
         "fbclid", "gclid", "dclid", "msclkid", "yclid", "twclid",
         "mc_cid", "mc_eid", "igshid", "si", "spm", "ref", "ref_src",
@@ -135,14 +250,18 @@ enum SmartDataDetector {
         return components.string
     }
 
+    private static let domainAccentPalette: [String] = [
+        "#2563EB", "#7C3AED", "#0891B2", "#059669", "#D97706", "#DB2777", "#4F46E5", "#DC2626"
+    ]
+
     /// Deterministic pleasant brand hue color for any domain host.
     static func domainAccentHex(for host: String) -> String {
-        let palette = ["#2563EB", "#7C3AED", "#0891B2", "#059669", "#D97706", "#DB2777", "#4F46E5", "#DC2626"]
         var hash: UInt64 = 5381
-        for byte in host.lowercased().utf8 {
-            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        for byte in host.utf8 {
+            let lowered = (byte >= 0x41 && byte <= 0x5A) ? (byte &+ 0x20) : byte
+            hash = ((hash << 5) &+ hash) &+ UInt64(lowered)
         }
-        return palette[Int(hash % UInt64(palette.count))]
+        return domainAccentPalette[Int(hash % UInt64(domainAccentPalette.count))]
     }
 
     /// Detects 10-digit (seconds) or 13-digit (milliseconds) Unix timestamps (between 2001 and 2100).
@@ -168,10 +287,10 @@ enum SmartDataDetector {
     /// Decodes a JWT (Header.Payload.Signature) into pretty JSON and extracts common claims.
     static func decodeJWT(_ raw: String) -> DecodedJWT? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = trimmed.lowercased().hasPrefix("bearer ")
+        let candidate = trimmed.range(of: "bearer ", options: [.caseInsensitive, .anchored]) != nil
             ? String(trimmed.dropFirst(7)).trimmingCharacters(in: .whitespaces)
             : trimmed
-        guard candidate.hasPrefix("eyJ"), !candidate.contains("\n"), !candidate.contains(" ") else {
+        guard candidate.hasPrefix("eyJ"), !candidate.contains(where: \.isWhitespace) else {
             return nil
         }
         let segments = candidate.split(separator: ".")
@@ -218,8 +337,7 @@ enum SmartDataDetector {
               trimmed.count.isMultiple(of: 4) else {
             return nil
         }
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
-        guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+        guard trimmed.unicodeScalars.allSatisfy({ base64AllowedCharacters.contains($0) }),
               let data = Data(base64Encoded: trimmed),
               let decoded = String(data: data, encoding: .utf8),
               !decoded.isEmpty else {
@@ -234,17 +352,28 @@ enum SmartDataDetector {
         return decoded
     }
 
+    private static let markdownLinkRegex = try? NSRegularExpression(
+        pattern: #"\[[^\]]+\]\(https?://[^\)]+\)"#,
+        options: []
+    )
+
     /// Detects whether text looks like Markdown (headings, bold, lists, code fences, links).
     static func looksLikeMarkdown(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 10 else { return false }
         var signals = 0
-        if trimmed.contains("\n# ") || trimmed.hasPrefix("# ") || trimmed.contains("\n## ") || trimmed.hasPrefix("## ") { signals += 2 }
+        if trimmed.contains("\n# ") || trimmed.hasPrefix("# ") || trimmed.contains("\n## ") || trimmed.hasPrefix("## ") { return true }
+        if trimmed.contains("```") { return true }
         if trimmed.contains("**") { signals += 1 }
-        if trimmed.contains("```") { signals += 2 }
         if trimmed.contains("\n- ") || trimmed.hasPrefix("- ") || trimmed.contains("\n* ") { signals += 1 }
-        if trimmed.range(of: #"\[[^\]]+\]\(https?://[^\)]+\)"#, options: .regularExpression) != nil { signals += 2 }
-        return signals >= 2
+        if signals >= 2 { return true }
+        if trimmed.contains("]("), let regex = markdownLinkRegex {
+            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            if regex.firstMatch(in: trimmed, options: [], range: range) != nil {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Smart Entity Extractors (URLs, Emails, HEX Colors)
@@ -264,7 +393,7 @@ enum SmartDataDetector {
 
     static func extractURLs(from text: String) -> [String] {
         extractMatches(using: urlExtractRegex, from: text)
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?)")) }
+            .map { $0.trimmingCharacters(in: urlTrailingTrimCharacters) }
             .filter { URL(string: $0)?.host != nil }
     }
 
@@ -334,10 +463,14 @@ enum SmartDataDetector {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
         guard parts.count == 5 else { return nil }
-        let validCharset = CharacterSet(charactersIn: "0123456789*/,-")
-        guard parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy { validCharset.contains($0) } }) else {
+        guard parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy { cronValidCharacters.contains($0) } }) else {
             return nil
         }
+        // "2 * 3 * 4" splits into five valid-looking fields but is multiplication: numbers alternating with lone `*`.
+        let looksLikeProduct = parts.enumerated().allSatisfy { index, part in
+            index.isMultiple(of: 2) ? Int(part) != nil : part == "*"
+        }
+        if looksLikeProduct { return nil }
 
         let bounds: [ClosedRange<Int>] = [0...59, 0...23, 1...31, 1...12, 0...7]
         for (field, range) in zip(parts, bounds) {
@@ -431,10 +564,24 @@ enum SmartDataDetector {
 
     // MARK: - cURL Request Parser & Safe Math Evaluator
 
+    private static let curlMethodRegex = try? NSRegularExpression(
+        pattern: #"(?:-X|--request)\s+['"]?([A-Za-z]+)['"]?"#,
+        options: []
+    )
+    private static let curlHeaderRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(?:-H|--header)\s+"#,
+        options: []
+    )
+    private static let curlBodyRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(?:-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form)\s+"#,
+        options: []
+    )
+
     /// Parses a `curl ...` shell snippet to extract HTTP method, target URL, header count, and body presence.
     static func parseCurlCommand(_ raw: String) -> ParsedCurlRequest? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("curl ") || trimmed.lowercased().hasPrefix("curl\t") else {
+        guard trimmed.range(of: "curl ", options: [.caseInsensitive, .anchored]) != nil
+                || trimmed.range(of: "curl\t", options: [.caseInsensitive, .anchored]) != nil else {
             return nil
         }
 
@@ -445,28 +592,17 @@ enum SmartDataDetector {
 
         let urls = extractURLs(from: flattened)
         guard let targetURL = urls.first else { return nil }
+        let fullRange = NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)
 
         // Detect explicit -X / --request method
         var method: String?
-        if let regex = try? NSRegularExpression(pattern: #"(?:-X|--request)\s+['"]?([A-Za-z]+)['"]?"#, options: []),
-           let match = regex.firstMatch(in: flattened, range: NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)),
+        if let match = curlMethodRegex?.firstMatch(in: flattened, range: fullRange),
            let range = Range(match.range(at: 1), in: flattened) {
             method = String(flattened[range]).uppercased()
         }
 
-        let headerCount: Int = {
-            guard let regex = try? NSRegularExpression(pattern: #"(?:^|\s)(?:-H|--header)\s+"#, options: []) else {
-                return 0
-            }
-            return regex.numberOfMatches(in: flattened, range: NSRange(flattened.startIndex..<flattened.endIndex, in: flattened))
-        }()
-
-        let hasBody: Bool = {
-            guard let regex = try? NSRegularExpression(pattern: #"(?:^|\s)(?:-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form)\s+"#, options: []) else {
-                return false
-            }
-            return regex.firstMatch(in: flattened, range: NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)) != nil
-        }()
+        let headerCount = curlHeaderRegex?.numberOfMatches(in: flattened, range: fullRange) ?? 0
+        let hasBody = curlBodyRegex?.firstMatch(in: flattened, range: fullRange) != nil
 
         let resolvedMethod = method ?? (hasBody ? "POST" : "GET")
         return ParsedCurlRequest(
@@ -476,6 +612,8 @@ enum SmartDataDetector {
             hasBody: hasBody
         )
     }
+
+    private static let mathAllowedCharacters = CharacterSet(charactersIn: "0123456789.+-*/^%() ")
 
     /// Safely evaluates pure single-line arithmetic expressions (e.g. `(1920 - 240) / 2`, `1024 * 64`, `2^10`).
     /// Never uses NSExpression to guarantee zero runtime exceptions on malformed input.
@@ -488,15 +626,34 @@ enum SmartDataDetector {
         guard trimmed.count >= 3, trimmed.count <= 96, !trimmed.contains("\n") else { return nil }
 
         // Must contain at least one binary operator and only arithmetic characters
-        let allowed = CharacterSet(charactersIn: "0123456789.+-*/^%() ")
-        guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        guard trimmed.unicodeScalars.allSatisfy({ mathAllowedCharacters.contains($0) }) else { return nil }
         let hasOperator = trimmed.contains(where: { "+-*/^%".contains($0) })
         guard hasOperator else { return nil }
-        // Reject date/IP-like or phone-like patterns such as "2026-12-09"
-        if trimmed.contains("-") && !trimmed.contains(" ") && !trimmed.contains("(") {
-            let hyphenCount = trimmed.filter { $0 == "-" }.count
-            if hyphenCount >= 2 && trimmed.allSatisfy({ $0.isNumber || $0 == "-" }) {
-                return nil
+        // Reject date- or phone-like patterns: "2026-12-09", "12/25/2026", "2026/12/09", "555-1234".
+        // Only digits joined by one kind of separator, with no spaces or parentheses.
+        if !trimmed.contains(" ") && !trimmed.contains("(") {
+            for separator: UInt8 in [0x2D, 0x2F] { // "-", "/"
+                var separatorCount = 0
+                var onlyDigitsAndSeparator = true
+                for byte in trimmed.utf8 {
+                    if byte == separator {
+                        separatorCount += 1
+                    } else if byte < 0x30 || byte > 0x39 {
+                        onlyDigitsAndSeparator = false
+                        break
+                    }
+                }
+                guard onlyDigitsAndSeparator, separatorCount > 0 else { continue }
+                if separatorCount >= 2 {
+                    return nil
+                }
+                // A single hyphen is subtraction ("10-3"), except in phone / ZIP+4 shapes like "555-1234".
+                if separator == 0x2D {
+                    let sides = trimmed.split(separator: "-", omittingEmptySubsequences: false)
+                    if sides.count == 2, sides[0].count >= 3, sides[1].count >= 4 {
+                        return nil
+                    }
+                }
             }
         }
         // Reject plain negative numbers (no binary operation)
@@ -521,8 +678,14 @@ enum SmartDataDetector {
             formatted = String(format: "%g", value)
         } else {
             let str = String(format: "%.6f", value)
-            formatted = str.replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
+            var end = str.endIndex
+            while end > str.startIndex && str[str.index(before: end)] == "0" {
+                end = str.index(before: end)
+            }
+            if end > str.startIndex && str[str.index(before: end)] == "." {
+                end = str.index(before: end)
+            }
+            formatted = String(str[..<end])
         }
         return MathEvaluationResult(value: value, formatted: formatted)
     }
@@ -568,7 +731,7 @@ private struct SimpleMathParser {
     }
 
     private mutating func parseTerm() -> Double? {
-        guard var lhs = parsePower() else { return nil }
+        guard var lhs = parseUnary() else { return nil }
         while true {
             skipSpaces()
             guard idx < chars.count else { break }
@@ -576,7 +739,7 @@ private struct SimpleMathParser {
             if op == "*" || op == "/" || op == "%" {
                 idx += 1
                 operatorCount += 1
-                guard let rhs = parsePower() else { return nil }
+                guard let rhs = parseUnary() else { return nil }
                 if op == "*" {
                     lhs *= rhs
                 } else if op == "/" {
@@ -593,13 +756,15 @@ private struct SimpleMathParser {
         return lhs
     }
 
+    /// `^` binds tighter than unary minus, as in standard math notation: `-2^2` = -4.
+    /// The exponent goes through `parseUnary`, so `2^-1` and right-associative `2^3^2` still work.
     private mutating func parsePower() -> Double? {
-        guard var base = parseUnary() else { return nil }
+        guard var base = parsePrimary() else { return nil }
         skipSpaces()
         if idx < chars.count && chars[idx] == "^" {
             idx += 1
             operatorCount += 1
-            guard let exp = parsePower() else { return nil }
+            guard let exp = parseUnary() else { return nil }
             base = pow(base, exp)
         }
         return base
@@ -617,7 +782,7 @@ private struct SimpleMathParser {
             guard let val = parseUnary() else { return nil }
             return -val
         }
-        return parsePrimary()
+        return parsePower()
     }
 
     private mutating func parsePrimary() -> Double? {

@@ -1,5 +1,7 @@
 import AppKit
+import CryptoKit
 import Foundation
+import Security
 
 struct GitHubReleaseAsset: Codable, Equatable {
     let name: String
@@ -40,6 +42,10 @@ struct UpdateReleaseInfo: Equatable {
     let downloadURL: URL?
     let assetSizeBytes: Int64?
     let publishedDate: Date?
+    /// File name of the matched `.zip` asset, used to look up its line in `SHA256SUMS.txt`.
+    var assetName: String? = nil
+    /// URL of the release's `SHA256SUMS.txt`; auto-install is refused without it.
+    var checksumsURL: URL? = nil
 }
 
 enum UpdateStatus: Equatable {
@@ -73,6 +79,7 @@ final class UpdateService: ObservableObject {
     static let repoName = "klipra"
     static let latestReleaseEndpoint = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest")!
     static let repoWebURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)")!
+    private static let publishedAtFormatter = ISO8601DateFormatter()
     static let issuesWebURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/issues")!
     static let licenseWebURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/blob/main/LICENSE")!
 
@@ -122,6 +129,7 @@ final class UpdateService: ObservableObject {
                 self.checkForUpdates(userInitiated: false)
             }
         }
+        timer.tolerance = 3600
         RunLoop.main.add(timer, forMode: .common)
         self.backgroundTimer = timer
     }
@@ -178,7 +186,7 @@ final class UpdateService: ObservableObject {
                     let matchedAsset = Self.selectMatchingAsset(from: payload.assets, preferArm64: preferArm64)
                     let downloadURL = matchedAsset.flatMap { URL(string: $0.browserDownloadURL) }
                     let htmlURL = URL(string: payload.htmlURL) ?? Self.repoWebURL
-                    let publishedDate = payload.publishedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+                    let publishedDate = payload.publishedAt.flatMap { Self.publishedAtFormatter.date(from: $0) }
                     let cleanedNotes = (payload.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
                     let info = UpdateReleaseInfo(
@@ -189,7 +197,10 @@ final class UpdateService: ObservableObject {
                         htmlURL: htmlURL,
                         downloadURL: downloadURL,
                         assetSizeBytes: matchedAsset?.size,
-                        publishedDate: publishedDate
+                        publishedDate: publishedDate,
+                        assetName: matchedAsset?.name,
+                        checksumsURL: Self.selectChecksumsAsset(from: payload.assets)
+                            .flatMap { URL(string: $0.browserDownloadURL) }
                     )
                     self.status = .available(info)
                 } else {
@@ -207,7 +218,10 @@ final class UpdateService: ObservableObject {
 
     func downloadAndInstallUpdate(beforeTerminate: @escaping () -> Void) {
         guard let release = status.availableRelease else { return }
-        guard let downloadURL = release.downloadURL else {
+        // Without a published checksum we cannot verify the archive, so fall back to the manual download page.
+        guard let downloadURL = release.downloadURL,
+              let assetName = release.assetName,
+              let checksumsURL = release.checksumsURL else {
             NSWorkspace.shared.open(release.htmlURL)
             return
         }
@@ -235,8 +249,31 @@ final class UpdateService: ObservableObject {
             },
             onFinished: { [weak self] tempZipURL in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.installDownloadedArchive(tempZipURL, release: release, targetAppURL: appURL, beforeTerminate: beforeTerminate)
+                    guard let self else {
+                        try? FileManager.default.removeItem(at: tempZipURL)
+                        return
+                    }
+                    do {
+                        let expectedSHA256 = try await Self.fetchExpectedSHA256(
+                            checksumsURL: checksumsURL,
+                            assetName: assetName,
+                            userAgent: "Klipra/\(self.currentVersion)"
+                        )
+                        self.installDownloadedArchive(
+                            tempZipURL,
+                            expectedSHA256: expectedSHA256,
+                            release: release,
+                            targetAppURL: appURL,
+                            beforeTerminate: beforeTerminate
+                        )
+                    } catch {
+                        try? FileManager.default.removeItem(at: tempZipURL)
+                        self.activeDownloadSession?.finishTasksAndInvalidate()
+                        self.activeDownloadSession = nil
+                        self.activeDownloadTask = nil
+                        self.downloadDelegate = nil
+                        self.status = .failed(error.localizedDescription)
+                    }
                 }
             },
             onError: { [weak self] error in
@@ -276,6 +313,7 @@ final class UpdateService: ObservableObject {
 
     private func installDownloadedArchive(
         _ downloadedZipURL: URL,
+        expectedSHA256: String,
         release: UpdateReleaseInfo,
         targetAppURL: URL,
         beforeTerminate: @escaping () -> Void
@@ -300,7 +338,26 @@ final class UpdateService: ObservableObject {
         }
 
         let currentPID = ProcessInfo.processInfo.processIdentifier
+        let currentBundleID = Bundle.main.bundleIdentifier
+        let currentVersion = self.currentVersion
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            func fail(_ message: String) {
+                try? FileManager.default.removeItem(at: stagingRoot)
+                Task { @MainActor [weak self] in
+                    self?.status = .failed(message)
+                }
+            }
+
+            // 0. Verify the archive against the release's SHA256SUMS.txt before touching its contents
+            guard let actualSHA256 = Self.sha256Hex(ofFileAt: copiedZip) else {
+                fail("Could not read the downloaded update archive.")
+                return
+            }
+            guard actualSHA256 == expectedSHA256 else {
+                fail("Update archive checksum mismatch. The download was not installed.")
+                return
+            }
+
             // 1. Extract via macOS native `ditto` (preserves symlinks, permissions & code signatures)
             let unzip = Process()
             unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
@@ -321,31 +378,43 @@ final class UpdateService: ObservableObject {
                 return
             }
 
-            // 2. Locate extracted `.app` bundle and verify Info.plist exists
-            let foundApp: URL? = {
-                guard let enumerator = FileManager.default.enumerator(
-                    at: extractDir,
-                    includingPropertiesForKeys: [.isDirectoryKey],
-                    options: [.skipsHiddenFiles]
-                ) else { return nil }
-                for case let url as URL in enumerator {
-                    if url.pathExtension.lowercased() == "app" {
-                        return url
-                    }
-                }
-                return nil
-            }()
+            // 2. Require exactly one top-level `.app` bundle (release zips are built with `ditto --keepParent`)
+            let topLevelApps = ((try? FileManager.default.contentsOfDirectory(
+                at: extractDir,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )) ?? []).filter { $0.pathExtension.lowercased() == "app" }
 
-            guard let stagedApp = foundApp,
-                  FileManager.default.fileExists(atPath: stagedApp.appendingPathComponent("Contents/Info.plist").path) else {
-                try? FileManager.default.removeItem(at: stagingRoot)
-                Task { @MainActor [weak self] in
-                    self?.status = .failed("Downloaded archive does not contain a valid Klipra.app bundle.")
-                }
+            guard topLevelApps.count == 1,
+                  let stagedApp = topLevelApps.first,
+                  let stagedInfo = NSDictionary(contentsOf: stagedApp.appendingPathComponent("Contents/Info.plist")) else {
+                fail("Downloaded archive does not contain a valid Klipra.app bundle.")
                 return
             }
 
-            // 3. Clear quarantine attributes on staged app before swap
+            // 2b. Same app, and actually newer than what is running (blocks swapped or replayed older builds)
+            let stagedBundleID = stagedInfo["CFBundleIdentifier"] as? String
+            let stagedVersion = (stagedInfo["CFBundleShortVersionString"] as? String) ?? ""
+            guard let currentBundleID, stagedBundleID == currentBundleID else {
+                fail("Update bundle identifier does not match Klipra.")
+                return
+            }
+            guard Self.isVersion(stagedVersion, newerThan: currentVersion) else {
+                fail("Update bundle version \(stagedVersion) is not newer than \(currentVersion).")
+                return
+            }
+
+            // 2c. Valid code signature; if this build is Developer ID signed, the update must carry the same Team ID
+            if let signatureError = Self.verifyCodeSignature(
+                ofAppAt: stagedApp,
+                bundleID: currentBundleID,
+                requiredTeamID: Self.currentTeamIdentifier()
+            ) {
+                fail(signatureError)
+                return
+            }
+
+            // 3. Clear quarantine attributes on the verified staged app before swap
             let xattr = Process()
             xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
             xattr.arguments = ["-cr", stagedApp.path]
@@ -431,16 +500,112 @@ final class UpdateService: ObservableObject {
     }
 
     nonisolated static func selectMatchingAsset(from assets: [GitHubReleaseAsset], preferArm64: Bool) -> GitHubReleaseAsset? {
-        let zipAssets = assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+        let zipAssets = assets.filter {
+            $0.name.range(of: ".zip", options: [.caseInsensitive, .anchored, .backwards]) != nil
+        }
         let primaryTokens = preferArm64 ? ["arm64", "aarch64"] : ["x86_64", "amd64", "intel"]
         if let exact = zipAssets.first(where: { asset in
-            let lower = asset.name.lowercased()
-            return primaryTokens.contains(where: { lower.contains($0) })
+            primaryTokens.contains(where: { asset.name.range(of: $0, options: .caseInsensitive) != nil })
         }) {
             return exact
         }
-        if let universal = zipAssets.first(where: { $0.name.lowercased().contains("universal") }) {
-            return universal
+        return zipAssets.first(where: { $0.name.range(of: "universal", options: .caseInsensitive) != nil })
+    }
+
+    nonisolated static func selectChecksumsAsset(from assets: [GitHubReleaseAsset]) -> GitHubReleaseAsset? {
+        assets.first { $0.name.caseInsensitiveCompare("SHA256SUMS.txt") == .orderedSame }
+    }
+
+    /// Finds the hash for `fileName` in `shasum -a 256` output (`<hex>  <name>` or `<hex> *<name>`).
+    /// Returns a lowercased 64-character hex digest, or nil if the file is not listed or the line is malformed.
+    nonisolated static func expectedSHA256(for fileName: String, inChecksumsFile contents: String) -> String? {
+        for rawLine in contents.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard let separator = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
+            let hash = line[..<separator].lowercased()
+            var name = line[separator...].trimmingCharacters(in: .whitespaces)
+            if name.hasPrefix("*") {
+                name.removeFirst()
+            }
+            guard name == fileName else { continue }
+            let isHex = hash.count == 64 && hash.allSatisfy { $0.isHexDigit }
+            return isHex ? hash : nil
+        }
+        return nil
+    }
+
+    private struct UpdateVerificationError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    nonisolated static func fetchExpectedSHA256(checksumsURL: URL, assetName: String, userAgent: String) async throws -> String {
+        var request = URLRequest(url: checksumsURL)
+        request.timeoutInterval = 15
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw UpdateVerificationError(message: "Could not download the release checksum file.")
+        }
+        guard let text = String(data: data, encoding: .utf8),
+              let hash = expectedSHA256(for: assetName, inChecksumsFile: text) else {
+            throw UpdateVerificationError(message: "The release checksum file does not list \(assetName).")
+        }
+        return hash
+    }
+
+    nonisolated static func sha256Hex(ofFileAt url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        do {
+            // `read(upToCount:)` returns nil (or empty data) at end of file; a thrown error means a real read failure.
+            while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        } catch {
+            return nil
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Team ID of the running app's signature, or nil for ad-hoc / unsigned builds.
+    nonisolated static func currentTeamIdentifier() -> String? {
+        var selfCode: SecCode?
+        guard SecCodeCopySelf([], &selfCode) == errSecSuccess, let selfCode else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return nil }
+        return dict[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    /// Strictly validates the bundle's signature (all architectures, nested code). When `requiredTeamID` is set,
+    /// the bundle must also be signed by that Apple-issued Developer ID team for `bundleID`.
+    /// Returns nil on success, or a failure message.
+    nonisolated static func verifyCodeSignature(ofAppAt appURL: URL, bundleID: String, requiredTeamID: String?) -> String? {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(appURL as CFURL, [], &staticCode) == errSecSuccess, let staticCode else {
+            return "Could not read the update's code signature."
+        }
+
+        var requirement: SecRequirement?
+        if let requiredTeamID {
+            let quote: (String) -> String = { "\"" + $0.replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+            let text = "anchor apple generic and identifier \(quote(bundleID)) and certificate leaf[subject.OU] = \(quote(requiredTeamID))"
+            guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else {
+                return "Could not build the code signing requirement."
+            }
+        }
+
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+        let status = SecStaticCodeCheckValidity(staticCode, flags, requirement)
+        guard status == errSecSuccess else {
+            let reason = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
+            return requiredTeamID == nil
+                ? "Update code signature is invalid: \(reason)"
+                : "Update is not signed by the expected developer: \(reason)"
         }
         return nil
     }

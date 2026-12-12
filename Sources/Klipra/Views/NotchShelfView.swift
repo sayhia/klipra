@@ -126,6 +126,23 @@ struct NotchStylePalette {
     }
 }
 
+/// Isolates the periodic border rotation clock so ticks only redraw the stroked outline.
+private struct NotchAnimatedRimView<S: Shape>: View {
+    let shape: S
+    let colors: [Color]
+    let lineWidth: CGFloat
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { context in
+            let angle = Angle.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7.0) / 7.0 * 360.0)
+            shape.stroke(
+                AngularGradient(colors: colors, center: .center, angle: angle),
+                lineWidth: lineWidth
+            )
+        }
+    }
+}
+
 /// Animated 3-bar mini equalizer indicator during FIFO Paste Queue recording (0% CPU when idle or Reduce Motion).
 private struct NotchQueueWaveformView: View {
     let reduceMotion: Bool
@@ -144,9 +161,20 @@ private struct NotchQueueWaveformView: View {
                 .frame(width: 2, height: phase ? 8 : 3.5)
         }
         .frame(width: 10, height: 11, alignment: .center)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.48).repeatForever(autoreverses: true)) {
+        .accessibilityHidden(true)
+        .onAppear { syncEqualizer(reduced: reduceMotion) }
+        .onDisappear { phase = false }
+        .onChange(of: reduceMotion) { _, reduced in syncEqualizer(reduced: reduced) }
+    }
+
+    private func syncEqualizer(reduced: Bool) {
+        if reduced {
+            withAnimation(nil) {
+                phase = false
+            }
+        } else {
+            phase = false
+            withAnimation(KlipraMotion.equalizerPulse) {
                 phase = true
             }
         }
@@ -155,12 +183,13 @@ private struct NotchQueueWaveformView: View {
 
 private struct NotchTactileButtonStyle: ButtonStyle {
     var pressedScale: CGFloat = 0.94
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1.0)
             .opacity(configuration.isPressed ? 0.84 : 1.0)
-            .animation(.spring(response: 0.16, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -224,33 +253,87 @@ final class NotchShelfModel: ObservableObject {
     @Published var pillPastedFeedback: Bool = false
     @Published var styleSwitchBanner: String?
 
-    private var pasteFeedbackTask: DispatchWorkItem?
-    private var dropSuccessTask: DispatchWorkItem?
-    private var pillPasteTask: DispatchWorkItem?
-    private var styleBannerTask: DispatchWorkItem?
-    private var edgeBounceTask: DispatchWorkItem?
-    private var pinSparkleTask: DispatchWorkItem?
+    nonisolated(unsafe) private var pasteFeedbackTask: DispatchWorkItem?
+    nonisolated(unsafe) private var dropSuccessTask: DispatchWorkItem?
+    nonisolated(unsafe) private var pillPasteTask: DispatchWorkItem?
+    nonisolated(unsafe) private var styleBannerTask: DispatchWorkItem?
+    nonisolated(unsafe) private var edgeBounceTask: DispatchWorkItem?
+    nonisolated(unsafe) private var pinSparkleTask: DispatchWorkItem?
+
+    deinit {
+        pasteFeedbackTask?.cancel()
+        dropSuccessTask?.cancel()
+        pillPasteTask?.cancel()
+        styleBannerTask?.cancel()
+        edgeBounceTask?.cancel()
+        pinSparkleTask?.cancel()
+    }
+
+    private struct ItemsCacheKey: Equatable {
+        let storeID: ObjectIdentifier
+        let clipsVersion: UInt64
+        let activeTab: NotchTab
+        let quickTypeFilter: ClipType?
+        let searchQuery: String
+        let dayBucket: Date?
+    }
+
+    private var itemsCache: (key: ItemsCacheKey, items: [ClipItem])?
+    private var tabCountsCache: (storeID: ObjectIdentifier, clipsVersion: UInt64, recent: Int, visuals: Int, pinned: Int)?
+
+    func selectItemIfNeeded(_ id: UUID?) {
+        guard selectedItemID != id else { return }
+        selectedItemID = id
+    }
 
     func items(from store: ClipboardStore) -> [ClipItem] {
-        var base: [ClipItem]
-        switch activeTab {
-        case .recent:
-            base = store.clips
-        case .visuals:
-            base = store.clips.filter { [.image, .screenshot, .color, .svg].contains($0.type) }
-        case .pinned:
-            base = store.clips.filter(\.isPinned)
-        }
-        if let quickTypeFilter {
-            if quickTypeFilter == .image {
-                base = base.filter { $0.type == .image || $0.type == .screenshot || $0.type == .svg }
-            } else {
-                base = base.filter { $0.type == quickTypeFilter }
-            }
-        }
         let parsed = ParsedSearchQuery.parse(searchQuery)
-        let filtered = parsed.isEmpty ? base : base.filter { parsed.matches($0) }
-        return Array(filtered.prefix(36))
+        let hasQuery = !parsed.isEmpty
+        let matchContext = parsed.dateWindow != nil ? ParsedSearchQuery.MatchContext() : nil
+        let cacheable = parsed.dateWindow != .last7Days
+        let key = ItemsCacheKey(
+            storeID: ObjectIdentifier(store),
+            clipsVersion: store.clipsVersion,
+            activeTab: activeTab,
+            quickTypeFilter: quickTypeFilter,
+            searchQuery: searchQuery,
+            dayBucket: matchContext?.startOfToday
+        )
+        if cacheable, let cached = itemsCache, cached.key == key {
+            return cached.items
+        }
+        var result: [ClipItem] = []
+        result.reserveCapacity(36)
+        for clip in store.clips {
+            switch activeTab {
+            case .recent:
+                break
+            case .visuals:
+                switch clip.type {
+                case .image, .screenshot, .color, .svg: break
+                default: continue
+                }
+            case .pinned:
+                if !clip.isPinned { continue }
+            }
+            if let quickTypeFilter {
+                if quickTypeFilter == .image {
+                    switch clip.type {
+                    case .image, .screenshot, .svg: break
+                    default: continue
+                    }
+                } else if clip.type != quickTypeFilter {
+                    continue
+                }
+            }
+            if hasQuery && !parsed.matches(clip, context: matchContext) { continue }
+            result.append(clip)
+            if result.count == 36 { break }
+        }
+        if cacheable {
+            itemsCache = (key, result)
+        }
+        return result
     }
 
     func bentoPageInfo(in store: ClipboardStore, pageSize: Int = 6) -> (page: Int, totalPages: Int, pageItems: [ClipItem], pageStart: Int) {
@@ -271,15 +354,33 @@ final class NotchShelfModel: ObservableObject {
         let clampedPage = min(totalPages - 1, max(0, targetPage))
         let start = clampedPage * pageSize
         if start < all.count {
-            selectedItemID = all[start].id
+            selectItemIfNeeded(all[start].id)
         }
     }
 
     func count(for tab: NotchTab, in store: ClipboardStore) -> Int {
+        let storeID = ObjectIdentifier(store)
+        let version = store.clipsVersion
+        let counts: (storeID: ObjectIdentifier, clipsVersion: UInt64, recent: Int, visuals: Int, pinned: Int)
+        if let cached = tabCountsCache, cached.storeID == storeID, cached.clipsVersion == version {
+            counts = cached
+        } else {
+            var visuals = 0
+            var pinned = 0
+            for clip in store.clips {
+                switch clip.type {
+                case .image, .screenshot, .color, .svg: visuals += 1
+                default: break
+                }
+                if clip.isPinned { pinned += 1 }
+            }
+            counts = (storeID, version, store.clips.count, visuals, pinned)
+            tabCountsCache = counts
+        }
         switch tab {
-        case .recent: return store.clips.count
-        case .visuals: return store.clips.filter { [.image, .screenshot, .color, .svg].contains($0.type) }.count
-        case .pinned: return store.clips.filter(\.isPinned).count
+        case .recent: return counts.recent
+        case .visuals: return counts.visuals
+        case .pinned: return counts.pinned
         }
     }
 
@@ -288,11 +389,11 @@ final class NotchShelfModel: ObservableObject {
         if let id = selectedItemID, list.contains(where: { $0.id == id }) {
             return
         }
-        selectedItemID = list.first?.id
+        selectItemIfNeeded(list.first?.id)
     }
 
     func selectAndScroll(to id: UUID?) {
-        selectedItemID = id
+        selectItemIfNeeded(id)
         if id != nil {
             selectionScrollTick += 1
         }
@@ -323,11 +424,12 @@ final class NotchShelfModel: ObservableObject {
 
     func triggerPastedFeedback(for itemID: UUID) {
         pasteFeedbackTask?.cancel()
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+        let reduceMotion = KlipraMotion.systemReduceMotion
+        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
             recentlyPastedID = itemID
         }
         let work = DispatchWorkItem { [weak self] in
-            withAnimation(.easeOut(duration: 0.22)) {
+            withAnimation(KlipraMotion.contentSwitch) {
                 self?.recentlyPastedID = nil
             }
         }
@@ -338,11 +440,12 @@ final class NotchShelfModel: ObservableObject {
     func triggerDropSuccess() {
         dropSuccessTask?.cancel()
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+        let reduceMotion = KlipraMotion.systemReduceMotion
+        withAnimation(KlipraMotion.gentle(reduceMotion: reduceMotion)) {
             dropSucceeded = true
         }
         let work = DispatchWorkItem { [weak self] in
-            withAnimation(.easeOut(duration: 0.28)) {
+            withAnimation(KlipraMotion.contentSwitch) {
                 self?.dropSucceeded = false
             }
         }
@@ -352,11 +455,12 @@ final class NotchShelfModel: ObservableObject {
 
     func triggerPillPastedFeedback() {
         pillPasteTask?.cancel()
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.74)) {
+        let reduceMotion = KlipraMotion.systemReduceMotion
+        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
             pillPastedFeedback = true
         }
         let work = DispatchWorkItem { [weak self] in
-            withAnimation(.easeOut(duration: 0.22)) {
+            withAnimation(KlipraMotion.contentSwitch) {
                 self?.pillPastedFeedback = false
             }
         }
@@ -366,11 +470,12 @@ final class NotchShelfModel: ObservableObject {
 
     func triggerStyleSwitchBanner(_ message: String) {
         styleBannerTask?.cancel()
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+        let reduceMotion = KlipraMotion.systemReduceMotion
+        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
             styleSwitchBanner = message
         }
         let work = DispatchWorkItem { [weak self] in
-            withAnimation(.easeOut(duration: 0.22)) {
+            withAnimation(KlipraMotion.contentSwitch) {
                 self?.styleSwitchBanner = nil
             }
         }
@@ -380,11 +485,15 @@ final class NotchShelfModel: ObservableObject {
 
     func triggerEdgeBounce(direction: CGFloat) {
         edgeBounceTask?.cancel()
-        withAnimation(.spring(response: 0.14, dampingFraction: 0.65)) {
+        guard !KlipraMotion.systemReduceMotion else {
+            carouselEdgeBounceX = 0
+            return
+        }
+        withAnimation(KlipraMotion.detentSpring) {
             carouselEdgeBounceX = direction * 6.5
         }
         let work = DispatchWorkItem { [weak self] in
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
+            withAnimation(KlipraMotion.snappySpring) {
                 self?.carouselEdgeBounceX = 0
             }
         }
@@ -394,11 +503,12 @@ final class NotchShelfModel: ObservableObject {
 
     func triggerPinSparkle(for itemID: UUID) {
         pinSparkleTask?.cancel()
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+        let reduceMotion = KlipraMotion.systemReduceMotion
+        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
             pinnedSparkleID = itemID
         }
         let work = DispatchWorkItem { [weak self] in
-            withAnimation(.easeOut(duration: 0.28)) {
+            withAnimation(KlipraMotion.contentSwitch) {
                 self?.pinnedSparkleID = nil
             }
         }
@@ -520,6 +630,8 @@ struct NotchShelfView: View {
     @State private var isHoveringCarousel: Bool = false
     @State private var cursorSpotlight: CGPoint? = nil
     @State private var cardsRevealed: Bool = false
+    @State private var cardsRevealToken: Int = 0
+    @State private var searchFocusToken: Int = 0
 
     private var shelfItems: [ClipItem] {
         notchModel.items(from: store)
@@ -746,12 +858,11 @@ struct NotchShelfView: View {
             && store.settings.notchAnimationStyle != .minimal
 
         if shouldFlow {
-            TimelineView(.periodic(from: .now, by: 1.0 / 24.0)) { context in
-                let angle = Angle.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7.0) / 7.0 * 360.0)
-                let grad = AngularGradient(colors: rimColors(), center: .center, angle: angle)
-                shape
-                    .stroke(grad, lineWidth: notchModel.isDropTargeted ? 2.4 : palette.rimLineWidth)
-            }
+            NotchAnimatedRimView(
+                shape: shape,
+                colors: rimColors(),
+                lineWidth: notchModel.isDropTargeted ? 2.4 : palette.rimLineWidth
+            )
         } else {
             shape
                 .stroke(
@@ -791,40 +902,43 @@ struct NotchShelfView: View {
             notchModel.ensureValidSelection(from: store)
         }
         .onChange(of: notchModel.searchFocusTick) { _, _ in
+            searchFocusToken += 1
+            let expected = searchFocusToken
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                guard searchFocusToken == expected, notchModel.isExpanded else { return }
                 isSearchFocused = true
             }
         }
         .onAppear {
-            if store.isQueueRecording && !reduceMotion {
-                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-                    pulseBreath = true
-                }
-            } else {
-                pulseBreath = false
-            }
+            syncPulseBreath(recording: store.isQueueRecording, reduced: reduceMotion)
         }
         .onChange(of: notchModel.isExpanded) { _, expanded in
+            cardsRevealToken += 1
+            let expected = cardsRevealToken
             if expanded {
                 cardsRevealed = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                    guard cardsRevealToken == expected, notchModel.isExpanded else { return }
                     cardsRevealed = true
                 }
             } else {
+                searchFocusToken += 1
                 cardsRevealed = false
                 cursorSpotlight = nil
             }
         }
         .onChange(of: store.isQueueRecording) { _, recording in
-            if recording && !reduceMotion {
-                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-                    pulseBreath = true
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    pulseBreath = false
-                }
-            }
+            syncPulseBreath(recording: recording, reduced: reduceMotion)
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            syncPulseBreath(recording: store.isQueueRecording, reduced: reduced)
+        }
+        .onDisappear {
+            cardsRevealToken += 1
+            searchFocusToken += 1
+            pulseBreath = false
+            isHoveringCarousel = false
+            cursorSpotlight = nil
         }
     }
 
@@ -847,9 +961,9 @@ struct NotchShelfView: View {
         .animation(motionAnim, value: notchModel.isMagneticNear)
         .animation(motionAnim, value: notchModel.isDragWakeActive)
         .animation(motionAnim, value: notchModel.capturePulseClip?.id)
-        .animation(.easeInOut(duration: 0.20), value: notchModel.isDropTargeted)
-        .animation(.easeInOut(duration: 0.22), value: store.settings.notchVisualStyle)
-        .animation(.easeInOut(duration: 0.20), value: store.settings.notchAccentTint)
+        .animation(reduceMotion ? KlipraMotion.micro : KlipraMotion.contentSwitch, value: notchModel.isDropTargeted)
+        .animation(KlipraMotion.styleSwitch(reduceMotion: reduceMotion), value: store.settings.notchVisualStyle)
+        .animation(reduceMotion ? KlipraMotion.micro : KlipraMotion.contentSwitch, value: store.settings.notchAccentTint)
         .animation(motionAnim, value: store.settings.notchShelfMode)
         .animation(motionAnim, value: store.settings.notchCardStyle)
         .animation(motionAnim, value: store.settings.notchShelfSize)
@@ -913,7 +1027,7 @@ struct NotchShelfView: View {
                             width: notchModel.pillPastedFeedback ? 116 : (hovered ? 112 : idleW),
                             height: (hovered || notchModel.pillPastedFeedback) ? 10.5 : idleH
                         )
-                        .scaleEffect(store.isQueueRecording && !hovered && pulseBreath ? 1.08 : 1.0)
+                        .scaleEffect(store.isQueueRecording && !hovered && pulseBreath && !reduceMotion ? 1.08 : 1.0)
                         .shadow(
                             color: handleColor.opacity(hovered ? 0.72 : (store.isQueueRecording && pulseBreath ? 0.68 : 0.32)),
                             radius: hovered ? 7 : (store.isQueueRecording && pulseBreath ? 6 : 3),
@@ -946,6 +1060,8 @@ struct NotchShelfView: View {
                             .foregroundStyle(.white.opacity(0.96))
                         Text("\(store.clips.count)")
                             .font(.system(size: 7.2, weight: .heavy, design: .monospaced))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(.white.opacity(0.86))
                     }
                     .transition(.opacity)
@@ -1066,7 +1182,7 @@ struct NotchShelfView: View {
                     startRadius: 14,
                     endRadius: notchModel.isExpanded ? 340 : 132
                 )
-                .animation(.easeInOut(duration: 0.35), value: ambientAccent)
+                .animation(KlipraMotion.ambientGlow, value: ambientAccent)
             }
             if visualStyle == .aurora {
                 RadialGradient(
@@ -1149,7 +1265,7 @@ struct NotchShelfView: View {
                     startRadius: 10,
                     endRadius: 230
                 )
-                .animation(.easeInOut(duration: 0.42), value: ambientAccent)
+                .animation(KlipraMotion.ambientAura, value: ambientAccent)
                 .allowsHitTesting(false)
             }
 
@@ -1183,33 +1299,15 @@ struct NotchShelfView: View {
 
     private var shellInnerContent: some View {
         let isLinear = store.settings.notchAnimationStyle.isCrispLinear
-        let focalBlur: CGFloat = (reduceMotion || isLinear || cardsRevealed) ? 0 : 3.5
 
         return ZStack(alignment: .top) {
             if notchModel.isExpanded {
                 expandedShelfContent
                     .padding(.horizontal, notchEarHorizontalInset)
-                    .blur(radius: focalBlur)
-                    .animation(reduceMotion ? nil : .easeOut(duration: isLinear ? 0.14 : 0.20), value: cardsRevealed)
-                    .transition(
-                        isLinear || reduceMotion
-                            ? .asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: reduceMotion ? 0 : -4)).animation(.easeOut(duration: 0.14)),
-                                removal: .opacity.animation(.easeIn(duration: 0.10))
-                            )
-                            : .asymmetric(
-                                insertion: .opacity.animation(.easeOut(duration: 0.20).delay(0.03)),
-                                removal: .opacity.animation(.easeIn(duration: 0.11))
-                            )
-                    )
+                    .transition(KlipraMotion.shellExpandedTransition(isLinear: isLinear, reduceMotion: reduceMotion))
             } else {
                 collapsedPillContent
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.08)),
-                            removal: .opacity.animation(.easeIn(duration: 0.09))
-                        )
-                    )
+                    .transition(KlipraMotion.shellCollapsedTransition(reduceMotion: reduceMotion))
             }
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
@@ -1332,20 +1430,21 @@ struct NotchShelfView: View {
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     }
                     .foregroundStyle(Color(hex: "#34D399") ?? .green)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(KlipraMotion.scaleFade(scale: 0.86, reduceMotion: reduceMotion))
                 } else if !store.pasteQueueIDs.isEmpty {
                     HStack(spacing: 2.5) {
                         Image(systemName: "list.number")
                             .font(.system(size: 8, weight: .bold))
                         Text("\(store.pasteQueueIDs.count)")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
                             .contentTransition(.numericText())
                     }
-                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
+                    .foregroundStyle(store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green))
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1.5)
-                    .background((Color(hex: "#10B981") ?? .green).opacity(0.20), in: Capsule())
-                    .transition(.scale.combined(with: .opacity))
+                    .background((store.isQueuePaused ? (Color(hex: "#F59E0B") ?? .orange) : (Color(hex: "#10B981") ?? .green)).opacity(0.20), in: Capsule())
+                    .transition(KlipraMotion.scaleFade(scale: 0.86, reduceMotion: reduceMotion))
                 } else if store.isPaused {
                     Text(store.t(.notchPausedIndicator))
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
@@ -1408,14 +1507,16 @@ struct NotchShelfView: View {
                                 .background(ambientAccent.opacity(0.75), in: Circle())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
+                        .klipraHoverEffect(brightness: 0.10)
                         .help(store.t(.notchPeekHint))
+                        .accessibilityLabel(store.t(.notchPeekHint))
                     }
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
                 .background(ambientAccent.opacity(0.22), in: Capsule())
                 .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.48), lineWidth: 0.7))
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .transition(KlipraMotion.slideFade(edge: .trailing, reduceMotion: reduceMotion))
             } else {
                 HStack(spacing: 4.5) {
                     if notchModel.isHoveringPill {
@@ -1423,16 +1524,17 @@ struct NotchShelfView: View {
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(.white.opacity(0.84))
                             .offset(y: 0.7)
-                            .transition(.scale.combined(with: .opacity))
+                            .transition(KlipraMotion.scaleFade(scale: 0.82, reduceMotion: reduceMotion))
                     } else if let latest = store.clips.first {
                         Image(systemName: latest.type.systemImage)
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(accentColor(for: latest).opacity(0.85))
-                            .transition(.scale.combined(with: .opacity))
+                            .transition(KlipraMotion.scaleFade(scale: 0.82, reduceMotion: reduceMotion))
                     }
 
                     Text("\(store.clips.count)")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(.white.opacity(0.92))
                         .padding(.horizontal, 6.5)
@@ -1583,7 +1685,7 @@ struct NotchShelfView: View {
                 .frame(width: 11, height: 11)
                 .overlay(Circle().strokeBorder(.white.opacity(0.70), lineWidth: 0.8))
         } else if clip.type == .file, let path = clip.filePaths?.first {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+            Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                 .resizable()
                 .scaledToFit()
                 .frame(width: 14, height: 14)
@@ -1605,10 +1707,12 @@ struct NotchShelfView: View {
     // MARK: - Expanded Notch Shelf Content (4 Radically Differentiated Modes)
 
     private var expandedShelfContent: some View {
-        let modeTransition: AnyTransition = .asymmetric(
-            insertion: .opacity,
-            removal: .opacity
-        )
+        let modeTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .opacity.combined(with: .scale(scale: 0.985, anchor: .top)),
+                removal: .opacity
+            )
         let showDropOverlay = notchModel.isDropTargeted || notchModel.dropSucceeded || notchModel.isDragWakeActive
 
         return Group {
@@ -1661,7 +1765,7 @@ struct NotchShelfView: View {
                         ? notchModel.notchBaseHeight + 8
                         : 42
                 )
-                .transition(.scale(scale: 0.88).combined(with: .opacity))
+                .transition(KlipraMotion.scaleFade(scale: 0.88, reduceMotion: reduceMotion))
             }
         }
         .animation(motionAnim, value: notchModel.isDropTargeted)
@@ -1711,6 +1815,7 @@ struct NotchShelfView: View {
             Image(systemName: action.systemImage)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.82))
+                .offset(y: isActive && !reduceMotion ? -2 : 0)
             Text(store.t(action.l10nKey))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.84))
@@ -1726,7 +1831,8 @@ struct NotchShelfView: View {
                     style: StrokeStyle(lineWidth: isActive ? 1.4 : 0.9, dash: isActive ? [] : [5, 3])
                 )
         )
-        .animation(.easeOut(duration: 0.12), value: isActive)
+        .scaleEffect(isActive && !reduceMotion ? 1.025 : 1.0)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isActive)
         .onDrop(
             of: [.fileURL, .image, .utf8PlainText, .url],
             isTargeted: Binding(
@@ -1775,6 +1881,7 @@ struct NotchShelfView: View {
                             .foregroundStyle(.white.opacity(0.90))
                         Text("\(store.clips.count)")
                             .font(.system(size: 8.8, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.50))
                             .contentTransition(.numericText())
                             .padding(.horizontal, 5.5)
@@ -1790,6 +1897,7 @@ struct NotchShelfView: View {
                            let idx = shelfItems.firstIndex(where: { $0.id == selID }) {
                             Text("\(idx + 1)/\(shelfItems.count)")
                                 .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(.white.opacity(0.56))
                                 .contentTransition(.numericText())
                                 .padding(.horizontal, 6.5)
@@ -1820,12 +1928,7 @@ struct NotchShelfView: View {
                 slideDownSearchDrawer
                     .padding(.horizontal, 14)
                     .padding(.bottom, 6)
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .top)),
-                            removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
-                        )
-                    )
+                    .transition(KlipraMotion.drawerTransition(reduceMotion: reduceMotion, scaleOnRemove: true))
             }
 
             // Live In-Notch Quick Style, Accent & Card Style Ribbon Drawer
@@ -1833,12 +1936,7 @@ struct NotchShelfView: View {
                 inlineStyleRibbonDrawer
                     .padding(.horizontal, 14)
                     .padding(.bottom, 6)
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .top)),
-                            removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
-                        )
-                    )
+                    .transition(KlipraMotion.drawerTransition(reduceMotion: reduceMotion, scaleOnRemove: true))
             }
 
             // Sleek inline FIFO Paste Queue control bar when queue has items
@@ -1846,12 +1944,7 @@ struct NotchShelfView: View {
                 inlineQueueStrip
                     .padding(.horizontal, 14)
                     .padding(.bottom, 5)
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .top)),
-                            removal: .opacity
-                        )
-                    )
+                    .transition(KlipraMotion.drawerTransition(reduceMotion: reduceMotion, scaleOnRemove: false))
             }
 
             // Main Shelf Strip: Drop/Click-to-Stash Zone + Visual Tiles Carousel
@@ -1879,12 +1972,7 @@ struct NotchShelfView: View {
                 inlineQuickInspectorDrawer(for: inspectClip)
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .top)),
-                            removal: .opacity
-                        )
-                    )
+                    .transition(KlipraMotion.drawerTransition(reduceMotion: reduceMotion, scaleOnRemove: false))
             }
 
             Spacer(minLength: 2)
@@ -1911,35 +1999,19 @@ struct NotchShelfView: View {
     }
 
     private var notchCompactTabCyclerPill: some View {
-        let count = notchModel.count(for: notchModel.activeTab, in: store)
-        return Button {
+        NotchCompactTabCyclerButton(
+            systemImage: notchModel.activeTab.systemImage,
+            title: store.t(notchModel.activeTab.l10nKey),
+            count: notchModel.count(for: notchModel.activeTab, in: store),
+            accent: ambientAccent,
+            tooltip: "\(store.t(.shortcutCycleTabs)) (Tab)"
+        ) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            notchModel.tabTransitionDirection = 1
             withAnimation(motionAnim) {
                 notchModel.activeTab = notchModel.activeTab.next
             }
-        } label: {
-            HStack(spacing: 4.5) {
-                Image(systemName: notchModel.activeTab.systemImage)
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(ambientAccent)
-                Text(store.t(notchModel.activeTab.l10nKey))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.54))
-                        .contentTransition(.numericText())
-                }
-            }
-            .padding(.horizontal, 8.5)
-            .frame(height: 22)
-            .background(Color.white.opacity(0.085), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
         }
-        .buttonStyle(NotchTactileButtonStyle())
-        .help("Tab")
     }
 
     private func notchUnifiedGlassSegmentButton(
@@ -1949,18 +2021,13 @@ struct NotchShelfView: View {
         tooltip: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(isHighlighted ? tint : .white.opacity(0.76))
-                .frame(width: 24, height: 22)
-                .background(
-                    Capsule().fill(isHighlighted ? tint.opacity(0.22) : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.90))
-        .help(tooltip)
+        NotchGlassSegmentButton(
+            systemName: systemName,
+            tint: tint,
+            isHighlighted: isHighlighted,
+            tooltip: tooltip,
+            action: action
+        )
     }
 
     // MARK: - Mode 2: Command Pod (Spotlight × Raycast Elevated Glass Command Palette)
@@ -1983,6 +2050,7 @@ struct NotchShelfView: View {
                                 let active = notchModel.activeTab == tab
                                 Button {
                                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                    notchModel.tabTransitionDirection = tab.orderIndex >= notchModel.activeTab.orderIndex ? 1 : -1
                                     withAnimation(motionAnim) {
                                         notchModel.activeTab = tab
                                     }
@@ -2005,8 +2073,11 @@ struct NotchShelfView: View {
                                                 .matchedGeometryEffect(id: "cmdPodTab", in: tabNamespace)
                                         }
                                     }
+                                    .contentShape(Capsule())
                                 }
                                 .buttonStyle(NotchTactileButtonStyle())
+                                .klipraHoverEffect(idleOpacity: active ? 1.0 : 0.86, hoverOpacity: 1.0, brightness: active ? 0.04 : 0.06)
+                                .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
                         .padding(2)
@@ -2069,6 +2140,7 @@ struct NotchShelfView: View {
                 if !items.isEmpty {
                     Text("\(selectedIndex + 1)/\(items.count)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.48))
                         .contentTransition(.numericText())
                         .padding(.horizontal, 6)
@@ -2078,15 +2150,18 @@ struct NotchShelfView: View {
 
                 if !notchModel.searchQuery.isEmpty {
                     Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro) {
                             notchModel.searchQuery = ""
                         }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.52))
+                            .foregroundStyle(.white.opacity(0.58))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                    .klipraHoverEffect(idleOpacity: 0.82, hoverOpacity: 1.0)
+                    .help(store.t(.notchResetFilters))
+                    .accessibilityLabel(store.t(.notchResetFilters))
                 }
             }
             .padding(.horizontal, 12)
@@ -2128,6 +2203,7 @@ struct NotchShelfView: View {
                 }
                 .padding(.horizontal, 16)
             }
+            .klipraHorizontalEdgeFade(leading: 12, trailing: 14)
             .padding(.top, 7)
             .padding(.bottom, 5)
 
@@ -2163,6 +2239,7 @@ struct NotchShelfView: View {
                                 .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.60), lineWidth: 0.7))
                         }
                         .buttonStyle(NotchTactileButtonStyle())
+                        .klipraHoverEffect(brightness: 0.08)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(16)
@@ -2187,9 +2264,9 @@ struct NotchShelfView: View {
                                         queuePos: store.queuePosition(for: item.id),
                                         searchQuery: notchModel.searchQuery,
                                         accent: accentColor(for: item),
-                                        onSelect: { notchModel.selectedItemID = item.id },
+                                        onSelect: { notchModel.selectItemIfNeeded(item.id) },
                                         onPaste: { plain in
-                                            notchModel.selectedItemID = item.id
+                                            notchModel.selectItemIfNeeded(item.id)
                                             notchModel.triggerPastedFeedback(for: item.id)
                                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                             store.pasteClip(item, asPlainText: plain)
@@ -2208,7 +2285,7 @@ struct NotchShelfView: View {
                                             withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
                                         },
                                         onPreview: {
-                                            store.selectedClipID = item.id
+                                            store.selectClipIfNeeded(item.id)
                                             store.previewClipID = item.id
                                         },
                                         dragProvider: { notchItemDragProvider(for: item) }
@@ -2231,8 +2308,12 @@ struct NotchShelfView: View {
                         )
                         .onChange(of: notchModel.selectionScrollTick) { _, _ in
                             if let newID = notchModel.selectedItemID {
-                                withAnimation(motionAnim) {
+                                if reduceMotion {
                                     proxy.scrollTo(newID, anchor: .center)
+                                } else {
+                                    withAnimation(motionAnim) {
+                                        proxy.scrollTo(newID, anchor: .center)
+                                    }
                                 }
                             }
                         }
@@ -2248,7 +2329,10 @@ struct NotchShelfView: View {
                     // Right Column (62%): Live High-Fidelity Preview Inspector
                     if let active = selectedItem {
                         splitInspectorDetailPane(for: active)
+                            .id(active.id)
+                            .transition(.opacity)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .animation(KlipraMotion.contentSwitch, value: active.id)
                     } else {
                         Spacer()
                     }
@@ -2274,7 +2358,7 @@ struct NotchShelfView: View {
                     }
                     shortcutHintBadge(key: "Space", label: store.t(.quickPreview)) {
                         if let item = selectedItem {
-                            store.selectedClipID = item.id
+                            store.selectClipIfNeeded(item.id)
                             store.previewClipID = item.id
                         }
                     }
@@ -2376,14 +2460,17 @@ struct NotchShelfView: View {
                     Text("·")
                         .foregroundStyle(.white.opacity(0.28))
                     Text(item.localizedRelativeTimestamp(in: store.settings.language))
+                        .monospacedDigit()
                     if let res = item.resolutionText {
                         Text("·")
                             .foregroundStyle(.white.opacity(0.28))
                         Text(res)
+                            .monospacedDigit()
                     } else if let chars = item.characterCount, chars > 0 {
                         Text("·")
                             .foregroundStyle(.white.opacity(0.28))
                         Text(store.tf(.charsCountFormat, chars))
+                            .monospacedDigit()
                     }
                 }
                 .font(.system(size: 9.5, weight: .medium))
@@ -2402,52 +2489,48 @@ struct NotchShelfView: View {
                     if let qPos = queuePos {
                         Text("#\(qPos)")
                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background((Color(hex: "#10B981") ?? .green).opacity(0.85), in: Capsule())
+                            .background((store.isQueuePaused ? (Color(hex: "#F59E0B") ?? .orange) : (Color(hex: "#10B981") ?? .green)).opacity(0.85), in: Capsule())
                     }
 
                     if isSelected {
-                        Button {
+                        NotchCommandCircleButton(
+                            systemName: queuePos != nil ? "checkmark.circle.fill" : "text.badge.plus",
+                            activeTint: store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green),
+                            isActive: queuePos != nil,
+                            idleOpacity: 0.70,
+                            tooltip: store.t(queuePos != nil ? .removeFromQueue : .addToQueue)
+                        ) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
-                        } label: {
-                            Image(systemName: queuePos != nil ? "checkmark.circle.fill" : "text.badge.plus")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(queuePos != nil ? (Color(hex: "#34D399") ?? .green) : .white.opacity(0.70))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.09), in: Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .help(store.t(queuePos != nil ? .removeFromQueue : .addToQueue))
 
-                        Button {
+                        NotchCommandCircleButton(
+                            systemName: item.isPinned ? "pin.fill" : "pin",
+                            activeTint: Color(hex: "#FBBF24") ?? .orange,
+                            isActive: item.isPinned,
+                            idleOpacity: 0.68,
+                            tooltip: store.t(item.isPinned ? .unpin : .pinToTop)
+                        ) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(motionAnim) { store.togglePin(item) }
                             notchModel.triggerPinSparkle(for: item.id)
-                        } label: {
-                            Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(item.isPinned ? (Color(hex: "#FBBF24") ?? .orange) : .white.opacity(0.68))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.09), in: Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .help(store.t(item.isPinned ? .unpin : .pinToTop))
 
-                        Button {
-                            store.selectedClipID = item.id
+                        NotchCommandCircleButton(
+                            systemName: "eye",
+                            activeTint: .white,
+                            isActive: false,
+                            idleOpacity: 0.75,
+                            tooltip: store.t(.quickPreview)
+                        ) {
+                            store.selectClipIfNeeded(item.id)
                             store.previewClipID = item.id
-                        } label: {
-                            Image(systemName: "eye")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.09), in: Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .help(store.t(.quickPreview))
 
                         Text("⏎")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -2468,6 +2551,7 @@ struct NotchShelfView: View {
                         if index < 9 {
                             Text("⌘\(index + 1)")
                                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(.white.opacity(0.36))
                                 .padding(.horizontal, 5.5)
                                 .padding(.vertical, 2.5)
@@ -2511,25 +2595,28 @@ struct NotchShelfView: View {
         )
         .shadow(color: isSelected ? rowAccent.opacity(0.14) : .clear, radius: 8, y: 2)
         .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.14), value: isSelected)
-        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isPinSparkling)
+        .animation(KlipraMotion.micro, value: isSelected)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isPinSparkling)
         .onHover { hovering in
             if hovering {
-                notchModel.selectedItemID = item.id
+                notchModel.selectItemIfNeeded(item.id)
             }
         }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .onTapGesture {
             let flags = NSEvent.modifierFlags
             if flags.contains(.option) {
-                store.toggleInPasteQueue(item)
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
                 return
             }
             if flags.contains(.command) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                 notchModel.triggerPastedFeedback(for: item.id)
                 store.copyClipWithoutClosing(item)
                 return
             }
-            notchModel.selectedItemID = item.id
+            notchModel.selectItemIfNeeded(item.id)
             notchModel.triggerPastedFeedback(for: item.id)
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
             store.pasteClip(item, asPlainText: flags.contains(.shift))
@@ -2558,20 +2645,23 @@ struct NotchShelfView: View {
             store.copyClipWithoutClosing(item)
         }
         Button(store.t(.quickPreview)) {
-            store.selectedClipID = item.id
+            store.selectClipIfNeeded(item.id)
             store.previewClipID = item.id
         }
         Divider()
         Button(store.t(item.isPinned ? .unpin : .pinToTop)) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             withAnimation(motionAnim) { store.togglePin(item) }
             notchModel.triggerPinSparkle(for: item.id)
         }
         Button(store.t(inQueue ? .removeFromQueue : .addToQueue)) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
         }
         Divider()
         Button(store.t(.delete), role: .destructive) {
-            store.deleteClip(item)
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            withAnimation(motionAnim) { store.deleteClip(item) }
         }
     }
 
@@ -2646,7 +2736,7 @@ struct NotchShelfView: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(Color.white.opacity(0.08))
                     .frame(width: size, height: size)
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                     .resizable()
                     .scaledToFit()
                     .frame(width: size * 0.78, height: size * 0.78)
@@ -2714,6 +2804,7 @@ struct NotchShelfView: View {
 
                 Text(item.localizedRelativeTimestamp(in: store.settings.language))
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.44))
             }
 
@@ -2721,81 +2812,64 @@ struct NotchShelfView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack(spacing: 6) {
-                Button {
+                NotchInspectorActionPill(
+                    icon: "arrow.down.doc",
+                    title: store.t(.paste),
+                    isPrimary: true
+                ) {
                     notchModel.triggerPastedFeedback(for: item.id)
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     store.pasteClip(item)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.down.doc")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(store.t(.paste))
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.82), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(NotchTactileButtonStyle())
 
                 if item.type == .text || item.type == .code || item.type == .link {
-                    Button {
+                    NotchInspectorActionPill(
+                        icon: nil,
+                        title: store.t(.pastePlainText),
+                        isPrimary: false
+                    ) {
                         notchModel.triggerPastedFeedback(for: item.id)
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.pasteClip(item, asPlainText: true)
-                    } label: {
-                        Text(store.t(.pastePlainText))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(NotchTactileButtonStyle())
                 }
 
                 Spacer(minLength: 4)
 
-                Button {
+                NotchInspectorCopyIconButton(tooltip: "\(store.t(.copy)) (⌘C)") {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    store.copyClipWithoutClosing(item)
+                    notchModel.triggerPastedFeedback(for: item.id)
+                }
+
+                NotchInspectorIconButton(
+                    systemName: item.isPinned ? "pin.fill" : "pin",
+                    tint: item.isPinned ? Color(nsColor: .systemOrange) : .white.opacity(0.68),
+                    tooltip: "\(store.t(item.isPinned ? .unpin : .pinToTop)) (\(store.settings.shortcuts.pinClip.compactKeys))"
+                ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     withAnimation(motionAnim) { store.togglePin(item) }
                     notchModel.triggerPinSparkle(for: item.id)
-                } label: {
-                    Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(item.isPinned ? Color(nsColor: .systemOrange) : .white.opacity(0.68))
-                        .frame(width: 24, height: 22)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help(store.t(item.isPinned ? .unpin : .pinToTop))
 
-                Button {
+                NotchInspectorIconButton(
+                    systemName: inQueue ? "checkmark.circle.fill" : "list.number",
+                    tint: inQueue ? (store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)) : .white.opacity(0.68),
+                    tooltip: "\(store.t(inQueue ? .removeFromQueue : .addToQueue)) (\(store.settings.shortcuts.enqueueClip.compactKeys))"
+                ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
-                } label: {
-                    Image(systemName: inQueue ? "checkmark.circle.fill" : "list.number")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(inQueue ? Color(nsColor: .systemGreen) : .white.opacity(0.68))
-                        .frame(width: 24, height: 22)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help(store.t(inQueue ? .removeFromQueue : .addToQueue))
 
-                Button {
-                    store.selectedClipID = item.id
+                NotchInspectorIconButton(
+                    systemName: "arrow.up.left.and.arrow.down.right",
+                    iconSize: 9.5,
+                    tint: .white.opacity(0.72),
+                    tooltip: "\(store.t(.quickPreview)) (\(store.settings.shortcuts.quickPreview.compactKeys))"
+                ) {
+                    store.selectClipIfNeeded(item.id)
                     store.previewClipID = item.id
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 24, height: 22)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help("\(store.t(.quickPreview)) (Space)")
             }
         }
         .padding(.horizontal, 12)
@@ -2883,6 +2957,7 @@ struct NotchShelfView: View {
                                 .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(NotchTactileButtonStyle())
+                        .klipraHoverEffect(brightness: 0.08)
                     }
                     .padding(7)
                     .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -2901,6 +2976,7 @@ struct NotchShelfView: View {
                     if let chars = item.characterCount, chars > 0 {
                         Text(store.tf(.charsCountFormat, chars))
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.42))
                     }
                 }
@@ -2921,18 +2997,19 @@ struct NotchShelfView: View {
         } else if item.type == .file, let path = item.filePaths?.first {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                    Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                         .resizable()
                         .scaledToFit()
                         .frame(width: 36, height: 36)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(URL(fileURLWithPath: path).lastPathComponent)
+                        Text((path as NSString).lastPathComponent)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.94))
                             .lineLimit(2)
                         if let count = item.filePaths?.count, count > 1 {
-                            Text("\(count) files")
+                            Text(store.tf(.moreFilesFormat, count - 1))
                                 .font(.system(size: 10, weight: .medium))
+                                .monospacedDigit()
                                 .foregroundStyle(.white.opacity(0.55))
                         }
                     }
@@ -2968,9 +3045,14 @@ struct NotchShelfView: View {
                             } label: {
                                 Image(systemName: "arrow.up.right.square")
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(.white.opacity(0.66))
+                                    .foregroundStyle(.white.opacity(0.72))
+                                    .frame(width: 20, height: 20)
+                                    .contentShape(Circle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.90))
+                            .klipraHoverEffect(idleOpacity: 0.84, hoverOpacity: 1.0, circleTint: Color.white.opacity(0.12))
+                            .help(store.t(.openInBrowser))
+                            .accessibilityLabel(store.t(.openInBrowser))
                         }
                         .padding(.bottom, 2)
                     }
@@ -3024,7 +3106,7 @@ struct NotchShelfView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(isSearchFocused ? Color.accentColor : .white.opacity(0.55))
                     TextField(store.t(.notchSearchPlaceholder), text: $notchModel.searchQuery)
                         .textFieldStyle(.plain)
                         .focused($isSearchFocused)
@@ -3032,19 +3114,30 @@ struct NotchShelfView: View {
                         .foregroundStyle(.white)
                     if !notchModel.searchQuery.isEmpty {
                         Button {
-                            notchModel.searchQuery = ""
+                            withAnimation(KlipraMotion.micro) {
+                                notchModel.searchQuery = ""
+                            }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.50))
+                                .foregroundStyle(.white.opacity(0.58))
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.88))
+                        .klipraHoverEffect(idleOpacity: 0.82, hoverOpacity: 1.0)
+                        .accessibilityLabel(store.t(.resetFilters))
+                        .transition(KlipraMotion.scaleFade(scale: 0.85, reduceMotion: reduceMotion))
                     }
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+                .background(Color.white.opacity(isSearchFocused ? 0.11 : 0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isSearchFocused ? Color.accentColor.opacity(0.70) : Color.white.opacity(0.12), lineWidth: isSearchFocused ? 1.0 : 0.6)
+                )
+                .animation(KlipraMotion.hover, value: isSearchFocused)
+                .animation(KlipraMotion.micro, value: notchModel.searchQuery.isEmpty)
                 .padding(.horizontal, 16)
                 .padding(.top, 2)
                 .padding(.bottom, 6)
@@ -3059,13 +3152,26 @@ struct NotchShelfView: View {
 
             // Tier 2: Ultra-Slim Horizontal Live Data Chips Strip (4–5 real clips visible at once, 100% below camera notch!)
             if items.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "clipboard")
+                HStack(spacing: 8) {
+                    Image(systemName: (!notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil) ? "magnifyingglass" : "clipboard")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.42))
+                        .contentTransition(.symbolEffect(.replace))
                     Text(store.t(.noRecentClips))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.52))
+                    if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
+                        NotchInspectorActionPill(
+                            icon: "arrow.counterclockwise",
+                            title: store.t(.resetFilters),
+                            isPrimary: false
+                        ) {
+                            withAnimation(motionAnim) {
+                                notchModel.searchQuery = ""
+                                notchModel.quickTypeFilter = nil
+                            }
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
@@ -3082,9 +3188,9 @@ struct NotchShelfView: View {
                                     isPinSparkling: notchModel.pinnedSparkleID == item.id,
                                     queuePos: store.queuePosition(for: item.id),
                                     searchQuery: notchModel.searchQuery,
-                                    onSelect: { notchModel.selectedItemID = item.id },
+                                    onSelect: { notchModel.selectItemIfNeeded(item.id) },
                                     onPaste: { plain in
-                                        notchModel.selectedItemID = item.id
+                                        notchModel.selectItemIfNeeded(item.id)
                                         notchModel.triggerPastedFeedback(for: item.id)
                                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.pasteClip(item, asPlainText: plain)
@@ -3103,7 +3209,7 @@ struct NotchShelfView: View {
                                         withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
                                     },
                                     onPreview: {
-                                        store.selectedClipID = item.id
+                                        store.selectClipIfNeeded(item.id)
                                         store.previewClipID = item.id
                                     },
                                     dragProvider: { notchItemDragProvider(for: item) }
@@ -3115,19 +3221,15 @@ struct NotchShelfView: View {
                         .padding(.vertical, 3)
                     }
                     .frame(height: 50)
-                    .mask(
-                        HStack(spacing: 0) {
-                            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 12)
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 16)
-                        }
-                    )
+                    .klipraHorizontalEdgeFade(leading: 12, trailing: 16)
                     .onChange(of: notchModel.selectionScrollTick) { _, _ in
                         if let newID = notchModel.selectedItemID {
-                            withAnimation(motionAnim) {
+                            if reduceMotion {
                                 proxy.scrollTo(newID, anchor: .center)
+                            } else {
+                                withAnimation(motionAnim) {
+                                    proxy.scrollTo(newID, anchor: .center)
+                                }
                             }
                         }
                     }
@@ -3141,30 +3243,22 @@ struct NotchShelfView: View {
         HStack(spacing: 5) {
             if totalCount > 1 {
                 HStack(spacing: 1) {
-                    Button { stepSelection(by: -1) } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(activeIndex > 0 ? 0.86 : 0.28))
-                            .frame(width: 19, height: 19)
+                    NotchWingStepButton(systemName: "chevron.left", isEnabled: activeIndex > 0, accessibilityLabel: "\(store.t(.hintNavigate)) ←") {
+                        stepSelection(by: -1)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(activeIndex <= 0)
 
                     Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 10)
 
-                    Button { stepSelection(by: 1) } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(activeIndex < totalCount - 1 ? 0.86 : 0.28))
-                            .frame(width: 19, height: 19)
+                    NotchWingStepButton(systemName: "chevron.right", isEnabled: activeIndex < totalCount - 1, accessibilityLabel: "\(store.t(.hintNavigate)) →") {
+                        stepSelection(by: 1)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(activeIndex >= totalCount - 1)
                 }
                 .padding(.horizontal, 2)
                 .background(Color.white.opacity(0.07), in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                 .help(store.t(.notchWingScrollHint))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(store.t(.notchWingScrollHint))
             }
 
             HStack(spacing: 0) {
@@ -3224,7 +3318,7 @@ struct NotchShelfView: View {
                         let active = store.settings.notchVisualStyle == styleItem
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.easeInOut(duration: 0.22)) {
+                            withAnimation(KlipraMotion.styleSwitch(reduceMotion: reduceMotion)) {
                                 store.settings.notchVisualStyle = styleItem
                             }
                         } label: {
@@ -3248,11 +3342,16 @@ struct NotchShelfView: View {
                                     lineWidth: active ? 1.0 : 0.6
                                 )
                             )
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+                        .klipraHoverEffect(brightness: 0.08)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
+                .padding(.trailing, 10)
             }
+            .klipraHorizontalEdgeFade(trailing: 14)
 
             Rectangle()
                 .fill(Color.white.opacity(0.14))
@@ -3278,9 +3377,13 @@ struct NotchShelfView: View {
                             .overlay(
                                 Circle().strokeBorder(active ? ambientAccent.opacity(0.75) : Color.clear, lineWidth: 0.8)
                             )
+                            .contentShape(Circle())
                     }
                     .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.92))
+                    .klipraHoverEffect(brightness: 0.08)
                     .help(store.t(cardStyle.l10nKey))
+                    .accessibilityLabel(store.t(cardStyle.l10nKey))
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
         }
@@ -3302,7 +3405,8 @@ struct NotchShelfView: View {
             Group {
                 switch item.type {
                 case .image, .screenshot:
-                    if let fullImg = item.imageFilename.flatMap({ store.storage.loadImage(filename: $0) })
+                    // Drawn at most 180×98 pt: the 480 px thumbnail is sharp enough, so skip decoding the full image.
+                    if let fullImg = store.storage.cachedImage(filename: item.imageFilename)
                         ?? store.storage.loadThumbnail(item: item) {
                         HStack(spacing: 10) {
                             Image(nsImage: fullImg)
@@ -3377,18 +3481,20 @@ struct NotchShelfView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array((item.filePaths ?? []).prefix(4)), id: \.self) { path in
                             HStack(spacing: 6) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                                Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                                     .resizable()
                                     .scaledToFit()
                                     .frame(width: 16, height: 16)
-                                Text(URL(fileURLWithPath: path).lastPathComponent)
+                                Text((path as NSString).lastPathComponent)
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.92))
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                                 Text(URL(fileURLWithPath: path).deletingLastPathComponent().path)
                                     .font(.system(size: 9.5, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.46))
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
                         }
                     }
@@ -3438,9 +3544,10 @@ struct NotchShelfView: View {
                         .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.78), lineWidth: 0.7))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
+                .klipraHoverEffect(brightness: 0.08)
 
                 Button {
-                    store.selectedClipID = item.id
+                    store.selectClipIfNeeded(item.id)
                     store.previewClipID = item.id
                     onOpenTimeline()
                 } label: {
@@ -3451,6 +3558,7 @@ struct NotchShelfView: View {
                         .background(Color.white.opacity(0.11), in: Capsule())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
+                .klipraHoverEffect(brightness: 0.08)
 
                 Button {
                     withAnimation(motionAnim) {
@@ -3464,6 +3572,7 @@ struct NotchShelfView: View {
                         .background(Color.white.opacity(0.06), in: Capsule())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
+                .klipraHoverEffect(idleOpacity: 0.84, hoverOpacity: 1.0, brightness: 0.08)
             }
         }
         .padding(.horizontal, 12)
@@ -3477,16 +3586,7 @@ struct NotchShelfView: View {
     }
 
     private func inspectorCopyChip(label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.92))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.12), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
-        }
-        .buttonStyle(NotchTactileButtonStyle())
+        NotchInspectorCopyChip(label: label, action: action)
     }
 
     private func copyInspectorText(_ text: String) {
@@ -3496,23 +3596,24 @@ struct NotchShelfView: View {
     }
 
     private var inlineQueueStrip: some View {
-        let upNext = store.pasteQueueIDs.first.flatMap { id in
-            store.clips.first(where: { $0.id == id })
-        }
+        let upNext = store.pasteQueueIDs.first.flatMap { store.clip(withID: $0) }
+        let queueFg = store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green)
+        let queueBg = store.isQueuePaused ? (Color(hex: "#F59E0B") ?? .orange) : (Color(hex: "#10B981") ?? .green)
         return HStack(spacing: 8) {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(store.isQueueRecording ? Color.red : (Color(hex: "#34D399") ?? .green))
+                    .fill(store.isQueueRecording ? Color.red : queueFg)
                     .frame(width: 6, height: 6)
                 Text(store.t(.notchQueueBarTitle))
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white.opacity(0.92))
                 Text("\(store.pasteQueueIDs.count)")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
+                    .monospacedDigit()
+                    .foregroundStyle(queueFg)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1)
-                    .background((Color(hex: "#10B981") ?? .green).opacity(0.22), in: Capsule())
+                    .background(queueBg.opacity(0.22), in: Capsule())
                     .contentTransition(.numericText())
             }
 
@@ -3545,10 +3646,11 @@ struct NotchShelfView: View {
                 .overlay(Capsule().strokeBorder((Color(hex: "#34D399") ?? .green).opacity(0.55), lineWidth: 0.7))
             }
             .buttonStyle(NotchTactileButtonStyle())
+            .klipraHoverEffect(brightness: 0.08)
 
             Button {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                     store.clearPasteQueue()
                 }
             } label: {
@@ -3557,9 +3659,12 @@ struct NotchShelfView: View {
                     .foregroundStyle(.white.opacity(0.65))
                     .frame(width: 19, height: 19)
                     .background(Color.white.opacity(0.10), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(NotchTactileButtonStyle())
+            .klipraHoverEffect(idleOpacity: 0.85, hoverOpacity: 1.0, brightness: 0.14)
             .help(store.t(.clearQueue))
+            .accessibilityLabel(store.t(.clearQueue))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -3632,6 +3737,8 @@ struct NotchShelfView: View {
                                 if count > 0 {
                                     Text("\(count)")
                                         .font(.system(size: 8.8, weight: .bold, design: .monospaced))
+                                        .monospacedDigit()
+                                        .contentTransition(.numericText())
                                         .foregroundStyle(active ? .white.opacity(0.84) : .white.opacity(0.38))
                                         .lineLimit(1)
                                         .fixedSize(horizontal: true, vertical: false)
@@ -3651,8 +3758,11 @@ struct NotchShelfView: View {
                                         .matchedGeometryEffect(id: "activeNotchTab", in: tabNamespace)
                                 }
                             }
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.96))
+                        .klipraHoverEffect(idleOpacity: active ? 1.0 : 0.84, hoverOpacity: 1.0, brightness: active ? 0.04 : 0.0)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(2.5)
@@ -3662,7 +3772,9 @@ struct NotchShelfView: View {
                 if store.isPaused {
                     Button {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.togglePause()
+                        withAnimation(motionAnim) {
+                            store.togglePause()
+                        }
                     } label: {
                         HStack(spacing: 3.5) {
                             Image(systemName: "pause.fill")
@@ -3679,7 +3791,9 @@ struct NotchShelfView: View {
                         .overlay(Capsule().strokeBorder((Color(hex: "#FBBF24") ?? .orange).opacity(0.45), lineWidth: 0.7))
                     }
                     .buttonStyle(NotchTactileButtonStyle())
+                    .klipraHoverEffect(brightness: 0.08)
                     .help(store.t(.resumeCaptureTooltip))
+                    .accessibilityLabel(store.t(.resumeCaptureTooltip))
                 }
             }
 
@@ -3695,6 +3809,7 @@ struct NotchShelfView: View {
                    let idx = shelfItems.firstIndex(where: { $0.id == selID }) {
                     Text("\(idx + 1)/\(shelfItems.count)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -3711,9 +3826,9 @@ struct NotchShelfView: View {
                         systemName: "magnifyingglass",
                         tint: ambientAccent,
                         isHighlighted: notchModel.showSearchField,
-                        tooltip: "\(store.t(.notchSearchPlaceholder)) (⌘F /)"
+                        tooltip: "\(store.t(.notchSearchPlaceholder)) (\(store.settings.shortcuts.focusSearch.compactKeys) /)"
                     ) {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                        withAnimation(KlipraMotion.gentle(reduceMotion: reduceMotion)) {
                             notchModel.showSearchField.toggle()
                             if notchModel.showSearchField {
                                 notchModel.searchFocusTick += 1
@@ -3726,8 +3841,8 @@ struct NotchShelfView: View {
                     }
                     Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
                     notchUnifiedGlassSegmentButton(
-                        systemName: store.isQueueRecording ? "record.circle.fill" : "list.number",
-                        tint: store.isQueueRecording ? .red : (Color(hex: "#34D399") ?? .green),
+                        systemName: store.isQueueRecording ? "record.circle.fill" : (!store.pasteQueueIDs.isEmpty && store.isQueuePaused ? "pause.circle.fill" : "list.number"),
+                        tint: store.isQueueRecording ? .red : (store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green)),
                         isHighlighted: store.isQueueRecording || !store.pasteQueueIDs.isEmpty,
                         tooltip: store.t(.queueRecordTooltip)
                     ) {
@@ -3784,7 +3899,7 @@ struct NotchShelfView: View {
                         tooltip: "\(store.t(.notchKeepOpenTooltip)) (L)"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.76)) {
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                             notchModel.isPinnedOpen.toggle()
                         }
                     }
@@ -3838,6 +3953,7 @@ struct NotchShelfView: View {
                 if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
                     Text("\(shelfItems.count)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(ambientAccent)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
@@ -3847,15 +3963,18 @@ struct NotchShelfView: View {
 
                 if !notchModel.searchQuery.isEmpty {
                     Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro) {
                             notchModel.searchQuery = ""
                         }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.white.opacity(0.60))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+                    .klipraHoverEffect(idleOpacity: 0.82, hoverOpacity: 1.0)
+                    .help(store.t(.notchResetFilters))
+                    .accessibilityLabel(store.t(.notchResetFilters))
                 }
             }
             .padding(.horizontal, 10)
@@ -3882,36 +4001,12 @@ struct NotchShelfView: View {
 
     private func quickFilterChip(title: String, icon: String?, type: ClipType?) -> some View {
         let selected = notchModel.quickTypeFilter == type
-        return Button {
+        return NotchQuickFilterChip(title: title, icon: icon, isSelected: selected) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                 notchModel.quickTypeFilter = selected ? nil : type
             }
-        } label: {
-            HStack(spacing: 3.5) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 8.5, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .foregroundStyle(selected ? .white : .white.opacity(0.60))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(selected ? Color.white.opacity(0.28) : Color.white.opacity(0.08), lineWidth: 0.7)
-            )
-            .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.96))
     }
 
     // MARK: - Shelf Carousel & Empty State
@@ -3922,6 +4017,7 @@ struct NotchShelfView: View {
             Image(systemName: isFiltered ? "magnifyingglass" : notchModel.activeTab.systemImage)
                 .font(.system(size: 18, weight: .light))
                 .foregroundStyle(.white.opacity(0.45))
+                .contentTransition(.symbolEffect(.replace))
             Text(store.tf(.notchEmptyTitle, store.t(notchModel.activeTab.l10nKey)))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.76))
@@ -3929,22 +4025,13 @@ struct NotchShelfView: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(.white.opacity(0.42))
             if isFiltered {
-                Button {
+                NotchResetFiltersPillButton(title: store.t(.notchResetFilters)) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     withAnimation(motionAnim) {
                         notchModel.searchQuery = ""
                         notchModel.quickTypeFilter = nil
                     }
-                } label: {
-                    Text(store.t(.notchResetFilters))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
                 }
-                .buttonStyle(NotchTactileButtonStyle())
                 .padding(.top, 2)
             } else if notchModel.activeTab == .visuals {
                 HStack(spacing: 6) {
@@ -3992,6 +4079,7 @@ struct NotchShelfView: View {
             .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.55), lineWidth: 0.7))
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .klipraHoverEffect(brightness: 0.08)
     }
 
     private var shelfCarousel: some View {
@@ -4007,7 +4095,7 @@ struct NotchShelfView: View {
             ZStack {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
+                        LazyHStack(spacing: 10) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 let shouldStagger = !reduceMotion && store.settings.notchAnimationStyle != .minimal && index < 7
                                 NotchClipTile(
@@ -4024,6 +4112,7 @@ struct NotchShelfView: View {
                                     queuePosition: store.queuePosition(for: item.id),
                                     quickSlotNumber: index < 9 ? (index + 1) : nil,
                                     onSelect: {
+                                        guard notchModel.selectedItemID != item.id else { return }
                                         withAnimation(motionAnim) {
                                             notchModel.selectedItemID = item.id
                                         }
@@ -4038,26 +4127,26 @@ struct NotchShelfView: View {
                                             return
                                         }
                                         if flags.contains(.command) {
-                                            notchModel.selectedItemID = item.id
+                                            notchModel.selectItemIfNeeded(item.id)
                                             notchModel.triggerPastedFeedback(for: item.id)
                                             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                             store.copyClipWithoutClosing(item)
                                             return
                                         }
                                         let asPlain = flags.contains(.shift)
-                                        notchModel.selectedItemID = item.id
+                                        notchModel.selectItemIfNeeded(item.id)
                                         notchModel.triggerPastedFeedback(for: item.id)
                                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.pasteClip(item, asPlainText: asPlain)
                                     },
                                     onPastePlain: {
-                                        notchModel.selectedItemID = item.id
+                                        notchModel.selectItemIfNeeded(item.id)
                                         notchModel.triggerPastedFeedback(for: item.id)
                                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                         store.pasteClip(item, asPlainText: true)
                                     },
                                     onPreview: {
-                                        notchModel.selectedItemID = item.id
+                                        notchModel.selectItemIfNeeded(item.id)
                                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                         withAnimation(motionAnim) {
                                             notchModel.showInlineInspector.toggle()
@@ -4108,15 +4197,21 @@ struct NotchShelfView: View {
                     )
                     .id(notchModel.activeTab)
                     .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .offset(x: CGFloat(notchModel.tabTransitionDirection) * 18)),
-                            removal: .opacity.combined(with: .offset(x: CGFloat(-notchModel.tabTransitionDirection) * 14))
-                        )
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .opacity.combined(with: .offset(x: CGFloat(notchModel.tabTransitionDirection) * 18)),
+                                removal: .opacity.combined(with: .offset(x: CGFloat(-notchModel.tabTransitionDirection) * 14))
+                            )
                     )
                     .onChange(of: notchModel.selectionScrollTick) { _, _ in
                         if let newID = notchModel.selectedItemID {
-                            withAnimation(motionAnim) {
+                            if reduceMotion {
                                 proxy.scrollTo(newID, anchor: .center)
+                            } else {
+                                withAnimation(motionAnim) {
+                                    proxy.scrollTo(newID, anchor: .center)
+                                }
                             }
                         }
                     }
@@ -4129,14 +4224,14 @@ struct NotchShelfView: View {
                             carouselNavButton(systemName: "chevron.left") {
                                 stepSelection(by: -1)
                             }
-                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                            .transition(KlipraMotion.scaleFade(scale: 0.8, reduceMotion: reduceMotion))
                         }
                         Spacer()
                         if canStepRight {
                             carouselNavButton(systemName: "chevron.right") {
                                 stepSelection(by: 1)
                             }
-                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                            .transition(KlipraMotion.scaleFade(scale: 0.8, reduceMotion: reduceMotion))
                         }
                     }
                     .padding(.horizontal, 4)
@@ -4157,35 +4252,43 @@ struct NotchShelfView: View {
                             .fill(ambientAccent.opacity(0.80))
                             .frame(width: thumbW, height: 2)
                             .offset(x: travel * scrollProgress)
-                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: scrollProgress)
+                            .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: scrollProgress)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .frame(height: 3)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: isHoveringCarousel)
+        .animation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion), value: isHoveringCarousel)
         .onHover { isHoveringCarousel = $0 }
+        .onDisappear { isHoveringCarousel = false }
+    }
+
+    private func syncPulseBreath(recording: Bool, reduced: Bool) {
+        if recording && !reduced {
+            withAnimation(KlipraMotion.recordingBreath) {
+                pulseBreath = true
+            }
+        } else {
+            withAnimation(KlipraMotion.micro(reduceMotion: reduced)) {
+                pulseBreath = false
+            }
+        }
     }
 
     private func stepSelection(by delta: Int) {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+        let prev = notchModel.selectedItemID
+        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
             notchModel.moveSelection(by: delta, in: store)
+        }
+        if notchModel.selectedItemID != prev {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
 
     private func carouselNavButton(systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white.opacity(0.92))
-                .frame(width: 24, height: 24)
-                .background(.black.opacity(0.76), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
-        }
-        .buttonStyle(.plain)
+        let arrow = systemName == "chevron.left" ? "←" : "→"
+        return NotchCarouselNavButton(systemName: systemName, accessibilityLabel: "\(store.t(.hintNavigate)) \(arrow)", action: action)
     }
 
     // MARK: - Subtle Footer Bar
@@ -4227,6 +4330,7 @@ struct NotchShelfView: View {
 
                         Text(item.localizedRelativeTimestamp(in: store.settings.language))
                             .font(.system(size: 10))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.50))
 
                         if let res = item.resolutionText {
@@ -4234,12 +4338,16 @@ struct NotchShelfView: View {
                                 .foregroundStyle(.white.opacity(0.30))
                             Text(res)
                                 .font(.system(size: 9.5, design: .monospaced))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
                                 .foregroundStyle(.white.opacity(0.50))
                         } else if let chars = item.characterCount, chars > 0 {
                             Text("·")
                                 .foregroundStyle(.white.opacity(0.30))
                             Text(store.tf(.charsCountFormat, chars))
                                 .font(.system(size: 9.5, design: .monospaced))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
                                 .foregroundStyle(.white.opacity(0.50))
                         }
                     }
@@ -4264,7 +4372,7 @@ struct NotchShelfView: View {
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2)
                     .background((Color(hex: "#F59E0B") ?? .orange).opacity(0.18), in: Capsule())
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(KlipraMotion.scaleFade(scale: 0.86, reduceMotion: reduceMotion))
                 } else if let item = selectedItem, shellWidth >= 740 {
                     contextSmartActionPill(for: item)
                         .transition(.opacity)
@@ -4286,7 +4394,7 @@ struct NotchShelfView: View {
                             if let item = selectedItem {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 onCollapseRequest()
-                                store.selectedClipID = item.id
+                                store.selectClipIfNeeded(item.id)
                                 store.previewClipID = item.id
                             }
                         }
@@ -4300,8 +4408,8 @@ struct NotchShelfView: View {
                     }
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: selectedItem?.id)
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: notchModel.isPinnedOpen)
+            .animation(KlipraMotion.contentSwitch, value: selectedItem?.id)
+            .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: notchModel.isPinnedOpen)
         }
     }
 
@@ -4368,6 +4476,7 @@ struct NotchShelfView: View {
             .overlay(Capsule().strokeBorder(ambientAccent.opacity(0.50), lineWidth: 0.7))
         }
         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.94))
+        .klipraHoverEffect(brightness: 0.08)
     }
 
     private func shortcutHintBadge(key: String, label: String, action: @escaping () -> Void) -> some View {
@@ -4386,6 +4495,7 @@ struct NotchShelfView: View {
             }
         }
         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+        .klipraHoverEffect(idleOpacity: 0.84, hoverOpacity: 1.0)
     }
 
     // MARK: - Multi-Format Drop Handling (Stash, Queue, or Instant Vision OCR)
@@ -4397,7 +4507,10 @@ struct NotchShelfView: View {
             break
         case .queue:
             if store.queuePosition(for: added.id) == nil {
-                store.toggleInPasteQueue(added)
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(motionAnim) {
+                    store.toggleInPasteQueue(added)
+                }
             }
         case .ocr:
             if let filename = added.imageFilename {
@@ -4513,10 +4626,12 @@ private struct NotchCollapsedTapModifier: ViewModifier {
     func body(content: Content) -> some View {
         if doubleClickEnabled {
             content
+                .contentShape(Rectangle())
                 .onTapGesture(count: 2) { onDoubleTap() }
                 .onTapGesture { onSingleTap() }
         } else {
             content
+                .contentShape(Rectangle())
                 .onTapGesture { onSingleTap() }
         }
     }
@@ -4617,27 +4732,51 @@ private struct NotchDropZoneTile: View {
                 )
                 .foregroundStyle(borderStrokeColor)
         )
-        .animation(.easeOut(duration: 0.15), value: isTargeted)
-        .animation(.easeOut(duration: 0.15), value: dropSucceeded)
-        .animation(.easeOut(duration: 0.14), value: isHovered)
+        .animation(KlipraMotion.micro, value: isTargeted)
+        .animation(KlipraMotion.micro, value: dropSucceeded)
+        .animation(KlipraMotion.micro, value: isHovered)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             onClickToPickFiles()
         }
+        .accessibilityAddTraits(.isButton)
+        .onAppear {
+            syncMarchingAnts(targeted: isTargeted, reduced: reduceMotion)
+        }
+        .onDisappear {
+            dashPhase = 0
+            isHovered = false
+        }
         .onChange(of: isTargeted) { _, targeted in
-            if targeted && !reduceMotion {
-                dashPhase = 0
-                withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
-                    dashPhase = -18
-                }
-            } else {
-                withAnimation(.none) {
-                    dashPhase = 0
-                }
+            syncMarchingAnts(targeted: targeted, reduced: reduceMotion)
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            syncMarchingAnts(targeted: isTargeted, reduced: reduced)
+        }
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
             }
         }
-        .onHover { isHovered = $0 }
+        .onDisappear {
+            isHovered = false
+            dashPhase = 0
+        }
+    }
+
+    private func syncMarchingAnts(targeted: Bool, reduced: Bool) {
+        if targeted && !reduced {
+            dashPhase = 0
+            withAnimation(KlipraMotion.marchingAnts) {
+                // Exact 2x cycle of dash pattern [4, 3.5] (7.5pt) for a seamless loop
+                dashPhase = -15
+            }
+        } else {
+            withAnimation(.none) {
+                dashPhase = 0
+            }
+        }
     }
 }
 
@@ -4677,12 +4816,14 @@ private struct NotchToolbarIconButton: View {
                             .strokeBorder(isActive ? activeTint.opacity(0.42) : Color.white.opacity(isHovered ? 0.20 : 0.08), lineWidth: 0.7)
                     }
                 }
-                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .animation(KlipraMotion.hover, value: isHovered)
         }
         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
         .help(tooltip)
         .accessibilityLabel(tooltip)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
     }
 }
 
@@ -4714,10 +4855,11 @@ private struct NotchTimelineActionButton: View {
                     .strokeBorder(Color.white.opacity(isHovered ? 0.24 : 0.12), lineWidth: 0.75)
             )
             .fixedSize(horizontal: true, vertical: false)
-            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(KlipraMotion.hover, value: isHovered)
         }
         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.96))
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
     }
 }
 
@@ -4738,13 +4880,14 @@ private struct NotchTileMiniActionButton: View {
                     Circle()
                         .fill(isHovered ? Color.white.opacity(0.18) : Color.clear)
                 )
-                .animation(.easeOut(duration: 0.11), value: isHovered)
+                .animation(KlipraMotion.hover, value: isHovered)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.88))
         .help(tooltip)
         .accessibilityLabel(tooltip)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
     }
 }
 
@@ -4752,6 +4895,7 @@ private struct NotchTileMiniActionButton: View {
 
 private struct NotchClipTile: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let tileWidth: CGFloat
     let tileHeight: CGFloat
@@ -4772,7 +4916,6 @@ private struct NotchClipTile: View {
     let onToggleQueue: () -> Void
 
     @State private var isHovered = false
-    @State private var rippleExpand = false
 
     private var previewHeight: CGFloat {
         max(66, tileHeight - (cardStyle == .compactList ? 28 : 32))
@@ -4856,29 +4999,47 @@ private struct NotchClipTile: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isSelected || isHovered ? 0.28 : 0.10), Color.white.opacity(0.0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(borderStrokeColor, lineWidth: (isSelected || isRecentlyPasted || isPinSparkling) ? 1.5 : 0.8)
             )
             .shadow(
                 color: tileShadowColor,
-                radius: isSelected ? 6 : (isHovered ? 4 : 0),
-                y: isSelected ? 2 : 1
+                radius: isSelected ? 7 : (isHovered ? 5 : 0),
+                y: isSelected ? 2.5 : 1.5
             )
         }
-        .scaleEffect(tileScale)
-        .animation(.easeOut(duration: 0.14), value: isHovered)
-        .animation(.easeOut(duration: 0.14), value: isSelected)
-        .animation(.easeOut(duration: 0.14), value: isRecentlyPasted)
-        .animation(.easeOut(duration: 0.14), value: isPinSparkling)
+        .offset(y: (isHovered && !isRecentlyPasted && !reduceMotion) ? -2 : 0)
+        .scaleEffect(reduceMotion ? 1.0 : tileScale)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isHovered)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
+        .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: isRecentlyPasted)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isPinSparkling)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.type.localizedName(in: store.settings.language)): \(item.displayTitle)")
         .accessibilityHint(store.t(.notchModifierClickHint))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .help("\(item.displayTitle)\n\(store.t(.notchModifierClickHint))")
         .onHover { hovering in
-            isHovered = hovering
+            if isHovered != hovering {
+                isHovered = hovering
+            }
             if hovering {
                 onSelect()
             }
         }
+        .onDisappear { isHovered = false }
         .onTapGesture { onTap() }
         .onDrag {
             dragProvider()
@@ -4891,7 +5052,12 @@ private struct NotchClipTile: View {
             Button(store.t(item.isPinned ? .unpin : .pinToTop)) { onTogglePin() }
             Button(store.t(queuePosition != nil ? .removeFromQueue : .addToQueue)) { onToggleQueue() }
             Divider()
-            Button(store.t(.delete), role: .destructive) { store.deleteClip(item) }
+            Button(store.t(.delete), role: .destructive) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch) {
+                    store.deleteClip(item)
+                }
+            }
         }
     }
 
@@ -4934,6 +5100,7 @@ private struct NotchClipTile: View {
                 if let slot = quickSlotNumber {
                     Text("⌘\(slot)")
                         .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.white.opacity(isSelected ? 0.86 : 0.42))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
@@ -4962,10 +5129,12 @@ private struct NotchClipTile: View {
                 if let pos = queuePosition {
                     Text("#\(pos)")
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background((Color(hex: "#10B981") ?? .green).opacity(0.92), in: Capsule())
+                        .background((store.isQueuePaused ? (Color(hex: "#F59E0B") ?? .orange) : (Color(hex: "#10B981") ?? .green)).opacity(0.92), in: Capsule())
                 } else if let ocr = item.ocrText, !ocr.isEmpty, (item.type == .image || item.type == .screenshot) {
                     Text("OCR")
                         .font(.system(size: 7.5, weight: .heavy, design: .rounded))
@@ -5008,7 +5177,7 @@ private struct NotchClipTile: View {
                     )
                     NotchTileMiniActionButton(
                         icon: queuePosition != nil ? "checkmark.circle.fill" : "list.number",
-                        tint: queuePosition != nil ? Color(nsColor: .systemGreen) : .white,
+                        tint: queuePosition != nil ? (store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)) : .white,
                         tooltip: "\(store.t(queuePosition != nil ? .removeFromQueue : .addToQueue)) (Q)",
                         action: onToggleQueue
                     )
@@ -5157,6 +5326,7 @@ private struct NotchClipTile: View {
                             if extraCount > 0 {
                                 Text("+\(extraCount)")
                                     .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
+                                    .monospacedDigit()
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
@@ -5180,7 +5350,7 @@ private struct NotchClipTile: View {
                                     .rotationEffect(.degrees(7))
                                     .offset(x: 5, y: 1)
                             }
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                            Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                                 .resizable()
                                 .scaledToFit()
                                 .frame(width: 38, height: 38)
@@ -5197,6 +5367,7 @@ private struct NotchClipTile: View {
                             if extraCount > 0 {
                                 Text("×\(paths.count)")
                                     .font(.system(size: 8.2, weight: .heavy, design: .monospaced))
+                                    .monospacedDigit()
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
@@ -5231,6 +5402,7 @@ private struct NotchClipTile: View {
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white.opacity(0.94))
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 Text(pathSummary)
                     .font(.system(size: 8.5))
@@ -5253,11 +5425,12 @@ private struct NotchClipTile: View {
                     Spacer()
                     Text("\(langTag) · \(lineCount)L")
                         .font(.system(size: 7.2, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.50))
                 }
                 if isSensitiveSecret {
                     secretPlaceholder
-                } else if searchHighlightQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                } else if !searchHighlightQuery.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
                     Text(SyntaxHighlighter.highlight(codeRaw, maxLines: 5))
                         .font(.system(size: 8.4, design: .monospaced))
                         .lineLimit(4)
@@ -5363,17 +5536,21 @@ private struct NotchClipTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private static let domainColorPalette: [String] = [
+        "#3B82F6", "#8B5CF6", "#EC4899", "#10B981", "#F59E0B", "#06B6D4", "#6366F1", "#EF4444"
+    ]
+
     private func linkHost(from raw: String?) -> String {
         guard let raw,
               let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
               let host = url.host else {
             return "link"
         }
-        return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        return ClipItem.strippingWWWPrefix(from: host)
     }
 
     private func deterministicDomainColor(for host: String) -> Color {
-        let palette = ["#3B82F6", "#8B5CF6", "#EC4899", "#10B981", "#F59E0B", "#06B6D4", "#6366F1", "#EF4444"]
+        let palette = Self.domainColorPalette
         let hash = host.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
         let hex = palette[abs(hash) % palette.count]
         return Color(hex: hex) ?? .blue
@@ -5426,40 +5603,61 @@ private final class NotchFileThumbnailCache {
         "png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "tiff", "tif", "bmp"
     ]
 
+    private static let thumbnailOptions: CFDictionary = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 260
+    ] as CFDictionary
+
     private let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
         c.countLimit = 64
+        c.totalCostLimit = 24 * 1024 * 1024
         return c
     }()
     private var missingPaths: Set<String> = []
 
+    private func recordMissing(_ path: String) {
+        if missingPaths.count >= 256 {
+            missingPaths.removeAll(keepingCapacity: true)
+        }
+        missingPaths.insert(path)
+    }
+
+    private static func fileExtension(for path: String) -> String? {
+        let lastSlash = path.lastIndex(of: "/")
+        let nameStart = lastSlash.map { path.index(after: $0) } ?? path.startIndex
+        guard let dot = path[nameStart...].lastIndex(of: "."), dot > nameStart else {
+            return nil
+        }
+        let extStart = path.index(after: dot)
+        guard extStart < path.endIndex else { return nil }
+        return path[extStart...].lowercased()
+    }
+
     func thumbnail(for path: String) -> NSImage? {
-        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
-        guard Self.supportedExtensions.contains(ext) else { return nil }
-        if let cached = cache.object(forKey: path as NSString) {
+        let key = path as NSString
+        if let cached = cache.object(forKey: key) {
             return cached
         }
-        guard !missingPaths.contains(path), FileManager.default.fileExists(atPath: path) else {
-            missingPaths.insert(path)
+        guard !missingPaths.contains(path) else { return nil }
+        guard let ext = Self.fileExtension(for: path), Self.supportedExtensions.contains(ext) else {
+            return nil
+        }
+        guard access(path, R_OK) == 0 else {
+            recordMissing(path)
             return nil
         }
 
         let url = URL(fileURLWithPath: path)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            missingPaths.insert(path)
-            return nil
-        }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 260
-        ]
-        guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            missingPaths.insert(path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, Self.thumbnailOptions) else {
+            recordMissing(path)
             return nil
         }
         let image = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
-        cache.setObject(image, forKey: path as NSString)
+        let cost = max(1, cgThumb.bytesPerRow * cgThumb.height)
+        cache.setObject(image, forKey: key, cost: cost)
         return image
     }
 }
@@ -5522,6 +5720,7 @@ private struct SplitInspectorListRow: View {
                             .foregroundStyle(.white.opacity(0.28))
                     }
                     Text(item.localizedRelativeTimestamp(in: store.settings.language))
+                        .monospacedDigit()
                 }
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.white.opacity(isSelected ? 0.56 : 0.40))
@@ -5558,10 +5757,12 @@ private struct SplitInspectorListRow: View {
                     if let qPos = queuePos {
                         Text("#\(qPos)")
                             .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4.5)
                             .padding(.vertical, 1.5)
-                            .background(Color(nsColor: .systemGreen).opacity(0.85), in: Capsule())
+                            .background((store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)).opacity(0.85), in: Capsule())
                     } else if item.isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 8))
@@ -5570,6 +5771,7 @@ private struct SplitInspectorListRow: View {
                     if index < 9 {
                         Text("\(index + 1)")
                             .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(isSelected ? 0.62 : 0.30))
                             .frame(width: 15, height: 15)
                             .background(Color.white.opacity(isSelected ? 0.10 : 0.045), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -5585,14 +5787,18 @@ private struct SplitInspectorListRow: View {
                 .strokeBorder(rowBorder, lineWidth: 0.75)
         )
         .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: isSelected)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .animation(KlipraMotion.hover, value: isHovered)
+        .animation(KlipraMotion.hover, value: isSelected)
         .onHover { hovering in
-            isHovered = hovering
+            if isHovered != hovering {
+                isHovered = hovering
+            }
             if hovering {
                 onSelect()
             }
         }
+        .onDisappear { isHovered = false }
         .onTapGesture {
             let flags = NSEvent.modifierFlags
             if flags.contains(.option) {
@@ -5615,7 +5821,10 @@ private struct SplitInspectorListRow: View {
             Button(store.t(item.isPinned ? .unpin : .pinToTop)) { onTogglePin() }
             Button(store.t(queuePos != nil ? .removeFromQueue : .addToQueue)) { onToggleQueue() }
             Divider()
-            Button(store.t(.delete), role: .destructive) { store.deleteClip(item) }
+            Button(store.t(.delete), role: .destructive) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch) { store.deleteClip(item) }
+            }
         }
     }
 
@@ -5678,15 +5887,7 @@ private struct SplitInspectorListRow: View {
     }
 
     private func hoverMicroButton(icon: String, tint: Color = .white.opacity(0.84), help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 20, height: 20)
-                .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        NotchMicroActionButton(icon: icon, size: 20, iconSize: 9.5, cornerRadius: 5, tint: tint, help: help, action: action)
     }
 }
 
@@ -5694,6 +5895,7 @@ private struct SplitInspectorListRow: View {
 
 private struct WingTabDataChip: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let index: Int
     let isSelected: Bool
@@ -5789,15 +5991,22 @@ private struct WingTabDataChip: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(chipBorder, lineWidth: isSelected ? 1.0 : 0.7)
         )
-        .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .animation(.easeOut(duration: 0.14), value: isSelected)
+        .offset(y: (isHovered && !isPasted && !reduceMotion) ? -1.2 : 0)
+        .scaleEffect((isPasted && !reduceMotion) ? 0.965 : 1.0)
+        .animation(KlipraMotion.hover, value: isHovered)
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
+        .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: isPasted)
         .onHover { hovering in
-            isHovered = hovering
+            if isHovered != hovering {
+                isHovered = hovering
+            }
             if hovering {
                 onSelect()
             }
         }
+        .onDisappear { isHovered = false }
         .onTapGesture {
             let flags = NSEvent.modifierFlags
             if flags.contains(.option) {
@@ -5820,7 +6029,12 @@ private struct WingTabDataChip: View {
             Button(store.t(item.isPinned ? .unpin : .pinToTop)) { onTogglePin() }
             Button(store.t(queuePos != nil ? .removeFromQueue : .addToQueue)) { onToggleQueue() }
             Divider()
-            Button(store.t(.delete), role: .destructive) { store.deleteClip(item) }
+            Button(store.t(.delete), role: .destructive) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch) {
+                    store.deleteClip(item)
+                }
+            }
         }
     }
 
@@ -5850,7 +6064,7 @@ private struct WingTabDataChip: View {
             } else if item.type == .file, let path = item.filePaths?.first {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.white.opacity(0.08))
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                     .resizable()
                     .scaledToFit()
                     .frame(width: 20, height: 20)
@@ -5895,10 +6109,12 @@ private struct WingTabDataChip: View {
         if let qPos = queuePos {
             Text("#\(qPos)")
                 .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 4.5)
                 .padding(.vertical, 1.5)
-                .background(Color(nsColor: .systemGreen).opacity(0.85), in: Capsule())
+                .background((store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)).opacity(0.85), in: Capsule())
         } else if item.isPinned {
             Image(systemName: "pin.fill")
                 .font(.system(size: 8.5))
@@ -5906,6 +6122,7 @@ private struct WingTabDataChip: View {
         } else if index < 9 {
             Text("\(index + 1)")
                 .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(.white.opacity(isSelected ? 0.68 : 0.34))
                 .frame(width: 15, height: 15)
                 .background(Color.white.opacity(isSelected ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -5913,14 +6130,455 @@ private struct WingTabDataChip: View {
     }
 
     private func miniButton(icon: String, tint: Color = .white.opacity(0.84), help: String, action: @escaping () -> Void) -> some View {
+        NotchMicroActionButton(icon: icon, size: 19, iconSize: 9, cornerRadius: 4.5, tint: tint, help: help, action: action)
+    }
+}
+
+// MARK: - Hover-Reactive Notch Micro Components
+
+private struct NotchCompactTabCyclerButton: View {
+    let systemImage: String
+    let title: String
+    let count: Int
+    let accent: Color
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(accent)
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isHovering ? 1.0 : 0.92))
+                    .lineLimit(1)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(isHovering ? 0.72 : 0.54))
+                        .contentTransition(.numericText())
+                }
+            }
+            .padding(.horizontal, 8.5)
+            .frame(height: 22)
+            .background(Color.white.opacity(isHovering ? 0.145 : 0.085), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(isHovering ? 0.22 : 0.11), lineWidth: 0.6))
+            .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
+        .accessibilityHint(tooltip)
+    }
+}
+
+private struct NotchGlassSegmentButton: View {
+    let systemName: String
+    let tint: Color
+    let isHighlighted: Bool
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(isHighlighted ? tint : .white.opacity(isHovering ? 0.96 : 0.76))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 24, height: 22)
+                .background(
+                    Capsule().fill(
+                        isHighlighted
+                            ? tint.opacity(isHovering ? 0.30 : 0.22)
+                            : Color.white.opacity(isHovering ? 0.11 : 0.0)
+                    )
+                )
+                .contentShape(Capsule())
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.90))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+        .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+    }
+}
+
+private struct NotchWingStepButton: View {
+    let systemName: String
+    let isEnabled: Bool
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.white.opacity(isEnabled ? (isHovering ? 1.0 : 0.86) : 0.28))
+                .frame(width: 19, height: 19)
+                .background(
+                    Circle().fill(isEnabled && isHovering ? Color.white.opacity(0.14) : Color.clear)
+                )
+                .contentShape(Circle())
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.88))
+        .disabled(!isEnabled)
+        .onHover { isHovering = $0 }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { isHovering = false }
+        }
+        .onDisappear { isHovering = false }
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+private struct NotchInspectorActionPill: View {
+    let icon: String?
+    let title: String
+    let isPrimary: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: isPrimary ? 10.5 : 10, weight: isPrimary ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isPrimary ? Color.white : Color.white.opacity(isHovering ? 0.96 : 0.82))
+            .padding(.horizontal, isPrimary ? 9 : 8)
+            .padding(.vertical, 4)
+            .background(
+                (isPrimary
+                    ? Color.accentColor.opacity(isHovering ? 0.96 : 0.82)
+                    : Color.white.opacity(isHovering ? 0.15 : 0.08)),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+    }
+}
+
+private struct NotchInspectorIconButton: View {
+    let systemName: String
+    var iconSize: CGFloat = 10
+    let tint: Color
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(isHovering ? (tint == .white.opacity(0.68) || tint == .white.opacity(0.72) ? .white : tint) : tint)
+                .frame(width: 24, height: 22)
+                .background(
+                    Color.white.opacity(isHovering ? 0.15 : 0.07),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+    }
+}
+
+private struct NotchInspectorCopyIconButton: View {
+    let tooltip: String
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var didCopy = false
+    @State private var copyToken = 0
+
+    var body: some View {
+        Button {
+            action()
+            copyToken += 1
+            let expected = copyToken
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                didCopy = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                guard copyToken == expected else { return }
+                withAnimation(KlipraMotion.micro) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(didCopy ? Color(nsColor: .systemGreen) : .white.opacity(isHovering ? 0.96 : 0.72))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 24, height: 22)
+                .background(
+                    (didCopy ? Color(nsColor: .systemGreen).opacity(0.18) : Color.white.opacity(isHovering ? 0.15 : 0.07)),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+    }
+}
+
+private struct NotchInspectorCopyChip: View {
+    let label: String
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var didCopy = false
+    @State private var copyToken = 0
+
+    var body: some View {
+        Button {
+            action()
+            copyToken += 1
+            let expected = copyToken
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                didCopy = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                guard copyToken == expected else { return }
+                withAnimation(KlipraMotion.micro) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                if didCopy {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color(nsColor: .systemGreen))
+                        .transition(KlipraMotion.scaleFade(scale: 0.72, reduceMotion: reduceMotion))
+                }
+                Text(label)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(didCopy ? Color(nsColor: .systemGreen) : .white.opacity(isHovering ? 1.0 : 0.90))
+                    .lineLimit(1)
+            }
+            .contentTransition(.symbolEffect(.replace))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(
+                (didCopy ? Color(nsColor: .systemGreen).opacity(0.18) : Color.white.opacity(isHovering ? 0.19 : 0.12)),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    didCopy ? Color(nsColor: .systemGreen).opacity(0.45) : Color.white.opacity(isHovering ? 0.28 : 0.16),
+                    lineWidth: 0.6
+                )
+            )
+            .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
+    }
+}
+
+private struct NotchMicroActionButton: View {
+    let icon: String
+    let size: CGFloat
+    let iconSize: CGFloat
+    let cornerRadius: CGFloat
+    let tint: Color
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 9, weight: .medium))
+                .font(.system(size: iconSize, weight: .medium))
                 .foregroundStyle(tint)
-                .frame(width: 19, height: 19)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .frame(width: size, height: size)
+                .background(
+                    Color.white.opacity(isHovering ? 0.22 : 0.11),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.88))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
         .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+private struct NotchQuickFilterChip: View {
+    let title: String
+    let icon: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(isSelected ? .white : .white.opacity(isHovering ? 0.86 : 0.60))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? Color.white.opacity(isHovering ? 0.23 : 0.18) : Color.white.opacity(isHovering ? 0.12 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(isSelected ? Color.white.opacity(0.32) : Color.white.opacity(isHovering ? 0.16 : 0.08), lineWidth: 0.7)
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.96))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct NotchCarouselNavButton: View {
+    let systemName: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white.opacity(isHovering ? 1.0 : 0.90))
+                .frame(width: 24, height: 24)
+                .background(.black.opacity(isHovering ? 0.88 : 0.76), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(isHovering ? 0.36 : 0.22), lineWidth: 0.8))
+                .contentShape(Circle())
+                .scaleEffect(isHovering && !reduceMotion ? 1.07 : 1.0)
+                .shadow(color: .black.opacity(isHovering ? 0.56 : 0.45), radius: isHovering ? 6 : 5, y: 2)
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.90))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+private struct NotchCommandCircleButton: View {
+    let systemName: String
+    let activeTint: Color
+    let isActive: Bool
+    var idleOpacity: Double = 0.72
+    let tooltip: String
+    let action: () -> Void
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 9.5, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isActive ? activeTint : .white.opacity(isHovering ? 1.0 : idleOpacity))
+                .frame(width: 22, height: 22)
+                .background(
+                    (isActive ? activeTint.opacity(isHovering ? 0.24 : 0.14) : Color.white.opacity(isHovering ? 0.18 : 0.09)),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        isActive ? activeTint.opacity(isHovering ? 0.48 : 0.28) : Color.white.opacity(isHovering ? 0.22 : 0.0),
+                        lineWidth: 0.7
+                    )
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+private struct NotchResetFiltersPillButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(isHovering ? 1.0 : 0.90))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Color.white.opacity(isHovering ? 0.22 : 0.14),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.white.opacity(isHovering ? 0.32 : 0.20), lineWidth: 0.7)
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
     }
 }

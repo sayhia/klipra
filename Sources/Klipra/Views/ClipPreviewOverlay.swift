@@ -15,12 +15,19 @@ struct ClipPreviewOverlay: View {
     @State private var showQRCodePopover: Bool = false
     @State private var showDataURIPopover: Bool = false
     @State private var imageZoom: CGFloat = 1.0
+    /// Full-size image decoded off the main thread, tagged with its filename so a stale result never shows for another clip.
+    @State private var loadedFullImage: (filename: String, image: NSImage)?
+    @State private var fullImageLoadFinishedFor: String?
     @State private var extractedPalette: [ParsedColor] = []
     @State private var newTagText: String = ""
     @State private var copiedCodeFeedback: Bool = false
     @State private var copiedHeroHexFeedback: Bool = false
     @State private var copiedCodeToken: Int = 0
     @State private var copiedHeroHexToken: Int = 0
+    @State private var isHoveringTitle: Bool = false
+    @State private var editorFocusToken: Int = 0
+    @FocusState private var isTitleFocused: Bool
+    @FocusState private var isTagFieldFocused: Bool
     @FocusState private var isTextEditorFocused: Bool
 
     private var parsedColor: ParsedColor? {
@@ -53,10 +60,25 @@ struct ClipPreviewOverlay: View {
 
                 TextField(store.t(.addCustomTitlePlaceholder), text: $editedTitle)
                     .textFieldStyle(.plain)
+                    .focused($isTitleFocused)
                     .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(isTitleFocused ? 0.08 : (isHoveringTitle ? 0.05 : 0.0)))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(isTitleFocused ? Color.accentColor.opacity(0.60) : Color.primary.opacity(isHoveringTitle ? 0.12 : 0.0), lineWidth: 0.8)
+                    )
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringTitle)
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isTitleFocused)
+                    .onHover { isHoveringTitle = $0 }
                     .onSubmit {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.updateClipTitle(editedTitle, for: item.id)
+                        isTitleFocused = false
                     }
 
                 Spacer()
@@ -64,18 +86,10 @@ struct ClipPreviewOverlay: View {
                 // Prev / Next Quick Look navigation
                 if let pos = currentPositionInfo, pos.total > 1 {
                     HStack(spacing: 3) {
-                        Button {
+                        PreviewNavChevronButton(systemName: "chevron.left", isEnabled: pos.index > 1, tooltip: "\(store.t(.hintNavigate)) ←") {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             navigatePreview(by: -1)
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .frame(width: 22, height: 22)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        .disabled(pos.index <= 1)
-                        .opacity(pos.index <= 1 ? 0.4 : 1.0)
 
                         Text("\(pos.index) / \(pos.total)")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
@@ -84,35 +98,33 @@ struct ClipPreviewOverlay: View {
                             .foregroundStyle(.secondary)
                             .frame(minWidth: 40)
 
-                        Button {
+                        PreviewNavChevronButton(systemName: "chevron.right", isEnabled: pos.index < pos.total, tooltip: "\(store.t(.hintNavigate)) →") {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             navigatePreview(by: 1)
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .frame(width: 22, height: 22)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        .disabled(pos.index >= pos.total)
-                        .opacity(pos.index >= pos.total ? 0.4 : 1.0)
                     }
                 }
 
                 Text(item.localizedRelativeTimestamp(in: store.language))
                     .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
 
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.togglePin(item)
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        store.togglePin(item)
+                    }
                 } label: {
                     Image(systemName: item.isPinned ? "pin.fill" : "pin")
                         .foregroundStyle(item.isPinned ? .orange : .secondary)
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help("\(store.t(item.isPinned ? .unpin : .pinToTop)) (\(store.settings.shortcuts.pinClip.compactKeys))")
                 .accessibilityLabel(store.t(item.isPinned ? .unpin : .pinToTop))
+                .accessibilityAddTraits(item.isPinned ? .isSelected : [])
 
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
@@ -142,7 +154,7 @@ struct ClipPreviewOverlay: View {
             previewContent
                 .id(item.id)
                 .transition(.opacity)
-                .animation(.easeOut(duration: 0.16), value: item.id)
+                .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: item.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider().opacity(0.55)
@@ -157,34 +169,22 @@ struct ClipPreviewOverlay: View {
                     HStack(spacing: 6) {
                         ForEach(store.collections) { col in
                             let selected = item.collectionIDs.contains(col.id)
-                            Button {
+                            PreviewCollectionToggleChip(
+                                name: col.name,
+                                icon: col.icon,
+                                accent: col.accentColor,
+                                isSelected: selected
+                            ) {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.8)) {
+                                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                     store.toggleCollection(col.id, for: item.id)
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: selected ? "checkmark" : col.icon)
-                                        .font(.system(size: 10, weight: .semibold))
-                                    Text(col.name)
-                                        .font(.system(size: 11, weight: .medium))
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(selected ? col.accentColor.opacity(0.22) : Color.primary.opacity(0.06))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(selected ? col.accentColor : Color.clear, lineWidth: 1)
-                                )
-                                .foregroundStyle(selected ? col.accentColor : .primary)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(.trailing, 12)
                 }
+                .klipraHorizontalEdgeFade(trailing: 14)
 
                 Spacer()
 
@@ -195,43 +195,55 @@ struct ClipPreviewOverlay: View {
                             Text("#\(tag)")
                                 .font(.system(size: 10, weight: .semibold))
                             Button {
-                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.8)) {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                     store.removeTag(tag, from: item.id)
                                 }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 7.5, weight: .bold))
+                                    .padding(2)
+                                    .contentShape(Circle())
+                                    .klipraHoverEffect(circleTint: Color.accentColor.opacity(0.20))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.86))
+                            .help(store.t(.delete))
+                            .accessibilityLabel("\(store.t(.delete)) #\(tag)")
                         }
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.6))
                         .foregroundStyle(Color.accentColor)
-                        .transition(.scale(scale: 0.84).combined(with: .opacity))
+                        .transition(KlipraMotion.scaleFade(scale: 0.84, reduceMotion: reduceMotion))
                     }
 
                     TextField(store.t(.addTagPlaceholder), text: $newTagText)
                         .textFieldStyle(.plain)
+                        .focused($isTagFieldFocused)
                         .font(.system(size: 10.5))
-                        .frame(width: 66)
+                        .frame(width: isTagFieldFocused || !newTagText.isEmpty ? 88 : 66)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+                        .background(Color.primary.opacity(isTagFieldFocused ? 0.095 : 0.06), in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isTagFieldFocused ? Color.accentColor.opacity(0.72) : Color.primary.opacity(0.08),
+                                lineWidth: isTagFieldFocused ? 1.0 : 0.6
+                            )
+                        )
+                        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isTagFieldFocused)
                         .onSubmit {
                             let trimmed = newTagText.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.8)) {
+                            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                 store.addTag(trimmed, to: item.id)
                             }
                             newTagText = ""
                         }
                 }
-                .animation(.spring(response: 0.25, dampingFraction: 0.82), value: item.tags)
+                .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: item.tags)
 
                 if let app = item.sourceAppName {
                     Text(store.tf(.fromAppFormat, app))
@@ -247,6 +259,7 @@ struct ClipPreviewOverlay: View {
             VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(KlipraGlassRimOverlay(cornerRadius: 14, lineWidth: 0.9))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.13), lineWidth: 1)
@@ -258,6 +271,9 @@ struct ClipPreviewOverlay: View {
             loadDominantPaletteIfNeeded()
         }
         .onChange(of: item.id) { _, _ in
+            editorFocusToken += 1
+            copiedCodeToken += 1
+            copiedHeroHexToken += 1
             editedTitle = item.title ?? ""
             editedText = item.textContent ?? ""
             isEditingText = false
@@ -280,6 +296,12 @@ struct ClipPreviewOverlay: View {
             }
         }
         .onDisappear {
+            editorFocusToken += 1
+            copiedCodeToken += 1
+            copiedHeroHexToken += 1
+            copiedCodeFeedback = false
+            copiedHeroHexFeedback = false
+            isHoveringTitle = false
             if editedTitle != (item.title ?? "") {
                 store.updateClipTitle(editedTitle, for: item.id)
             }
@@ -301,11 +323,37 @@ struct ClipPreviewOverlay: View {
         store.previewClipID = store.selectedClipID
     }
 
+    /// Full-size image for the preview if it is ready (decoded by the background task or already in memory).
+    /// Never reads from disk, so rendering the body stays cheap.
+    private func fullImageForPreview(_ item: ClipItem) -> NSImage? {
+        guard let filename = item.imageFilename else { return nil }
+        if let loaded = loadedFullImage, loaded.filename == filename {
+            return loaded.image
+        }
+        return store.storage.cachedImage(filename: filename)
+    }
+
+    private func loadFullImageInBackground(filename: String?) async {
+        guard let filename else { return }
+        if loadedFullImage?.filename == filename { return }
+        let image = await store.storage.loadImageAsync(filename: filename)
+        guard !Task.isCancelled else { return }
+        loadedFullImage = image.map { (filename, $0) }
+        fullImageLoadFinishedFor = filename
+    }
+
     private func loadDominantPaletteIfNeeded() {
-        extractedPalette = []
         guard (item.type == .image || item.type == .screenshot),
-              let filename = item.imageFilename else { return }
+              let filename = item.imageFilename else {
+            if !extractedPalette.isEmpty { extractedPalette = [] }
+            return
+        }
         let url = store.storage.imageURL(for: filename)
+        if let cached = MediaUtilities.cachedDominantColors(from: url, maxColors: 5) {
+            extractedPalette = cached
+            return
+        }
+        if !extractedPalette.isEmpty { extractedPalette = [] }
         let targetID = item.id
         DispatchQueue.global(qos: .utility).async {
             let colors = MediaUtilities.extractDominantColors(from: url, maxColors: 5)
@@ -337,7 +385,7 @@ struct ClipPreviewOverlay: View {
                     HStack(spacing: 3) {
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                 imageZoom = max(0.5, imageZoom - 0.25)
                             }
                         } label: {
@@ -347,10 +395,12 @@ struct ClipPreviewOverlay: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(imageZoom <= 0.51)
+                        .help("⌘-")
+                        .accessibilityLabel("−25%")
 
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                 imageZoom = 1.0
                             }
                         } label: {
@@ -360,10 +410,12 @@ struct ClipPreviewOverlay: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .help("\(store.t(.fitToWindow)) (⌘0)")
+                        .accessibilityLabel(store.t(.fitToWindow))
 
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                                 imageZoom = min(3.0, imageZoom + 0.25)
                             }
                         } label: {
@@ -372,12 +424,15 @@ struct ClipPreviewOverlay: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .help("⌘+")
+                        .accessibilityLabel("+25%")
                         .disabled(imageZoom >= 2.99)
                     }
 
                     Spacer()
 
                     Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyImageScaled(item, scale: 0.5)
                     } label: {
                         Text("1×")
@@ -386,8 +441,10 @@ struct ClipPreviewOverlay: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help(store.t(.copyRetina1x))
+                    .accessibilityLabel(store.t(.copyRetina1x))
 
                     Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyImageAsJPEG(item)
                     } label: {
                         Text("JPG")
@@ -396,6 +453,7 @@ struct ClipPreviewOverlay: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help(store.t(.copyJPEG))
+                    .accessibilityLabel(store.t(.copyJPEG))
 
                     Menu {
                         Button {
@@ -435,6 +493,7 @@ struct ClipPreviewOverlay: View {
                     .controlSize(.small)
                     .fixedSize()
                     .help(store.t(.imageMoreTools))
+                    .accessibilityLabel(store.t(.imageMoreTools))
 
                     Button {
                         store.rerunOCR(for: item)
@@ -468,6 +527,7 @@ struct ClipPreviewOverlay: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help(store.t(.copyMarkdownImage))
+                        .accessibilityLabel(store.t(.copyMarkdownImage))
                     }
 
                     Button {
@@ -486,7 +546,7 @@ struct ClipPreviewOverlay: View {
                 HStack(spacing: 0) {
                     ZStack {
                         CheckerboardBackground(squareSize: 12)
-                        if let full = store.storage.loadImage(filename: item.imageFilename) {
+                        if let full = fullImageForPreview(item) {
                             if imageZoom <= 1.01 {
                                 Image(nsImage: full)
                                     .resizable()
@@ -505,6 +565,15 @@ struct ClipPreviewOverlay: View {
                                         .padding(16)
                                 }
                             }
+                        } else if let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
+                            // Full image still decoding in the background: show the small thumbnail meanwhile.
+                            Image(nsImage: thumb)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(14)
+                        } else if item.imageFilename != nil && fullImageLoadFinishedFor != item.imageFilename {
+                            ProgressView()
+                                .controlSize(.small)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "photo.badge.exclamationmark")
@@ -520,14 +589,17 @@ struct ClipPreviewOverlay: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
+                    .task(id: item.imageFilename) {
+                        await loadFullImageInBackground(filename: item.imageFilename)
+                    }
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                             imageZoom = imageZoom > 1.05 ? 1.0 : 2.0
                         }
                     }
-                    .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: imageZoom)
+                    .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: imageZoom)
                     .overlay(alignment: .bottomLeading) {
                         if !extractedPalette.isEmpty {
                             HStack(spacing: 5) {
@@ -588,12 +660,12 @@ struct ClipPreviewOverlay: View {
                                 store.copyRawValue(color.hexString, label: "HEX")
                                 copiedHeroHexToken += 1
                                 let expected = copiedHeroHexToken
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                     copiedHeroHexFeedback = true
                                 }
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                                     guard copiedHeroHexToken == expected else { return }
-                                    withAnimation(.easeOut(duration: 0.16)) {
+                                    withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                         copiedHeroHexFeedback = false
                                     }
                                 }
@@ -601,6 +673,7 @@ struct ClipPreviewOverlay: View {
                                 HStack(spacing: 6) {
                                     Text(copiedHeroHexFeedback ? store.t(.copied) : color.hexString)
                                         .font(.system(size: copiedHeroHexFeedback ? 22 : 30, weight: .bold, design: .monospaced))
+                                        .monospacedDigit()
                                     if copiedHeroHexFeedback {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.system(size: 20, weight: .bold))
@@ -609,8 +682,10 @@ struct ClipPreviewOverlay: View {
                                 .foregroundStyle(color.isLight ? .black.opacity(0.85) : .white)
                                 .contentTransition(.numericText())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.97))
+                            .klipraHoverEffect(idleOpacity: 0.94, hoverOpacity: 1.0, brightness: 0.04)
                             .help(store.t(.copy))
+                            .accessibilityLabel("\(store.t(.copy)) \(color.hexString)")
 
                             // WCAG Contrast pills
                             HStack(spacing: 6) {
@@ -753,11 +828,13 @@ struct ClipPreviewOverlay: View {
                     if let svgDims {
                         Text(svgDims)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Color.primary.opacity(0.06), in: Capsule())
                             .help(store.t(.svgDimensionsLabel))
+                            .accessibilityLabel("\(store.t(.svgDimensionsLabel)): \(svgDims)")
                     }
                     Spacer()
                     if let svgText = item.textContent, !svgText.isEmpty {
@@ -766,12 +843,12 @@ struct ClipPreviewOverlay: View {
                             store.copyRawValue(svgText, label: "SVG")
                             copiedCodeToken += 1
                             let expected = copiedCodeToken
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                 copiedCodeFeedback = true
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                                 guard copiedCodeToken == expected else { return }
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                     copiedCodeFeedback = false
                                 }
                             }
@@ -830,7 +907,7 @@ struct ClipPreviewOverlay: View {
         case .code:
             let code = item.textContent ?? ""
             let lang = SyntaxHighlighter.detectLanguage(code)
-            let lines = code.components(separatedBy: .newlines)
+            let lineCount = SmartDataDetector.lineCount(of: code)
             let codeCurl = SmartDataDetector.parseCurlCommand(code)
 
             VStack(spacing: 0) {
@@ -842,8 +919,10 @@ struct ClipPreviewOverlay: View {
                         .padding(.vertical, 3)
                         .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
-                    Text(store.tf(.linesCountFormat, lines.count))
+                    Text(store.tf(.linesCountFormat, lineCount))
                         .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(.secondary)
 
                     Spacer()
@@ -854,12 +933,12 @@ struct ClipPreviewOverlay: View {
                             store.copyRawValue(code, label: lang)
                             copiedCodeToken += 1
                             let expected = copiedCodeToken
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                 copiedCodeFeedback = true
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                                 guard copiedCodeToken == expected else { return }
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                     copiedCodeFeedback = false
                                 }
                             }
@@ -946,6 +1025,7 @@ struct ClipPreviewOverlay: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help(store.t(.exportClipFile))
+                    .accessibilityLabel(store.t(.exportClipFile))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -970,6 +1050,7 @@ struct ClipPreviewOverlay: View {
                         if curl.headerCount > 0 {
                             Text(store.tf(.curlHeadersCountFormat, curl.headerCount))
                                 .font(.system(size: 10, weight: .medium))
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -989,8 +1070,8 @@ struct ClipPreviewOverlay: View {
                 ScrollView([.vertical, .horizontal]) {
                     HStack(alignment: .top, spacing: 12) {
                         // Line numbers gutter
-                        VStack(alignment: .trailing, spacing: 0) {
-                            ForEach(1...min(lines.count, 400), id: \.self) { lineNum in
+                        LazyVStack(alignment: .trailing, spacing: 0) {
+                            ForEach(1...min(lineCount, 400), id: \.self) { lineNum in
                                 Text("\(lineNum)")
                                     .font(.system(size: 12, design: .monospaced))
                                     .monospacedDigit()
@@ -1000,7 +1081,7 @@ struct ClipPreviewOverlay: View {
                         }
                         .padding(.top, 14)
                         .padding(.leading, 12)
-                        .frame(minWidth: lines.count >= 100 ? 34 : 24, alignment: .trailing)
+                        .frame(minWidth: lineCount >= 100 ? 34 : 24, alignment: .trailing)
 
                         Divider().opacity(0.35)
 
@@ -1019,7 +1100,7 @@ struct ClipPreviewOverlay: View {
                 let url = URL(fileURLWithPath: path)
                 let sizeLabel = MediaUtilities.formattedFileSize(at: url)
                 HStack(spacing: 10) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                    Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                         .resizable()
                         .frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 2) {
@@ -1027,9 +1108,11 @@ struct ClipPreviewOverlay: View {
                             Text(url.lastPathComponent)
                                 .font(.system(size: 13, weight: .semibold))
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                             if let sizeLabel {
                                 Text(sizeLabel)
                                     .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
@@ -1053,6 +1136,7 @@ struct ClipPreviewOverlay: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help(store.t(.copy))
+                    .accessibilityLabel(store.t(.copy))
 
                     Button(store.t(.reveal)) {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -1100,6 +1184,7 @@ struct ClipPreviewOverlay: View {
                         HStack(spacing: 4) {
                             Image(systemName: isHTTPS ? "lock.fill" : "exclamationmark.triangle.fill")
                                 .font(.system(size: 9.5, weight: .bold))
+                                .contentTransition(.symbolEffect(.replace))
                             Text(store.t(isHTTPS ? .secureHTTPSBadge : .insecureHTTPBadge))
                                 .font(.system(size: 10, weight: .semibold))
                         }
@@ -1217,12 +1302,12 @@ struct ClipPreviewOverlay: View {
                             store.copyRawValue(rawText, label: store.t(.copied))
                             copiedCodeToken += 1
                             let expected = copiedCodeToken
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                 copiedCodeFeedback = true
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                                 guard copiedCodeToken == expected else { return }
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                     copiedCodeFeedback = false
                                 }
                             }
@@ -1245,11 +1330,14 @@ struct ClipPreviewOverlay: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help(store.t(.exportClipFile))
+                    .accessibilityLabel(store.t(.exportClipFile))
 
                     if isEditingText {
                         Button(store.t(.cancel)) {
                             editedText = item.textContent ?? ""
-                            isEditingText = false
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                                isEditingText = false
+                            }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -1258,11 +1346,15 @@ struct ClipPreviewOverlay: View {
                     Button(store.t(isEditingText ? .saveChanges : .editText)) {
                         if isEditingText {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            editorFocusToken += 1
                             store.updateClipText(editedText, for: item.id)
                             isEditingText = false
                         } else {
                             isEditingText = true
+                            editorFocusToken += 1
+                            let expected = editorFocusToken
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                guard editorFocusToken == expected && isEditingText else { return }
                                 isTextEditorFocused = true
                             }
                         }
@@ -1348,6 +1440,7 @@ struct ClipPreviewOverlay: View {
                                     if curl.headerCount > 0 {
                                         Text(store.tf(.curlHeadersCountFormat, curl.headerCount))
                                             .font(.system(size: 10, weight: .medium))
+                                            .monospacedDigit()
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -1459,7 +1552,7 @@ struct ClipPreviewOverlay: View {
                                         .textSelection(.enabled)
                                         .padding(8)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                     Text(store.t(.jwtPayloadLabel))
                                         .font(.system(size: 10.5, weight: .semibold))
                                         .foregroundStyle(.secondary)
@@ -1467,7 +1560,7 @@ struct ClipPreviewOverlay: View {
                                         .textSelection(.enabled)
                                         .padding(8)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                                 .padding(12)
                                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1493,7 +1586,7 @@ struct ClipPreviewOverlay: View {
                                         .textSelection(.enabled)
                                         .padding(8)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                                 .padding(12)
                                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1520,7 +1613,7 @@ struct ClipPreviewOverlay: View {
                                         .textSelection(.enabled)
                                         .padding(8)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                                 .padding(12)
                                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1560,7 +1653,7 @@ struct ClipPreviewOverlay: View {
                                         }
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 5)
-                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+                                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     }
                                 }
                                 .padding(.top, 4)
@@ -1575,10 +1668,14 @@ struct ClipPreviewOverlay: View {
                     HStack(spacing: 8) {
                         Text(store.tf(.textStatsFormat, metrics.characterCount, metrics.wordCount, metrics.lineCount, byteSize))
                             .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(.secondary)
                         if metrics.estimatedReadingMinutes > 0 {
                             Text("· \(store.tf(.readingTimeFormat, metrics.estimatedReadingMinutes))")
                                 .font(.system(size: 10, weight: .medium))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -1635,7 +1732,7 @@ struct ClipPreviewOverlay: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func colorFormatRow(label: String, value: String) -> some View {
@@ -1651,6 +1748,7 @@ struct ClipPreviewOverlay: View {
 }
 
 private struct CopyableFormatRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let label: String
     let value: String
     let copyTitle: String
@@ -1677,12 +1775,12 @@ private struct CopyableFormatRow: View {
                 onCopy()
                 copyToken += 1
                 let expected = copyToken
-                withAnimation(.easeOut(duration: 0.14)) {
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                     didCopy = true
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
                     guard copyToken == expected else { return }
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                         didCopy = false
                     }
                 }
@@ -1694,6 +1792,7 @@ private struct CopyableFormatRow: View {
                     }
                     Text(didCopy ? copiedTitle : copyTitle)
                 }
+                .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(didCopy ? .green : .primary)
             }
             .buttonStyle(.bordered)
@@ -1712,8 +1811,51 @@ private struct CopyableFormatRow: View {
                     lineWidth: 0.8
                 )
         )
-        .animation(.easeOut(duration: 0.13), value: isHovering)
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
+    }
+}
+
+private struct PreviewNavChevronButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let systemName: String
+    let isEnabled: Bool
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.primary.opacity(isEnabled ? (isHovering ? 1.0 : 0.80) : 0.35))
+                .frame(width: 22, height: 22)
+                .background(
+                    Color.primary.opacity(isEnabled && isHovering ? 0.12 : 0.06),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isEnabled && isHovering ? 0.16 : 0.0), lineWidth: 0.7)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+        .disabled(!isEnabled)
+        .onHover { isHovering = $0 }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { isHovering = false }
+        }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 }
 
@@ -1724,20 +1866,53 @@ private struct HoverSwatchCircle: View {
     let borderColor: Color
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
+    @State private var didCopy = false
+    @State private var copyToken = 0
 
     var body: some View {
-        Button(action: action) {
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-                .overlay(Circle().strokeBorder(borderColor, lineWidth: isHovering ? 1.5 : 0.9))
-                .scaleEffect(isHovering ? 1.08 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+        Button {
+            action()
+            copyToken += 1
+            let expected = copyToken
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                didCopy = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                guard copyToken == expected else { return }
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(color)
+                    .frame(width: size, height: size)
+                    .overlay(Circle().strokeBorder(borderColor, lineWidth: isHovering || didCopy ? 1.5 : 0.9))
+                if didCopy {
+                    Circle()
+                        .fill(Color.black.opacity(0.38))
+                        .frame(width: size, height: size)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: max(7, size * 0.48), weight: .bold))
+                        .foregroundStyle(.white)
+                        .transition(KlipraMotion.scaleFade(scale: 0.72, reduceMotion: reduceMotion))
+                }
+            }
+            .scaleEffect((isHovering && !reduceMotion) ? 1.09 : 1.0)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
         .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
         .help(hex)
+        .accessibilityLabel(hex)
     }
 }
 
@@ -1747,24 +1922,98 @@ private struct HoverShadeTile: View {
     let isCenter: Bool
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var didCopy = false
+    @State private var copyToken = 0
+
+    var body: some View {
+        Button {
+            action()
+            copyToken += 1
+            let expected = copyToken
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                didCopy = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                guard copyToken == expected else { return }
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(color)
+                    .frame(height: 30)
+                if didCopy {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.black.opacity(0.32))
+                        .frame(height: 30)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .transition(KlipraMotion.scaleFade(scale: 0.72, reduceMotion: reduceMotion))
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        isCenter ? Color.primary : (isHovering || didCopy ? Color.primary.opacity(0.45) : Color.primary.opacity(0.14)),
+                        lineWidth: isCenter ? 1.6 : (isHovering || didCopy ? 1.1 : 0.7)
+                    )
+            )
+            .scaleEffect((isHovering && !reduceMotion) ? 1.03 : 1.0)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.94))
+        .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
+        .help(hex)
+        .accessibilityLabel(hex)
+        .accessibilityAddTraits(isCenter ? .isSelected : [])
+    }
+}
+
+private struct PreviewCollectionToggleChip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let name: String
+    let icon: String
+    let accent: Color
+    let isSelected: Bool
+    let action: () -> Void
+
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(color)
-                .frame(height: 30)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(
-                            isCenter ? Color.primary : (isHovering ? Color.primary.opacity(0.45) : Color.primary.opacity(0.14)),
-                            lineWidth: isCenter ? 1.6 : (isHovering ? 1.1 : 0.7)
-                        )
-                )
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+            HStack(spacing: 4) {
+                Image(systemName: isSelected ? "checkmark" : icon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(name)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(isSelected ? accent.opacity(isHovering ? 0.28 : 0.22) : Color.primary.opacity(isHovering ? 0.11 : 0.06))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(isSelected ? accent : Color.primary.opacity(isHovering ? 0.16 : 0.0), lineWidth: isSelected ? 1 : 0.7)
+            )
+            .foregroundStyle(isSelected ? accent : .primary)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
         .onHover { isHovering = $0 }
-        .help(hex)
+        .onDisappear { isHovering = false }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

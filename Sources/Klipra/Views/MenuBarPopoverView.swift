@@ -39,12 +39,15 @@ struct MenuBarPopoverView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var quickSearch: String = ""
     @State private var activeTab: MenuBarTab = .recent
+    @State private var hoveredTab: MenuBarTab? = nil
+    @State private var highlightedClipID: UUID? = nil
     @State private var confirmingClearUnpinned: Bool = false
     @State private var clearConfirmToken: Int = 0
     @State private var isHoveringTimelineBtn: Bool = false
     @State private var isHoveringUpdateBanner: Bool = false
     @State private var isHoveringStatusBtn: Bool = false
     @State private var isHoveringGlobeBtn: Bool = false
+    @State private var isHoveringClearSearch: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -89,24 +92,40 @@ struct MenuBarPopoverView: View {
     private func tabCount(for tab: MenuBarTab) -> Int {
         switch tab {
         case .recent: return store.clips.count
-        case .pinned: return store.clips.filter(\.isPinned).count
-        case .visuals: return store.clips.filter { [.image, .screenshot, .color, .svg].contains($0.type) }.count
+        case .pinned: return store.count(for: .pinned)
+        case .visuals:
+            return store.count(for: .type(.image))
+                + store.count(for: .type(.screenshot))
+                + store.count(for: .type(.color))
+                + store.count(for: .type(.svg))
         }
     }
 
+    private static let undoKeyCharacters = CharacterSet(charactersIn: "zZ")
+
     private var recentItems: [ClipItem] {
         let parsed = ParsedSearchQuery.parse(quickSearch)
-        let base: [ClipItem]
-        switch activeTab {
-        case .recent:
-            base = store.clips
-        case .pinned:
-            base = store.clips.filter(\.isPinned)
-        case .visuals:
-            base = store.clips.filter { [.image, .screenshot, .color, .svg].contains($0.type) }
+        let hasQuery = !parsed.isEmpty
+        let matchContext = parsed.dateWindow != nil ? ParsedSearchQuery.MatchContext() : nil
+        var matches: [ClipItem] = []
+        matches.reserveCapacity(18)
+        for item in store.clips {
+            switch activeTab {
+            case .recent:
+                break
+            case .pinned:
+                if !item.isPinned { continue }
+            case .visuals:
+                switch item.type {
+                case .image, .screenshot, .color, .svg: break
+                default: continue
+                }
+            }
+            if hasQuery && !parsed.matches(item, context: matchContext) { continue }
+            matches.append(item)
+            if matches.count == 18 { break }
         }
-        let filtered = parsed.isEmpty ? base : base.filter { parsed.matches($0) }
-        return Array(filtered.prefix(18))
+        return matches
     }
 
     /// Constant list height across all tabs & empty states so `MenuBarExtra(.window)` never shrinks or shows black bars.
@@ -133,6 +152,112 @@ struct MenuBarPopoverView: View {
             }
             .ignoresSafeArea()
         }
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: !store.pasteQueueIDs.isEmpty || store.isQueueRecording)
+        .onAppear {
+            syncHighlightedClip()
+        }
+        .onDisappear {
+            clearConfirmToken += 1
+            confirmingClearUnpinned = false
+            hoveredTab = nil
+            isHoveringTimelineBtn = false
+            isHoveringUpdateBanner = false
+            isHoveringStatusBtn = false
+            isHoveringGlobeBtn = false
+            isHoveringClearSearch = false
+        }
+        .onChange(of: activeTab) { _, _ in
+            syncHighlightedClip(resetToFirst: true)
+        }
+        .onChange(of: quickSearch) { _, _ in
+            syncHighlightedClip(resetToFirst: true)
+        }
+        .onChange(of: store.clipsVersion) { _, _ in
+            syncHighlightedClip()
+        }
+        .onKeyPress(.downArrow) {
+            stepHighlight(by: 1)
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            stepHighlight(by: -1)
+            return .handled
+        }
+        .onKeyPress(keys: [.return]) { press in
+            guard let target = highlightedClip ?? recentItems.first else { return .ignored }
+            let plain = press.modifiers.contains(.shift)
+            pasteAndDismiss(target, asPlainText: plain)
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard !isSearchFocused, let target = highlightedClip ?? recentItems.first else { return .ignored }
+            store.selectClipIfNeeded(target.id)
+            store.previewClipID = target.id
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            if confirmingClearUnpinned {
+                clearConfirmToken += 1
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                    confirmingClearUnpinned = false
+                }
+                return .handled
+            }
+            if !quickSearch.isEmpty {
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                    quickSearch = ""
+                }
+                return .handled
+            }
+            return .ignored
+        }
+        .onKeyPress(characters: Self.undoKeyCharacters) { press in
+            guard !isSearchFocused, press.modifiers == .command, store.canUndoDelete else {
+                return .ignored
+            }
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                _ = store.undoLastDelete()
+            }
+            return .handled
+        }
+    }
+
+    private var highlightedClip: ClipItem? {
+        guard let id = highlightedClipID else { return nil }
+        return recentItems.first(where: { $0.id == id })
+    }
+
+    private func syncHighlightedClip(resetToFirst: Bool = false) {
+        let items = recentItems
+        if resetToFirst || highlightedClipID == nil || !items.contains(where: { $0.id == highlightedClipID }) {
+            highlightedClipID = items.first?.id
+        }
+    }
+
+    private func stepHighlight(by delta: Int) {
+        let items = recentItems
+        guard !items.isEmpty else {
+            highlightedClipID = nil
+            return
+        }
+        guard let currentID = highlightedClipID,
+              let idx = items.firstIndex(where: { $0.id == currentID }) else {
+            highlightedClipID = delta > 0 ? items.first?.id : items.last?.id
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            return
+        }
+        let nextIdx = max(0, min(items.count - 1, idx + delta))
+        if nextIdx != idx {
+            highlightedClipID = items[nextIdx].id
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+    }
+
+    private func pasteAndDismiss(_ item: ClipItem, asPlainText: Bool = false) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        dismiss()
+        store.pasteClip(item, asPlainText: asPlainText)
     }
 
     private var hairlineDivider: some View {
@@ -188,24 +313,25 @@ struct MenuBarPopoverView: View {
             } label: {
                 Image(systemName: "globe")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(secondaryInk)
+                    .foregroundStyle(isHoveringGlobeBtn ? primaryInk : secondaryInk)
                     .frame(width: 24, height: 24)
                     .background(isHoveringGlobeBtn ? surfaceHoverFill : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringGlobeBtn)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
             .onHover { isHoveringGlobeBtn = $0 }
             .help(store.t(.languageTooltip))
+            .accessibilityLabel(store.t(.languageTooltip))
 
             Button {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.togglePause()
             } label: {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusTint)
-                        .frame(width: 6, height: 6)
+                    KlipraStatusDot(color: statusTint, size: 6, isPulsing: false)
                     Text(store.t(store.isPaused ? .paused : .active))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(statusTint)
@@ -218,12 +344,15 @@ struct MenuBarPopoverView: View {
                 )
                 .overlay(
                     Capsule()
-                        .strokeBorder(statusTint.opacity(0.32), lineWidth: 0.65)
+                        .strokeBorder(statusTint.opacity(isHoveringStatusBtn ? 0.44 : 0.32), lineWidth: 0.65)
                 )
-                .animation(.easeOut(duration: 0.12), value: isHoveringStatusBtn)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringStatusBtn)
+                .animation(KlipraMotion.micro(reduceMotion: reduceMotion), value: store.isPaused)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
             .onHover { isHoveringStatusBtn = $0 }
+            .help(store.t(store.isPaused ? .resumeCaptureTooltip : .pauseCaptureTooltip))
+            .accessibilityLabel(store.t(store.isPaused ? .resumeCaptureTooltip : .pauseCaptureTooltip))
         }
         .padding(.horizontal, 12)
         .padding(.top, 11)
@@ -241,17 +370,17 @@ struct MenuBarPopoverView: View {
                 onOpenSettings("about")
             } label: {
                 HStack(spacing: 7) {
-                    Circle()
-                        .fill(Color(nsColor: .systemGreen))
-                        .frame(width: 6.5, height: 6.5)
+                    KlipraStatusDot(color: Color(nsColor: .systemGreen), size: 6, isPulsing: true)
                     Text(store.tf(.updateAvailableFormat, release.version))
                         .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
                         .foregroundStyle(primaryInk)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(secondaryInk)
+                        .offset(x: isHoveringUpdateBanner && !reduceMotion ? 1.5 : 0)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -263,9 +392,9 @@ struct MenuBarPopoverView: View {
                     RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                         .strokeBorder(hairlineColor, lineWidth: 0.6)
                 )
-                .animation(.easeOut(duration: 0.12), value: isHoveringUpdateBanner)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringUpdateBanner)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.985))
             .onHover { isHoveringUpdateBanner = $0 }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
@@ -288,24 +417,25 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(primaryInk)
                     .focused($isSearchFocused)
                     .onSubmit {
-                        if let top = recentItems.first {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                            dismiss()
-                            store.pasteClip(top)
+                        if let target = highlightedClip ?? recentItems.first {
+                            pasteAndDismiss(target)
                         }
                     }
 
                 if !quickSearch.isEmpty {
                     Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                             quickSearch = ""
                         }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(secondaryInk)
+                            .foregroundStyle(isHoveringClearSearch ? primaryInk : secondaryInk)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.88))
+                    .onHover { isHoveringClearSearch = $0 }
+                    .accessibilityLabel(store.t(.resetFilters))
+                    .transition(KlipraMotion.scaleFade(scale: 0.8, reduceMotion: reduceMotion))
                 }
             }
             .padding(.horizontal, 9)
@@ -321,7 +451,9 @@ struct MenuBarPopoverView: View {
                         lineWidth: isSearchFocused ? 1.0 : 0.65
                     )
             )
-            .animation(.easeOut(duration: 0.12), value: isSearchFocused)
+            .shadow(color: Color.accentColor.opacity(isSearchFocused ? 0.12 : 0), radius: 4, y: 0)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isSearchFocused)
+            .animation(KlipraMotion.micro(reduceMotion: reduceMotion), value: quickSearch.isEmpty)
 
             HStack(spacing: 2) {
                 ForEach(MenuBarTab.allCases) { tab in
@@ -341,14 +473,14 @@ struct MenuBarPopoverView: View {
 
     private func menuBarTabButton(for tab: MenuBarTab) -> some View {
         let selected = activeTab == tab
+        let hovered = hoveredTab == tab && !selected
         let count = tabCount(for: tab)
-        let labelColor: Color = selected ? primaryInk : secondaryInk
+        let labelColor: Color = selected ? primaryInk : (hovered ? primaryInk.opacity(0.84) : secondaryInk)
         let countColor: Color = selected ? secondaryInk : tertiaryInk
 
         return Button {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            let anim: Animation = reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.88)
-            withAnimation(anim) {
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                 activeTab = tab
             }
         } label: {
@@ -362,6 +494,7 @@ struct MenuBarPopoverView: View {
                     Text("\(count)")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(countColor)
                 }
             }
@@ -378,10 +511,19 @@ struct MenuBarPopoverView: View {
                         )
                         .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.08), radius: 2, y: 1)
                         .matchedGeometryEffect(id: "menuBarActiveTab", in: tabNamespace)
+                } else if hovered {
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .fill(isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.035))
                 }
             }
+            .contentShape(Rectangle())
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: hovered)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.975, pressedOpacity: 0.92))
+        .onHover { isOver in
+            hoveredTab = isOver ? tab : (hoveredTab == tab ? nil : hoveredTab)
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Quick Actions Bar
@@ -420,18 +562,19 @@ struct MenuBarPopoverView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                        .strokeBorder(hairlineColor, lineWidth: 0.6)
+                        .strokeBorder(isHoveringTimelineBtn ? hairlineColor.opacity(1.5) : hairlineColor, lineWidth: 0.6)
                 )
-                .animation(.easeOut(duration: 0.12), value: isHoveringTimelineBtn)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringTimelineBtn)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.98))
             .onHover { isHoveringTimelineBtn = $0 }
 
             HStack(spacing: 4) {
+                let menuQueueTint = store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
                 MenuBarToolbarIconButton(
-                    systemName: store.isQueueRecording ? "record.circle.fill" : "list.number",
-                    tint: store.isQueueRecording ? Color(nsColor: .systemRed) : (!store.pasteQueueIDs.isEmpty ? Color(nsColor: .systemGreen) : primaryInk),
-                    activeTint: store.isQueueRecording ? Color(nsColor: .systemRed) : (!store.pasteQueueIDs.isEmpty ? Color(nsColor: .systemGreen) : nil),
+                    systemName: store.isQueueRecording ? "record.circle.fill" : (!store.pasteQueueIDs.isEmpty && store.isQueuePaused ? "pause.circle.fill" : "list.number"),
+                    tint: store.isQueueRecording ? Color(nsColor: .systemRed) : (!store.pasteQueueIDs.isEmpty ? menuQueueTint : primaryInk),
+                    activeTint: store.isQueueRecording ? Color(nsColor: .systemRed) : (!store.pasteQueueIDs.isEmpty ? menuQueueTint : nil),
                     isDark: isDark,
                     tooltip: "\(store.t(.queueRecordTooltip)) (\(store.settings.shortcuts.togglePasteQueue.compactKeys))"
                 ) {
@@ -479,24 +622,28 @@ struct MenuBarPopoverView: View {
     @ViewBuilder
     private var pasteQueueBannerSection: some View {
         if !store.pasteQueueIDs.isEmpty || store.isQueueRecording {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 if store.isQueueRecording {
-                    Circle()
-                        .fill(Color(nsColor: .systemRed))
-                        .frame(width: 6.5, height: 6.5)
+                    KlipraStatusDot(color: Color(nsColor: .systemRed), size: 6, isPulsing: true)
                 } else {
-                    Image(systemName: "list.number")
+                    Image(systemName: store.isQueuePaused ? "pause.circle.fill" : "list.number")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: .systemGreen))
+                        .foregroundStyle(store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen))
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 Text(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count))
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(primaryInk)
                 if store.isQueueRecording {
                     Text(store.t(.queueRecordingBadge))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .systemRed))
+                } else if store.isQueuePaused {
+                    Text(store.t(.queuePausedBadge))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .systemOrange))
                 }
                 Spacer()
                 if !store.pasteQueueIDs.isEmpty {
@@ -508,19 +655,26 @@ struct MenuBarPopoverView: View {
                     .controlSize(.mini)
                 }
 
-                Button {
-                    store.clearPasteQueue()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(secondaryInk)
-                        .frame(width: 18, height: 18)
+                MenuBarRowActionButton(
+                    icon: "xmark",
+                    tint: secondaryInk,
+                    hoverTint: primaryInk,
+                    fill: Color.clear,
+                    hoverFill: surfaceHoverFill,
+                    size: 18,
+                    iconSize: 9.5,
+                    help: store.t(.clearQueue)
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        store.clearPasteQueue()
+                    }
                 }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(surfaceFill)
+            .transition(KlipraMotion.slideFade(edge: .top, reduceMotion: reduceMotion))
         }
     }
 
@@ -528,15 +682,18 @@ struct MenuBarPopoverView: View {
 
     @ViewBuilder
     private var clipListSection: some View {
-        if recentItems.isEmpty {
+        let items = recentItems
+        if items.isEmpty {
             VStack(spacing: 8) {
                 ZStack {
                     Circle()
                         .fill(surfaceFill)
                         .frame(width: 38, height: 38)
+                        .overlay(Circle().strokeBorder(hairlineColor, lineWidth: 0.6))
                     Image(systemName: quickSearch.isEmpty ? activeTab.systemImage : "magnifyingglass")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(secondaryInk)
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 Text(store.t(.noRecentClips))
                     .font(.system(size: 12, weight: .medium))
@@ -544,7 +701,7 @@ struct MenuBarPopoverView: View {
                 if !quickSearch.isEmpty {
                     Button(store.t(.resetFilters)) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                             quickSearch = ""
                         }
                     }
@@ -554,30 +711,57 @@ struct MenuBarPopoverView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: fixedListHeight)
+            .transition(.opacity)
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(recentItems.enumerated()), id: \.element.id) { index, item in
-                        MenuBarClipRow(
-                            item: item,
-                            slotNumber: activeTab == .recent && quickSearch.isEmpty && index < 9 ? index + 1 : nil,
-                            isDark: isDark,
-                            onSelect: {
-                                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                dismiss()
-                                store.pasteClip(item)
-                            },
-                            onPreview: {
-                                store.selectedClipID = item.id
-                                store.previewClipID = item.id
-                            }
-                        )
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            MenuBarClipRow(
+                                item: item,
+                                slotNumber: activeTab == .recent && quickSearch.isEmpty && index < 9 ? index + 1 : nil,
+                                isHighlighted: highlightedClipID == item.id,
+                                isDark: isDark,
+                                onHoverSelect: {
+                                    if highlightedClipID != item.id {
+                                        highlightedClipID = item.id
+                                    }
+                                },
+                                onSelect: { plain in
+                                    pasteAndDismiss(item, asPlainText: plain)
+                                },
+                                onPreview: {
+                                    store.selectClipIfNeeded(item.id)
+                                    store.previewClipID = item.id
+                                }
+                            )
+                            .id(item.id)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+                }
+                .frame(height: fixedListHeight)
+                .mask(
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 5)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 7)
+                    }
+                )
+                .onChange(of: highlightedClipID) { _, newID in
+                    guard let newID else { return }
+                    if reduceMotion {
+                        proxy.scrollTo(newID)
+                    } else {
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo(newID)
+                        }
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
             }
-            .frame(height: fixedListHeight)
         }
     }
 
@@ -610,18 +794,20 @@ struct MenuBarPopoverView: View {
                 if confirmingClearUnpinned {
                     NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                     clearConfirmToken += 1
-                    confirmingClearUnpinned = false
-                    store.clearHistory(keepPinned: true)
+                    withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                        confirmingClearUnpinned = false
+                        store.clearHistory(keepPinned: true)
+                    }
                 } else {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     clearConfirmToken += 1
                     let expectedToken = clearConfirmToken
-                    withAnimation(.easeOut(duration: 0.14)) {
+                    withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                         confirmingClearUnpinned = true
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                         guard clearConfirmToken == expectedToken else { return }
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                             confirmingClearUnpinned = false
                         }
                     }
@@ -646,11 +832,14 @@ struct MenuBarPopoverView: View {
 }
 
 private struct MenuBarClipRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: ClipboardStore
     let item: ClipItem
     let slotNumber: Int?
+    let isHighlighted: Bool
     let isDark: Bool
-    let onSelect: () -> Void
+    let onHoverSelect: () -> Void
+    let onSelect: (Bool) -> Void
     let onPreview: () -> Void
     @State private var isHovered = false
     @State private var didCopyFlash = false
@@ -668,22 +857,45 @@ private struct MenuBarClipRow: View {
         isDark ? Color.white.opacity(0.32) : Color.black.opacity(0.30)
     }
 
+    private var isSecret: Bool {
+        store.settings.maskSensitiveTokens
+            && (item.type == .text || item.type == .code)
+            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
+    }
+
     private var safeTitle: String {
-        if store.settings.maskSensitiveTokens,
-           (item.type == .text || item.type == .code),
-           let raw = item.textContent,
-           SensitiveContentDetector.isLikelySecret(raw) {
+        if isSecret, let raw = item.textContent {
             return SensitiveContentDetector.maskedPreview(for: raw)
         }
         return item.displayTitle
     }
 
-    private var hoverFill: Color {
-        isDark ? Color.white.opacity(0.095) : Color.black.opacity(0.055)
+    private var rowFill: Color {
+        if isHovered {
+            return isDark ? Color.white.opacity(0.105) : Color.black.opacity(0.06)
+        }
+        if isHighlighted {
+            return isDark ? Color.white.opacity(0.065) : Color.black.opacity(0.038)
+        }
+        return Color.clear
+    }
+
+    private var rowBorder: Color {
+        if isHovered {
+            return isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.07)
+        }
+        if isHighlighted {
+            return isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.055)
+        }
+        return Color.clear
     }
 
     private var actionPillFill: Color {
-        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.06)
+        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055)
+    }
+
+    private var actionPillHoverFill: Color {
+        isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.11)
     }
 
     var body: some View {
@@ -692,7 +904,7 @@ private struct MenuBarClipRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(safeTitle)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12, weight: (isHovered || isHighlighted) ? .semibold : .medium))
                     .foregroundStyle(primaryInk)
                     .lineLimit(1)
 
@@ -712,6 +924,7 @@ private struct MenuBarClipRow: View {
                         .foregroundStyle(tertiaryInk)
                     Text(item.localizedRelativeTimestamp(in: store.language))
                         .font(.system(size: 10))
+                        .monospacedDigit()
                         .foregroundStyle(secondaryInk)
                 }
             }
@@ -729,89 +942,154 @@ private struct MenuBarClipRow: View {
         .frame(height: 44)
         .background(
             RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .fill(isHovered ? hoverFill : Color.clear)
+                .fill(rowFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .strokeBorder(rowBorder, lineWidth: 0.65)
         )
         .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .onHover { isHovered = $0 }
-        .onTapGesture { onSelect() }
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHighlighted)
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+            if hovering {
+                onHoverSelect()
+            }
+        }
+        .onDisappear { isHovered = false }
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            if flags.contains(.option) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.toggleInPasteQueue(item)
+                }
+            } else if flags.contains(.command) {
+                triggerInlineCopy()
+            } else {
+                onSelect(flags.contains(.shift))
+            }
+        }
+        .contextMenu {
+            Button(store.t(.paste)) { onSelect(false) }
+            Button(store.t(.pastePlainText)) { onSelect(true) }
+            Button(store.t(.copy)) { triggerInlineCopy() }
+            Button(store.t(.quickPreview)) { onPreview() }
+            Divider()
+            let inQueue = store.queuePosition(for: item.id) != nil
+            Button(store.t(inQueue ? .removeFromQueue : .addToQueue)) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.toggleInPasteQueue(item)
+                }
+            }
+            Button(store.t(item.isPinned ? .unpin : .pin)) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.togglePin(item)
+                }
+            }
+            Divider()
+            Button(store.t(.delete), role: .destructive) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.deleteClip(item)
+                }
+            }
+        }
+        .accessibilityAddTraits(isHighlighted ? [.isButton, .isSelected] : .isButton)
+        .onDisappear {
+            copyFlashToken += 1
+            didCopyFlash = false
+            isHovered = false
+        }
+    }
+
+    private func triggerInlineCopy() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        store.copyClipWithoutClosing(item)
+        copyFlashToken += 1
+        let expected = copyFlashToken
+        withAnimation(KlipraMotion.hover(reduceMotion: reduceMotion)) {
+            didCopyFlash = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            guard copyFlashToken == expected else { return }
+            withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                didCopyFlash = false
+            }
+        }
     }
 
     private var hoverActionStrip: some View {
         HStack(spacing: 3) {
-            rowActionButton(
+            MenuBarRowActionButton(
                 icon: didCopyFlash ? "checkmark" : "doc.on.doc",
-                tint: didCopyFlash ? Color(nsColor: .systemGreen) : primaryInk.opacity(0.86),
+                tint: didCopyFlash ? Color(nsColor: .systemGreen) : primaryInk.opacity(0.84),
+                hoverTint: didCopyFlash ? Color(nsColor: .systemGreen) : primaryInk,
                 fill: didCopyFlash ? Color(nsColor: .systemGreen).opacity(0.18) : actionPillFill,
-                help: store.t(.copy)
-            ) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                store.copyClipWithoutClosing(item)
-                copyFlashToken += 1
-                let expected = copyFlashToken
-                withAnimation(.easeOut(duration: 0.12)) {
-                    didCopyFlash = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    guard copyFlashToken == expected else { return }
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        didCopyFlash = false
-                    }
-                }
-            }
+                hoverFill: didCopyFlash ? Color(nsColor: .systemGreen).opacity(0.24) : actionPillHoverFill,
+                help: store.t(.copy),
+                action: triggerInlineCopy
+            )
 
-            rowActionButton(
+            MenuBarRowActionButton(
                 icon: "eye",
-                tint: primaryInk.opacity(0.86),
+                tint: primaryInk.opacity(0.84),
+                hoverTint: primaryInk,
                 fill: actionPillFill,
-                help: store.t(.quickPreview)
-            ) {
-                onPreview()
-            }
+                hoverFill: actionPillHoverFill,
+                help: store.t(.quickPreview),
+                action: onPreview
+            )
 
             let inQueue = store.queuePosition(for: item.id) != nil
-            rowActionButton(
+            let queueAccent = store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+            MenuBarRowActionButton(
                 icon: inQueue ? "checkmark.circle.fill" : "list.number",
-                tint: inQueue ? Color(nsColor: .systemGreen) : primaryInk.opacity(0.86),
-                fill: actionPillFill,
+                tint: inQueue ? queueAccent : primaryInk.opacity(0.84),
+                hoverTint: inQueue ? queueAccent : primaryInk,
+                fill: inQueue ? queueAccent.opacity(0.15) : actionPillFill,
+                hoverFill: inQueue ? queueAccent.opacity(0.24) : actionPillHoverFill,
                 help: store.t(inQueue ? .removeFromQueue : .addToQueue)
             ) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.toggleInPasteQueue(item)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.toggleInPasteQueue(item)
+                }
             }
 
-            rowActionButton(
+            MenuBarRowActionButton(
                 icon: item.isPinned ? "pin.slash.fill" : "pin",
-                tint: item.isPinned ? Color(nsColor: .systemOrange) : primaryInk.opacity(0.86),
-                fill: actionPillFill,
+                tint: item.isPinned ? Color(nsColor: .systemOrange) : primaryInk.opacity(0.84),
+                hoverTint: item.isPinned ? Color(nsColor: .systemOrange) : primaryInk,
+                fill: item.isPinned ? Color(nsColor: .systemOrange).opacity(0.15) : actionPillFill,
+                hoverFill: item.isPinned ? Color(nsColor: .systemOrange).opacity(0.24) : actionPillHoverFill,
                 help: store.t(item.isPinned ? .unpin : .pin)
             ) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.togglePin(item)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.togglePin(item)
+                }
             }
 
-            rowActionButton(
+            MenuBarRowActionButton(
                 icon: "trash",
-                tint: Color(nsColor: .systemRed).opacity(0.92),
-                fill: Color(nsColor: .systemRed).opacity(0.13),
+                tint: Color(nsColor: .systemRed).opacity(0.88),
+                hoverTint: Color(nsColor: .systemRed),
+                fill: Color(nsColor: .systemRed).opacity(0.12),
+                hoverFill: Color(nsColor: .systemRed).opacity(0.22),
                 help: store.t(.delete)
             ) {
-                store.deleteClip(item)
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                    store.deleteClip(item)
+                }
             }
         }
-    }
-
-    private func rowActionButton(icon: String, tint: Color, fill: Color, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .background(fill, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
     }
 
     private var restingBadges: some View {
@@ -823,7 +1101,7 @@ private struct MenuBarClipRow: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    .background(store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
             }
 
             if item.isPinned {
@@ -835,6 +1113,7 @@ private struct MenuBarClipRow: View {
             if let slot = slotNumber, let prefix = store.settings.shortcuts.quickPasteSlotsModifier.compactPrefix {
                 Text("\(prefix)\(slot)")
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(secondaryInk)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
@@ -851,7 +1130,17 @@ private struct MenuBarClipRow: View {
         let thumbBg = isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.055)
         let thumbBorder = isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
 
-        if item.type == .color, let hex = item.colorHex, let c = Color(hex: hex) {
+        if isSecret {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .fill(Color(nsColor: .systemOrange).opacity(0.16))
+                    .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.6))
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+            }
+            .frame(width: 28, height: 28)
+        } else if item.type == .color, let hex = item.colorHex, let c = Color(hex: hex) {
             RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                 .fill(c)
                 .frame(width: 28, height: 28)
@@ -869,7 +1158,7 @@ private struct MenuBarClipRow: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     .fill(thumbBg)
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
                     .resizable()
                     .scaledToFit()
                     .frame(width: 19, height: 19)
@@ -889,7 +1178,40 @@ private struct MenuBarClipRow: View {
     }
 }
 
+private struct MenuBarRowActionButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let icon: String
+    let tint: Color
+    let hoverTint: Color
+    let fill: Color
+    let hoverFill: Color
+    var size: CGFloat = 22
+    var iconSize: CGFloat = 10
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: iconSize, weight: .medium))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isHovering ? hoverTint : tint)
+                .frame(width: size, height: size)
+                .background(isHovering ? hoverFill : fill, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
 private struct MenuBarToolbarIconButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let systemName: String
     let tint: Color
     var activeTint: Color? = nil
@@ -901,7 +1223,7 @@ private struct MenuBarToolbarIconButton: View {
 
     private var buttonFill: Color {
         if let activeTint {
-            return activeTint.opacity(isHovering ? 0.22 : 0.14)
+            return activeTint.opacity(isHovering ? 0.24 : 0.14)
         }
         if isDark {
             return Color.white.opacity(isHovering ? 0.14 : 0.075)
@@ -911,9 +1233,9 @@ private struct MenuBarToolbarIconButton: View {
 
     private var buttonBorder: Color {
         if let activeTint {
-            return activeTint.opacity(0.30)
+            return activeTint.opacity(isHovering ? 0.44 : 0.30)
         }
-        return isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+        return isDark ? Color.white.opacity(isHovering ? 0.18 : 0.11) : Color.black.opacity(isHovering ? 0.14 : 0.08)
     }
 
     var body: some View {
@@ -921,6 +1243,7 @@ private struct MenuBarToolbarIconButton: View {
             Image(systemName: systemName)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: 7.5, style: .continuous)
@@ -930,15 +1253,19 @@ private struct MenuBarToolbarIconButton: View {
                     RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                         .strokeBorder(buttonBorder, lineWidth: 0.6)
                 )
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.93))
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
         .help(tooltip)
+        .accessibilityLabel(tooltip)
+        .accessibilityAddTraits(activeTint != nil ? .isSelected : [])
     }
 }
 
 private struct MenuBarFooterButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let systemImage: String
     let tint: Color
@@ -962,6 +1289,7 @@ private struct MenuBarFooterButton: View {
             HStack(spacing: 4.5) {
                 Image(systemName: systemImage)
                     .font(.system(size: 11, weight: isEmphasized ? .semibold : .medium))
+                    .contentTransition(.symbolEffect(.replace))
                 Text(title)
                     .font(.system(size: 11, weight: isEmphasized ? .semibold : .medium))
                 if showUpdateDot {
@@ -975,13 +1303,15 @@ private struct MenuBarFooterButton: View {
             .padding(.vertical, 4.5)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovering && !disabled ? activeTint.opacity(0.12) : Color.clear)
+                    .fill(isHovering && !disabled ? activeTint.opacity(0.12) : (isEmphasized ? activeTint.opacity(0.10) : Color.clear))
             )
-            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
         .disabled(disabled)
         .opacity(disabled ? 0.38 : 1.0)
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
     }
 }

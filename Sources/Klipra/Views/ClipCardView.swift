@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ClipCardView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let isSelected: Bool
     let quickSlotNumber: Int?
@@ -65,12 +66,19 @@ struct ClipCardView: View {
 
                 if showPasteFlash {
                     ZStack {
-                        Color.black.opacity(0.45)
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .opacity(0.72)
+                        Color.black.opacity(0.28)
+                        Circle()
+                            .fill(Color(nsColor: .systemGreen).opacity(0.20))
+                            .frame(width: 52, height: 52)
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 30, weight: .medium))
                             .foregroundStyle(Color(nsColor: .systemGreen))
+                            .scaleEffect(reduceMotion ? 1.0 : 1.04)
                     }
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
             .frame(
@@ -88,39 +96,52 @@ struct ClipCardView: View {
                     .allowsHitTesting(false)
             )
             .overlay(
+                KlipraGlassRimOverlay(cornerRadius: 12, lineWidth: 0.8)
+                    .opacity(isSelected || isHovered ? 0.95 : 0.55)
+            )
+            .overlay {
+                let isQueued = store.queuePosition(for: item.id) != nil
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
                         (isSelected || isMultiSelected)
                             ? Color.accentColor
-                            : (store.queuePosition(for: item.id) != nil
-                                ? Color(nsColor: .systemGreen).opacity(0.75)
+                            : (isQueued
+                                ? (store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)).opacity(0.75)
                                 : (isHovered ? Color.primary.opacity(0.22) : Color.primary.opacity(0.10))),
-                        lineWidth: (isSelected || isMultiSelected) ? 2.0 : (store.queuePosition(for: item.id) != nil ? 1.5 : 0.8)
+                        lineWidth: (isSelected || isMultiSelected) ? 2.0 : (isQueued ? 1.5 : 0.8)
                     )
-            )
+            }
             .shadow(
                 color: Color.black.opacity(isSelected ? 0.18 : (isHovered ? 0.14 : 0.08)),
-                radius: isSelected ? 8 : (isHovered ? 6 : 3),
-                y: isSelected ? 3 : 1.5
+                radius: isSelected ? 9 : (isHovered ? 6 : 3),
+                y: isSelected ? 3.5 : (isHovered ? 2.5 : 1.5)
             )
         }
-        .scaleEffect(showPasteFlash ? 0.98 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: isHovered)
-        .animation(.easeOut(duration: 0.14), value: isSelected)
-        .animation(.easeOut(duration: 0.14), value: isMultiSelected)
-        .animation(.easeOut(duration: 0.14), value: showPasteFlash)
+        .offset(y: (!reduceMotion && !showPasteFlash && (isHovered || isSelected)) ? (isSelected ? -2 : -1.5) : 0)
+        .scaleEffect((showPasteFlash && !reduceMotion) ? 0.98 : 1.0)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isHovered)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
+        .animation(reduceMotion ? nil : KlipraMotion.micro, value: isMultiSelected)
+        .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: showPasteFlash)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering in
-            isHovered = hovering
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
+        .onDisappear {
+            isHovered = false
+            showPasteFlash = false
         }
         .onTapGesture(count: 2) {
             pasteFlashToken += 1
             let expected = pasteFlashToken
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                 showPasteFlash = true
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
                 guard pasteFlashToken == expected else { return }
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                     showPasteFlash = false
                 }
             }
@@ -129,14 +150,21 @@ struct ClipCardView: View {
         .onTapGesture(count: 1) {
             let flags = NSEvent.modifierFlags
             if flags.contains(.option) {
-                store.toggleInPasteQueue(item)
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                    store.toggleInPasteQueue(item)
+                }
             } else if flags.contains(.command) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.toggleMultiSelect(item)
             } else if flags.contains(.shift) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.rangeMultiSelect(to: item)
             } else {
                 if !store.multiSelectedClipIDs.isEmpty {
-                    store.clearMultiSelection()
+                    withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                        store.clearMultiSelection()
+                    }
                 }
                 onSelect()
             }
@@ -150,7 +178,12 @@ struct ClipCardView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.type.localizedName(in: store.language)): \(item.displayTitle)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .onDisappear {
+            pasteFlashToken += 1
+            showPasteFlash = false
+            isHovered = false
+        }
     }
 
     // MARK: - Header
@@ -182,6 +215,7 @@ struct ClipCardView: View {
 
                 Text(item.localizedRelativeTimestamp(in: store.language))
                     .font(.system(size: 9.5, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(headerTextColor.opacity(0.72))
                     .lineLimit(1)
             }
@@ -202,7 +236,7 @@ struct ClipCardView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 2)
-                    .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
 
             if item.isPinned {
@@ -339,9 +373,10 @@ struct ClipCardView: View {
             .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 5) {
+                let trimmedQuery = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let ocr = item.ocrText,
-                   !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   ocr.localizedCaseInsensitiveContains(store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                   !trimmedQuery.isEmpty,
+                   ocr.localizedCaseInsensitiveContains(trimmedQuery) {
                     HStack(spacing: 4) {
                         Image(systemName: "text.viewfinder")
                             .font(.system(size: 8.5, weight: .bold))
@@ -378,6 +413,8 @@ struct ClipCardView: View {
                         .padding(.vertical, 2.5)
                         .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .help(ocr)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("OCR: \(ocr)")
                     }
                     Spacer()
                 }
@@ -416,7 +453,7 @@ struct ClipCardView: View {
             } else {
                 let raw = item.textContent ?? ""
                 let lang = SyntaxHighlighter.detectLanguage(raw)
-                let lineCount = max(1, raw.components(separatedBy: .newlines).count)
+                let lineCount = SmartDataDetector.lineCount(of: raw)
                 ZStack(alignment: .topTrailing) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(SyntaxHighlighter.highlight(raw, maxLines: 8))
@@ -433,6 +470,7 @@ struct ClipCardView: View {
                             .foregroundStyle(.secondary)
                         Text("\(lineCount)L")
                             .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(.tertiary)
                     }
                     .padding(.horizontal, 6)
@@ -460,7 +498,7 @@ struct ClipCardView: View {
                 Spacer()
                 Button(store.t(.revealSecret)) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                         revealSecretInline = true
                     }
                 }
@@ -486,7 +524,7 @@ struct ClipCardView: View {
     private var linkCardBody: some View {
         let rawURL = (item.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let parsed = URL(string: rawURL)
-        let host = parsed?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? rawURL
+        let host = parsed?.host.map(ClipItem.strippingWWWPrefix(from:)) ?? rawURL
         let query = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let monogram = String(host.prefix(1)).uppercased()
         let pathText = parsed?.path ?? ""
@@ -515,6 +553,7 @@ struct ClipCardView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     HStack(spacing: 4) {
                         if parsed?.scheme?.lowercased() == "https" {
                             Image(systemName: "lock.fill")
@@ -553,15 +592,11 @@ struct ClipCardView: View {
         let paths = item.filePaths ?? []
         let firstPath = paths.first ?? ""
         let firstURL = URL(fileURLWithPath: firstPath)
-        let icon = NSWorkspace.shared.icon(forFile: firstPath)
+        let icon = MediaUtilities.cachedFileIcon(forPath: firstPath)
         let ext = firstURL.pathExtension.uppercased()
-        let fileExists = !firstPath.isEmpty && FileManager.default.fileExists(atPath: firstPath)
-        let fileSizeText: String? = {
-            guard fileExists,
-                  let attrs = try? FileManager.default.attributesOfItem(atPath: firstPath),
-                  let size = attrs[.size] as? Int64, size > 0 else { return nil }
-            return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-        }()
+        let metadata = MediaUtilities.cachedFileMetadata(forPath: firstPath)
+        let fileExists = metadata.exists
+        let fileSizeText = metadata.formattedSize
 
         return VStack(spacing: 6) {
             Spacer(minLength: 0)
@@ -589,12 +624,14 @@ struct ClipCardView: View {
                 if let fileSizeText {
                     Text(fileSizeText)
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
             }
 
             Text(paths.count > 1 ? store.tf(.moreFilesFormat, paths.count - 1) : firstURL.deletingLastPathComponent().path)
                 .font(.system(size: 10))
+                .monospacedDigit()
                 .foregroundStyle(.secondary.opacity(0.85))
                 .lineLimit(1)
                 .truncationMode(.head)
@@ -620,21 +657,15 @@ struct ClipCardView: View {
                 }
                 let rawText = item.textContent ?? ""
                 let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let detectedTimestamp = SmartDataDetector.detectUnixTimestamp(rawText)
-                let hasTemplate = detectedTimestamp == nil && SnippetTemplateEngine.containsTemplate(rawText)
-                let hasBase64 = detectedTimestamp == nil && !hasTemplate && SmartDataDetector.decodeBase64Text(rawText) != nil
-                let detectedCron = (detectedTimestamp == nil && !hasTemplate && !hasBase64)
-                    ? SmartDataDetector.describeCronExpression(rawText, language: store.language)
-                    : nil
-                let hasJWT = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil)
-                    && SmartDataDetector.decodeJWT(rawText) != nil
-                let detectedMath = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT)
-                    ? SmartDataDetector.evaluateSimpleMath(rawText)
-                    : nil
-                let detectedCurl = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && detectedMath == nil)
-                    ? SmartDataDetector.parseCurlCommand(rawText)
-                    : nil
-                let hasSmartBadge = detectedTimestamp != nil || hasTemplate || hasBase64 || detectedCron != nil || hasJWT || detectedMath != nil || detectedCurl != nil
+                let smartSummary = SmartDataDetector.cardSmartSummary(for: rawText, language: store.language)
+                let detectedTimestamp = smartSummary.detectedTimestamp
+                let hasTemplate = smartSummary.hasTemplate
+                let hasBase64 = smartSummary.hasBase64
+                let detectedCron = smartSummary.detectedCron
+                let hasJWT = smartSummary.hasJWT
+                let detectedMath = smartSummary.detectedMath
+                let detectedCurl = smartSummary.detectedCurl
+                let hasSmartBadge = smartSummary.hasAnyBadge
                 let isShortSingleLine = (item.title == nil || item.title?.isEmpty == true)
                     && !hasSmartBadge
                     && !trimmedText.contains("\n")
@@ -661,24 +692,17 @@ struct ClipCardView: View {
                 }
 
                 if let ts = detectedTimestamp {
-                    Button {
+                    SmartCopyChipButton(
+                        icon: "clock",
+                        text: ts.localFormatted,
+                        tooltip: "\(store.t(.copy)) \(ts.localFormatted)",
+                        baseOpacity: 0.065,
+                        verticalPadding: 3,
+                        weight: .medium
+                    ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyRawValue(ts.localFormatted, label: store.t(.localTimeLabel))
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "clock")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Text(ts.localFormatted)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.primary.opacity(0.85))
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                    .help("\(store.t(.copy)) \(ts.localFormatted)")
                 } else if hasTemplate {
                     HStack(spacing: 4) {
                         Image(systemName: "curlybraces")
@@ -725,22 +749,17 @@ struct ClipCardView: View {
                     .padding(.vertical, 2.5)
                     .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if let math = detectedMath {
-                    Button {
+                    SmartCopyChipButton(
+                        icon: nil,
+                        text: "= \(math.formatted)",
+                        tooltip: "\(store.t(.copy)) \(math.formatted)",
+                        baseOpacity: 0.075,
+                        verticalPadding: 2.5,
+                        weight: .semibold
+                    ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                         store.copyRawValue(math.formatted, label: "=")
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("= \(math.formatted)")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.primary.opacity(0.88))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                    .help("\(store.t(.copy)) \(math.formatted)")
                 } else if let curl = detectedCurl {
                     HStack(spacing: 4) {
                         Image(systemName: "terminal")
@@ -785,6 +804,7 @@ struct ClipCardView: View {
             } else if let count = item.characterCount, item.type == .text || item.type == .code {
                 Text(store.tf(.charsCountFormat, count))
                     .font(.system(size: 9.5))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             } else if item.copyCount > 1 {
                 Text("×\(item.copyCount)")
@@ -827,20 +847,24 @@ struct ClipCardView: View {
                         }
                     }
 
+                    let shortcuts = store.settings.shortcuts
                     let inQueue = store.queuePosition(for: item.id) != nil
                     CardFooterIconButton(
                         systemName: inQueue ? "list.number" : "text.badge.plus",
-                        tint: inQueue ? Color(nsColor: .systemGreen) : .secondary,
-                        tooltip: "\(store.t(inQueue ? .removeFromQueue : .addToQueue)) (⌘E / ⌥Click)"
+                        tint: inQueue ? (store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)) : .secondary,
+                        tooltip: "\(store.t(inQueue ? .removeFromQueue : .addToQueue)) (\(shortcuts.enqueueClip.compactKeys) / ⌥Click)"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.toggleInPasteQueue(item)
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.toggleInPasteQueue(item)
+                        }
                     }
+                    .accessibilityLabel(store.t(inQueue ? .removeFromQueue : .addToQueue))
 
                     CardFooterIconButton(
                         systemName: "eye",
                         tint: .secondary,
-                        tooltip: "\(store.t(.quickPreview)) (Space)"
+                        tooltip: "\(store.t(.quickPreview)) (\(shortcuts.quickPreview.compactKeys))"
                     ) {
                         onPreview()
                     }
@@ -849,10 +873,12 @@ struct ClipCardView: View {
                     CardFooterIconButton(
                         systemName: item.isPinned ? "pin.slash.fill" : "pin",
                         tint: item.isPinned ? Color.orange : .secondary,
-                        tooltip: "\(store.t(item.isPinned ? .unpin : .pin)) (⌘P)"
+                        tooltip: "\(store.t(item.isPinned ? .unpin : .pin)) (\(shortcuts.pinClip.compactKeys))"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        store.togglePin(item)
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.togglePin(item)
+                        }
                     }
                     .accessibilityLabel(store.t(item.isPinned ? .unpin : .pin))
 
@@ -860,14 +886,16 @@ struct ClipCardView: View {
                         systemName: "trash",
                         tint: .secondary,
                         hoverTint: .red,
-                        tooltip: "\(store.t(.delete)) (⌘⌫)"
+                        tooltip: "\(store.t(.delete)) (\(shortcuts.deleteClip.compactKeys))"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                        store.deleteClip(item)
+                        withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                            store.deleteClip(item)
+                        }
                     }
                     .accessibilityLabel(store.t(.delete))
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
+                .transition(KlipraMotion.scaleFade(scale: 0.92, anchor: .trailing, reduceMotion: reduceMotion))
             }
         }
         .padding(.horizontal, 10)
@@ -947,22 +975,31 @@ struct ClipCardView: View {
         Divider()
 
         Button(store.t(item.isPinned ? .unpin : .pinToTop)) {
-            store.togglePin(item)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                store.togglePin(item)
+            }
         }
 
         Button(store.t(.duplicateClip)) {
-            store.duplicateClip(item)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                store.duplicateClip(item)
+            }
         }
 
         let inQueue = store.queuePosition(for: item.id) != nil
         Button(store.t(inQueue ? .removeFromQueue : .addToQueue)) {
-            store.toggleInPasteQueue(item)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                store.toggleInPasteQueue(item)
+            }
         }
 
         if let appName = item.sourceAppName, !appName.isEmpty {
             Button(store.tf(.filterByThisAppFormat, appName)) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                     store.selectedSourceApp = appName
                 }
             }
@@ -970,7 +1007,10 @@ struct ClipCardView: View {
 
         if isSensitiveSecret {
             Button(store.t(revealSecretInline ? .hideSecret : .revealSecret)) {
-                revealSecretInline.toggle()
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                    revealSecretInline.toggle()
+                }
             }
         }
 
@@ -1050,12 +1090,16 @@ struct ClipCardView: View {
         Divider()
 
         Button(store.t(.delete), role: .destructive) {
-            store.deleteClip(item)
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                store.deleteClip(item)
+            }
         }
     }
 }
 
 private struct CardFooterIconButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let systemName: String
     let tint: Color
     var hoverTint: Color? = nil
@@ -1076,18 +1120,24 @@ private struct CardFooterIconButton: View {
             Image(systemName: systemName)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(activeColor)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 20, height: 20)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(isHovering ? Color.primary.opacity(0.09) : Color.clear)
                 )
-                .animation(.easeOut(duration: 0.10), value: isHovering)
+                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
         .onHover { hovering in
-            isHovering = hovering
+            if isHovering != hovering {
+                isHovering = hovering
+            }
         }
+        .onDisappear { isHovering = false }
         .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 }
 
@@ -1098,6 +1148,7 @@ private struct ColorCardCopyChip: View {
     let copyHelpPrefix: String
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @State private var didCopy = false
     @State private var copyToken = 0
@@ -1107,12 +1158,12 @@ private struct ColorCardCopyChip: View {
             action()
             copyToken += 1
             let expected = copyToken
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                 didCopy = true
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
                 guard copyToken == expected else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                     didCopy = false
                 }
             }
@@ -1121,6 +1172,7 @@ private struct ColorCardCopyChip: View {
                 if didCopy {
                     Image(systemName: "checkmark")
                         .font(.system(size: 8, weight: .bold))
+                        .transition(KlipraMotion.scaleFade(scale: 0.7, reduceMotion: reduceMotion))
                 }
                 Text(label)
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
@@ -1136,10 +1188,90 @@ private struct ColorCardCopyChip: View {
                 Capsule()
                     .strokeBorder(fg.opacity(isHovering || didCopy ? 0.36 : 0.20), lineWidth: 0.6)
             )
-            .animation(.easeOut(duration: 0.10), value: isHovering)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.94))
         .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
         .help("\(copyHelpPrefix) \(value)")
+        .accessibilityLabel("\(copyHelpPrefix) \(value)")
+    }
+}
+
+private struct SmartCopyChipButton: View {
+    let icon: String?
+    let text: String
+    let tooltip: String
+    var baseOpacity: Double = 0.065
+    var verticalPadding: CGFloat = 3
+    var weight: Font.Weight = .medium
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var didCopy = false
+    @State private var copyToken = 0
+
+    var body: some View {
+        Button {
+            action()
+            copyToken += 1
+            let expected = copyToken
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                didCopy = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+                guard copyToken == expected else { return }
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if didCopy {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color(nsColor: .systemGreen))
+                        .transition(KlipraMotion.scaleFade(scale: 0.75, reduceMotion: reduceMotion))
+                } else if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(isHovering ? 0.78 : 0.55))
+                        .transition(.opacity)
+                }
+                Text(text)
+                    .font(.system(size: 10, weight: weight, design: .monospaced))
+                    .foregroundStyle(didCopy ? Color(nsColor: .systemGreen) : .primary.opacity(isHovering ? 0.96 : 0.85))
+                    .lineLimit(1)
+            }
+            .contentTransition(.symbolEffect(.replace))
+            .padding(.horizontal, 7)
+            .padding(.vertical, verticalPadding)
+            .background(
+                (didCopy ? Color(nsColor: .systemGreen).opacity(0.14) : Color.primary.opacity(isHovering ? baseOpacity + 0.055 : baseOpacity)),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        didCopy ? Color(nsColor: .systemGreen).opacity(0.35) : Color.primary.opacity(isHovering ? 0.14 : 0.0),
+                        lineWidth: 0.6
+                    )
+            )
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
+        .onHover { isHovering = $0 }
+        .onDisappear {
+            copyToken += 1
+            didCopy = false
+            isHovering = false
+        }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 }

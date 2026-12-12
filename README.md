@@ -110,7 +110,7 @@ xattr -cr /Applications/Klipra.app && open /Applications/Klipra.app
 Requires **macOS 14+** and **Xcode 16+ / Swift 6**.
 
 ```bash
-# Run all 63 unit & performance tests
+# Run all 71 unit & performance tests
 swift test
 
 # Build & launch local .app bundle

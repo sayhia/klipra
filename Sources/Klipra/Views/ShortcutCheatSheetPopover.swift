@@ -9,6 +9,7 @@ struct ShortcutCheatSheetPopover: View {
                 Image(systemName: "keyboard")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(store.t(.cheatSheetTitle))
                     .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
@@ -34,7 +35,9 @@ struct ShortcutCheatSheetPopover: View {
 
                     sectionHeader(store.t(.tabNotchShelf))
                         .padding(.top, 6)
-                    row(store.t(.notchModeSectionLabel), s.cycleNotchMode.compactKeys)
+                    let notchCycleHint = s.cycleNotchMode.shiftedCompactKeys.map { "\(s.cycleNotchMode.compactKeys) / \($0)" } ?? s.cycleNotchMode.compactKeys
+                    row(store.t(.notchModeSectionLabel), notchCycleHint)
+                    row(store.t(.notchStyleDrawerTooltip), "⌘S / ⇧⌘S")
                     row(store.t(.notchKeepOpenActive), "L")
                     row(store.t(.pinToTop), "\(s.pinClip.compactKeys) / P")
                     row(store.t(.shortcutFocusSearch), "\(s.focusSearch.compactKeys) / /")
@@ -77,6 +80,7 @@ struct ShortcutCheatSheetPopover: View {
             .font(.system(size: 10, weight: .semibold))
             .tracking(0.5)
             .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ title: String, _ keys: String) -> some View {
@@ -100,42 +104,58 @@ private struct CheatSheetRowView: View {
                 .foregroundStyle(Color.primary.opacity(isHovering ? 1.0 : 0.88))
                 .lineLimit(1)
             Spacer(minLength: 8)
-            CheatSheetKeycap(keys: keys)
+            CheatSheetKeycap(keys: keys, isHighlighted: isHovering)
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isHovering ? Color.primary.opacity(0.055) : Color.clear)
+                .fill(isHovering ? Color.primary.opacity(0.06) : Color.clear)
         )
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .contentShape(Rectangle())
+        .animation(KlipraMotion.hover, value: isHovering)
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(keys)")
     }
 }
 
 private struct CheatSheetKeycap: View {
     let keys: String
+    var isHighlighted: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let isDark = colorScheme == .dark
+        let fillOpacity: Double = isHighlighted
+            ? (isDark ? 0.16 : 0.12)
+            : (isDark ? 0.09 : 0.065)
         Text(keys)
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .monospacedDigit()
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2.5)
             .background(
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(Color.primary.opacity(0.07))
+                    .fill(Color.primary.opacity(fillOpacity))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                     .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.24), Color.primary.opacity(0.14)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
+                        isHighlighted
+                            ? LinearGradient(colors: [Color.accentColor.opacity(0.55), Color.accentColor.opacity(0.32)], startPoint: .top, endPoint: .bottom)
+                            : LinearGradient(
+                                colors: [
+                                    isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10),
+                                    isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.20)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                        lineWidth: isHighlighted ? 0.9 : 0.75
                     )
             )
-            .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
+            .shadow(color: .black.opacity(isDark ? 0.22 : 0.08), radius: 0.8, y: 0.8)
     }
 }

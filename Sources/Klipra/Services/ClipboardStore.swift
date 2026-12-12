@@ -6,12 +6,16 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class ClipboardStore: ObservableObject {
-    @Published var clips: [ClipItem] = []
+    @Published var clips: [ClipItem] = [] {
+        didSet {
+            clipsRevision &+= 1
+        }
+    }
     @Published var collections: [ClipCollection] = []
     @Published var settings: AppSettings {
         didSet {
-            storage.saveSettings(settings)
-            applySettingsSideEffects()
+            persistSettings()
+            applySettingsSideEffects(previous: oldValue)
         }
     }
 
@@ -21,7 +25,11 @@ final class ClipboardStore: ObservableObject {
     @Published var selectedSourceApp: String? = nil
     @Published var sortOrder: ClipSortOrder = .recent
     @Published var selectedClipID: UUID?
-    @Published var multiSelectedClipIDs: [UUID] = []
+    @Published var multiSelectedClipIDs: [UUID] = [] {
+        didSet {
+            multiSelectedClipIDSet = Set(multiSelectedClipIDs)
+        }
+    }
     @Published var previewClipID: UUID?
     @Published var isPaused: Bool = false
     @Published var toastMessage: String?
@@ -31,6 +39,7 @@ final class ClipboardStore: ObservableObject {
     @Published var previewZoomEvent: (id: UUID, delta: CGFloat)? = nil
     @Published var pasteQueueIDs: [UUID] = [] {
         didSet {
+            rebuildPasteQueuePositionMap()
             syncQueueCommandVMonitor()
         }
     }
@@ -63,14 +72,92 @@ final class ClipboardStore: ObservableObject {
     private let monitor = ClipboardMonitor()
     private let screenshotWatcher = ScreenshotWatcher()
     private var appIconCache: [String: NSImage] = [:]
+    private var missingAppBundleIDs: Set<String> = []
+    private var clipsRevision: UInt64 = 0
+
+    var clipsVersion: UInt64 { clipsRevision }
+
+    private struct FilteredClipsCacheKey: Equatable {
+        let clipsRevision: UInt64
+        let searchQuery: String
+        let activeFilter: TimelineFilter
+        let selectedSourceApp: String?
+        let sortOrder: ClipSortOrder
+        let pinToTopFirst: Bool
+    }
+
+    /// Cached `filteredClips` result plus what is needed to tell whether a date-window query is still valid.
+    private struct FilteredClipsCacheEntry {
+        let key: FilteredClipsCacheKey
+        let dateWindow: SearchDateWindow?
+        /// `startOfToday` used for `.today` / `.yesterday`; the result is stale once the day changes.
+        let dayBucket: Date?
+        /// Oldest `lastUsedAt` among results, for `.last7Days`. As time passes the rolling window can only
+        /// drop items (any `lastUsedAt` change bumps `clipsRevision`), so the result stays exact while
+        /// this item is still inside the window.
+        let oldestIncludedLastUsedAt: Date?
+        let items: [ClipItem]
+
+        func isValid(at context: @autoclosure () -> ParsedSearchQuery.MatchContext) -> Bool {
+            switch dateWindow {
+            case nil:
+                return true
+            case .today, .yesterday:
+                return context().startOfToday == dayBucket
+            case .last7Days:
+                guard let oldest = oldestIncludedLastUsedAt else { return true }
+                guard let startOfWeek = context().startOfWeek else { return false }
+                return oldest >= startOfWeek
+            }
+        }
+    }
+
+    private struct FilterCountsSnapshot {
+        let clipsRevision: UInt64
+        let pinned: Int
+        let byType: [ClipType: Int]
+        let byCollection: [UUID: Int]
+    }
+
+    private struct InsightsSnapshot {
+        let clipsRevision: UInt64
+        let totalCopyInteractions: Int
+        let ocrIndexedCount: Int
+        let topSourceApps: [(app: String, bundleID: String?, count: Int)]
+    }
+
+    private var multiSelectedClipIDSet: Set<UUID> = []
+    private var pasteQueuePositionMap: [UUID: Int] = [:]
+    private var clipsByIDCache: (revision: UInt64, map: [UUID: ClipItem])?
+    private var queuedClipsCache: (revision: UInt64, queueIDs: [UUID], items: [ClipItem])?
+    private var filteredClipsCache: FilteredClipsCacheEntry?
+    private var availableSourceAppsCache: (revision: UInt64, apps: [String])?
+    private var filterCountsCache: FilterCountsSnapshot?
+    private var insightsCache: InsightsSnapshot?
+    private var todayClipCountCache: (revision: UInt64, todayStart: Date, count: Int)?
+    private var dailyActivityCache: (revision: UInt64, todayStart: Date, points: [DailyActivityPoint])?
     private var toastDismissWorkItem: DispatchWorkItem?
     private var pendingPersistWorkItem: DispatchWorkItem?
+    private var pendingSettingsPersistWorkItem: DispatchWorkItem?
     private var workspaceObserver: NSObjectProtocol?
     private let queuePasteKeyMonitor = GlobalPasteKeyMonitor()
     private var queueMonitorRetryTimer: Timer?
     private var secretExpiryTimer: Timer?
     private var lastExternalQueuePasteAt: Date = .distantPast
+
+    deinit {
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+        }
+        queueMonitorRetryTimer?.invalidate()
+        secretExpiryTimer?.invalidate()
+        toastDismissWorkItem?.cancel()
+        pendingPersistWorkItem?.cancel()
+        pendingSettingsPersistWorkItem?.cancel()
+    }
     private var suppressQueueAdvanceUntil: Date = .distantPast
+    /// `NSPasteboard.changeCount` right after the queue head was written by `primePasteboardWithQueueHead`.
+    private var queueHeadPasteboardChangeCount: Int?
     private let monitorsEnabled: Bool
 
     /// Previously active non-Klipra app so we can re-activate it before pasting
@@ -89,7 +176,8 @@ final class ClipboardStore: ObservableObject {
         self.collections = storage.loadCollections()
         self.clips = storage.loadClips()
 
-        if self.clips.isEmpty && startMonitors {
+        // Seed demo clips only on a genuinely empty history, never after a failed/partial load.
+        if self.clips.isEmpty && startMonitors && !storage.lastClipsLoadWasIncomplete {
             seedStarterDemoClips()
         }
 
@@ -150,24 +238,31 @@ final class ClipboardStore: ObservableObject {
                 _ = self?.sweepExpiredSecrets()
             }
         }
+        expTimer.tolerance = 5.0
         RunLoop.main.add(expTimer, forMode: .common)
         secretExpiryTimer = expTimer
 
-        // Gentle background startup hygiene: remove orphaned media files off the launch path
+        // Gentle background startup hygiene: remove orphaned media files off the launch path and main thread
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
             guard let self else { return }
+            // Entries that could not be decoded may still reference media files; keep everything this session.
+            guard !self.storage.lastClipsLoadWasIncomplete else { return }
             let keep = self.clips + self.recentlyDeleted.map(\.item)
-            _ = self.storage.pruneOrphanedMedia(keeping: keep)
+            self.storage.pruneOrphanedMediaAsync(keeping: keep)
         }
     }
 
-    private func applySettingsSideEffects() {
+    private func applySettingsSideEffects(previous: AppSettings) {
         if settings.watchScreenshotsFolder {
             screenshotWatcher.start()
         } else {
             screenshotWatcher.stop()
         }
-        onSettingsNotchChanged?(settings.notchShelfEnabled)
+        // Only on an actual toggle: re-applying on every settings change would hide a shelf the user summoned by
+        // hotkey while the feature is off (e.g. pressing ⌘M inside it changes the mode setting).
+        if settings.notchShelfEnabled != previous.notchShelfEnabled {
+            onSettingsNotchChanged?(settings.notchShelfEnabled)
+        }
         onSettingsDockChanged?(settings.showInDock)
         onSettingsHotkeysChanged?(settings.shortcuts)
         onSettingsAppearanceChanged?(settings.appearance)
@@ -176,6 +271,9 @@ final class ClipboardStore: ObservableObject {
     // MARK: - Filtering & Search
 
     var availableSourceApps: [String] {
+        if let cached = availableSourceAppsCache, cached.revision == clipsRevision {
+            return cached.apps
+        }
         var seen = Set<String>()
         var ordered: [String] = []
         for item in clips {
@@ -183,33 +281,61 @@ final class ClipboardStore: ObservableObject {
                 ordered.append(name)
             }
         }
+        availableSourceAppsCache = (clipsRevision, ordered)
         return ordered
     }
 
     var todayClipCount: Int {
         let startOfToday = Calendar.current.startOfDay(for: Date())
-        return clips.filter { $0.createdAt >= startOfToday }.count
+        if let cached = todayClipCountCache,
+           cached.revision == clipsRevision,
+           cached.todayStart == startOfToday {
+            return cached.count
+        }
+        var count = 0
+        for item in clips where item.createdAt >= startOfToday {
+            count += 1
+        }
+        todayClipCountCache = (clipsRevision, startOfToday, count)
+        return count
     }
 
     func recordSearchQuery(_ query: String) {
         let cleaned = query
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
+            .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-        guard cleaned.count >= 2 else { return }
-        recentSearches.removeAll { $0.caseInsensitiveCompare(cleaned) == .orderedSame }
-        recentSearches.insert(cleaned, at: 0)
-        if recentSearches.count > 6 {
-            recentSearches = Array(recentSearches.prefix(6))
+        guard cleaned.count >= 2, recentSearches.first != cleaned else { return }
+        var updated = recentSearches
+        updated.removeAll { $0.caseInsensitiveCompare(cleaned) == .orderedSame }
+        updated.insert(cleaned, at: 0)
+        if updated.count > 6 {
+            updated.removeSubrange(6...)
         }
+        recentSearches = updated
     }
 
     func clearRecentSearches() {
+        guard !recentSearches.isEmpty else { return }
         recentSearches.removeAll()
     }
 
     var filteredClips: [ClipItem] {
+        let key = FilteredClipsCacheKey(
+            clipsRevision: clipsRevision,
+            searchQuery: searchQuery,
+            activeFilter: activeFilter,
+            selectedSourceApp: selectedSourceApp,
+            sortOrder: sortOrder,
+            pinToTopFirst: settings.pinToTopFirst
+        )
+        // Fast path: no query parsing and no calendar math unless the cached query has a date window.
+        if let cached = filteredClipsCache, cached.key == key, cached.isValid(at: ParsedSearchQuery.MatchContext()) {
+            return cached.items
+        }
+
         let parsedQuery = ParsedSearchQuery.parse(searchQuery)
+        let hasQuery = !parsedQuery.isEmpty
+        let matchContext = parsedQuery.dateWindow != nil ? ParsedSearchQuery.MatchContext() : nil
 
         let base = clips.filter { item in
             switch activeFilter {
@@ -227,10 +353,7 @@ final class ClipboardStore: ObservableObject {
                 return false
             }
 
-            if !parsedQuery.isEmpty {
-                return parsedQuery.matches(item)
-            }
-            return true
+            return hasQuery ? parsedQuery.matches(item, context: matchContext) : true
         }
 
         let sorted: [ClipItem]
@@ -246,32 +369,102 @@ final class ClipboardStore: ObservableObject {
             }
         }
 
+        let result: [ClipItem]
         if settings.pinToTopFirst {
-            let pinned = sorted.filter(\.isPinned)
-            let others = sorted.filter { !$0.isPinned }
-            return pinned + others
+            var pinned: [ClipItem] = []
+            var others: [ClipItem] = []
+            others.reserveCapacity(sorted.count)
+            for item in sorted {
+                if item.isPinned {
+                    pinned.append(item)
+                } else {
+                    others.append(item)
+                }
+            }
+            result = pinned.isEmpty ? others : (pinned + others)
+        } else {
+            result = sorted
         }
-        return sorted
+        filteredClipsCache = FilteredClipsCacheEntry(
+            key: key,
+            dateWindow: parsedQuery.dateWindow,
+            dayBucket: matchContext?.startOfToday,
+            oldestIncludedLastUsedAt: parsedQuery.dateWindow == .last7Days ? result.lazy.map(\.lastUsedAt).min() : nil,
+            items: result
+        )
+        return result
     }
 
     var selectedClip: ClipItem? {
-        if let id = selectedClipID, let match = filteredClips.first(where: { $0.id == id }) {
+        let list = filteredClips
+        if let id = selectedClipID, let match = list.first(where: { $0.id == id }) {
             return match
         }
-        return filteredClips.first
+        return list.first
+    }
+
+    func selectClipIfNeeded(_ id: UUID?) {
+        guard selectedClipID != id else { return }
+        selectedClipID = id
+    }
+
+    func clip(withID id: UUID) -> ClipItem? {
+        if let cached = clipsByIDCache, cached.revision == clipsRevision {
+            return cached.map[id]
+        }
+        var map: [UUID: ClipItem] = [:]
+        map.reserveCapacity(clips.count)
+        for item in clips where map[item.id] == nil {
+            map[item.id] = item
+        }
+        clipsByIDCache = (clipsRevision, map)
+        return map[id]
+    }
+
+    private func rebuildPasteQueuePositionMap() {
+        var map: [UUID: Int] = [:]
+        map.reserveCapacity(pasteQueueIDs.count)
+        for (idx, id) in pasteQueueIDs.enumerated() where map[id] == nil {
+            map[id] = idx + 1
+        }
+        pasteQueuePositionMap = map
     }
 
     var previewClip: ClipItem? {
         guard let id = previewClipID else { return nil }
-        return clips.first(where: { $0.id == id })
+        return clip(withID: id)
+    }
+
+    private func currentFilterCounts() -> FilterCountsSnapshot {
+        if let cached = filterCountsCache, cached.clipsRevision == clipsRevision {
+            return cached
+        }
+        var pinned = 0
+        var byType: [ClipType: Int] = [:]
+        var byCollection: [UUID: Int] = [:]
+        for item in clips {
+            if item.isPinned { pinned += 1 }
+            byType[item.type, default: 0] += 1
+            for colID in item.collectionIDs {
+                byCollection[colID, default: 0] += 1
+            }
+        }
+        let snapshot = FilterCountsSnapshot(
+            clipsRevision: clipsRevision,
+            pinned: pinned,
+            byType: byType,
+            byCollection: byCollection
+        )
+        filterCountsCache = snapshot
+        return snapshot
     }
 
     func count(for filter: TimelineFilter) -> Int {
         switch filter {
         case .all: return clips.count
-        case .pinned: return clips.filter(\.isPinned).count
-        case .type(let t): return clips.filter { $0.type == t }.count
-        case .collection(let id): return clips.filter { $0.collectionIDs.contains(id) }.count
+        case .pinned: return currentFilterCounts().pinned
+        case .type(let t): return currentFilterCounts().byType[t, default: 0]
+        case .collection(let id): return currentFilterCounts().byCollection[id, default: 0]
         }
     }
 
@@ -297,11 +490,11 @@ final class ClipboardStore: ObservableObject {
     }
 
     func resetAllFilters() {
-        searchQuery = ""
-        activeFilter = .all
-        selectedSourceApp = nil
-        sortOrder = .recent
-        multiSelectedClipIDs.removeAll()
+        if !searchQuery.isEmpty { searchQuery = "" }
+        if activeFilter != .all { activeFilter = .all }
+        if selectedSourceApp != nil { selectedSourceApp = nil }
+        if sortOrder != .recent { sortOrder = .recent }
+        if !multiSelectedClipIDs.isEmpty { multiSelectedClipIDs.removeAll() }
         ensureValidSelection()
     }
 
@@ -312,10 +505,11 @@ final class ClipboardStore: ObservableObject {
     }
 
     func isMultiSelected(_ id: UUID) -> Bool {
-        multiSelectedClipIDs.contains(id)
+        multiSelectedClipIDSet.contains(id)
     }
 
     func clearMultiSelection() {
+        guard !multiSelectedClipIDs.isEmpty else { return }
         multiSelectedClipIDs.removeAll()
     }
 
@@ -351,9 +545,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     var multiSelectedClips: [ClipItem] {
-        multiSelectedClipIDs.compactMap { id in
-            clips.first(where: { $0.id == id })
-        }
+        multiSelectedClipIDs.compactMap { clip(withID: $0) }
     }
 
     func mergeAndPasteMultiSelected() {
@@ -368,9 +560,9 @@ final class ClipboardStore: ObservableObject {
         guard !pieces.isEmpty else { return }
         let merged = pieces.joined(separator: "\n")
 
-        monitor.suppressNextCapture(for: 1.0)
+        monitor.suppressNextCapture()
         PasteService.copyRawString(merged)
-        monitor.suppressNextCapture(for: 1.0)
+        monitor.suppressNextCapture()
         clearMultiSelection()
         onRequestHideOverlays?()
 
@@ -378,10 +570,11 @@ final class ClipboardStore: ObservableObject {
             suppressQueueAdvanceUntil = Date().addingTimeInterval(0.65)
             if let prevApp = previouslyActiveApp,
                prevApp.bundleIdentifier != Bundle.main.bundleIdentifier,
+               !prevApp.isTerminated,
                !prevApp.isActive {
                 prevApp.activate(options: [])
             }
-            PasteService.simulateCommandVAfterModifierRelease(initialDelay: 0.08, maxWait: 0.45)
+            PasteService.simulateCommandVAfterModifierRelease(initialDelay: 0.08, maxWait: 0.45, target: directPasteTarget)
             showToast(tf(.toastMergedPasted, pieces.count))
         } else {
             showToast(tf(.toastMergedCopied, pieces.count))
@@ -391,38 +584,51 @@ final class ClipboardStore: ObservableObject {
     func addMultiSelectedToQueue() {
         let items = multiSelectedClips
         guard !items.isEmpty else { return }
-        var added = 0
-        for item in items where !pasteQueueIDs.contains(item.id) {
-            pasteQueueIDs.append(item.id)
-            added += 1
+        var seen = Set<UUID>()
+        let toAdd = items.compactMap { item -> UUID? in
+            guard pasteQueuePositionMap[item.id] == nil, seen.insert(item.id).inserted else { return nil }
+            return item.id
         }
-        if added > 0 {
+        if !toAdd.isEmpty {
+            pasteQueueIDs.append(contentsOf: toAdd)
             primePasteboardWithQueueHead()
-            showToast(tf(.toastBatchAddedToQueue, added))
+            showToast(tf(.toastBatchAddedToQueue, toAdd.count))
         }
         clearMultiSelection()
     }
 
     func pinAllMultiSelected() {
-        let idSet = Set(multiSelectedClipIDs)
+        let idSet = multiSelectedClipIDSet
         guard !idSet.isEmpty else { return }
-        for idx in clips.indices where idSet.contains(clips[idx].id) {
-            clips[idx].isPinned = true
+        var updated = clips
+        var changed = false
+        for idx in updated.indices where idSet.contains(updated[idx].id) && !updated[idx].isPinned {
+            updated[idx].isPinned = true
+            changed = true
         }
-        persistClips()
+        if changed {
+            clips = updated
+            persistClips()
+        }
         showToast(tf(.toastBatchPinned, idSet.count))
         clearMultiSelection()
     }
 
     func addMultiSelected(toCollection collectionID: UUID) {
-        let idSet = Set(multiSelectedClipIDs)
+        let idSet = multiSelectedClipIDSet
         guard !idSet.isEmpty else { return }
-        for idx in clips.indices where idSet.contains(clips[idx].id) {
-            if !clips[idx].collectionIDs.contains(collectionID) {
-                clips[idx].collectionIDs.append(collectionID)
+        var updated = clips
+        var changed = false
+        for idx in updated.indices where idSet.contains(updated[idx].id) {
+            if !updated[idx].collectionIDs.contains(collectionID) {
+                updated[idx].collectionIDs.append(collectionID)
+                changed = true
             }
         }
-        persistClips()
+        if changed {
+            clips = updated
+            persistClips()
+        }
         if let name = collections.first(where: { $0.id == collectionID })?.name {
             showToast(tf(.toastAddedToCollection, name))
         }
@@ -432,21 +638,39 @@ final class ClipboardStore: ObservableObject {
     func deleteMultiSelected() {
         let targets = multiSelectedClips
         guard !targets.isEmpty else { return }
+        var updatedClips = clips
+        var updatedDeleted = recentlyDeleted
+        var removedIDs = Set<UUID>()
+        removedIDs.reserveCapacity(targets.count)
+        var droppedMedia: [ClipItem] = []
         for item in targets {
-            if let idx = clips.firstIndex(where: { $0.id == item.id }) {
-                let removed = clips.remove(at: idx)
-                recentlyDeleted.append((item: removed, originalIndex: idx))
-                if recentlyDeleted.count > 20 {
-                    let dropped = recentlyDeleted.removeFirst()
-                    storage.deleteMedia(for: dropped.item)
+            if let idx = updatedClips.firstIndex(where: { $0.id == item.id }) {
+                let removed = updatedClips.remove(at: idx)
+                removedIDs.insert(removed.id)
+                updatedDeleted.append((item: removed, originalIndex: idx))
+                if updatedDeleted.count > 20 {
+                    droppedMedia.append(updatedDeleted.removeFirst().item)
                 }
             }
-            pasteQueueIDs.removeAll { $0 == item.id }
-            if previewClipID == item.id {
-                previewClipID = nil
+        }
+        for dropped in droppedMedia {
+            storage.deleteMedia(for: dropped)
+        }
+        if !removedIDs.isEmpty {
+            clips = updatedClips
+            recentlyDeleted = updatedDeleted
+        }
+        let targetIDs = Set(targets.map(\.id))
+        if !targetIDs.isDisjoint(with: pasteQueuePositionMap.keys) {
+            let headRemoved = pasteQueueIDs.first.map { targetIDs.contains($0) } ?? false
+            pasteQueueIDs.removeAll { targetIDs.contains($0) }
+            if headRemoved {
+                primePasteboardWithQueueHead()
             }
         }
-        primePasteboardWithQueueHead()
+        if let pid = previewClipID, targetIDs.contains(pid) {
+            previewClipID = nil
+        }
         clearMultiSelection()
         ensureValidSelection()
         persistClips()
@@ -467,9 +691,9 @@ final class ClipboardStore: ObservableObject {
     func copyAsDataURI(_ item: ClipItem, format: DataURIFormat = .dataURI) {
         guard let payload = dataURIPayload(for: item) else { return }
         let formatted = payload.formatted(as: format, title: item.displayTitle)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawString(formatted)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(tf(.toastDataURICopied, t(format.l10nKey), payload.formattedByteSize))
     }
 
@@ -479,9 +703,9 @@ final class ClipboardStore: ObservableObject {
             correctionLevel: correctionLevel
         ),
               let image = NSImage(data: pngData) else { return }
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawImage(image, pngData: pngData)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(t(.qrCopiedToast))
     }
 
@@ -549,6 +773,22 @@ final class ClipboardStore: ObservableObject {
     static let maxPersistedTextLength: Int = 500_000
 
     @discardableResult
+    private func promoteExistingClip(at index: Int, mutate: (inout ClipItem) -> Void) -> ClipItem {
+        if index == 0 {
+            var first = clips[0]
+            mutate(&first)
+            clips[0] = first
+            return first
+        }
+        var updated = clips
+        var item = updated.remove(at: index)
+        mutate(&item)
+        updated.insert(item, at: 0)
+        clips = updated
+        return item
+    }
+
+    @discardableResult
     func addTextClip(
         _ text: String,
         sourceAppName: String? = nil,
@@ -557,19 +797,19 @@ final class ClipboardStore: ObservableObject {
         isPinned: Bool = false,
         collectionIDs: [UUID] = []
     ) -> ClipItem {
-        let safeText = text.count > Self.maxPersistedTextLength
+        let safeText = (text.utf8.count > Self.maxPersistedTextLength && text.count > Self.maxPersistedTextLength)
             ? String(text.prefix(Self.maxPersistedTextLength))
             : text
         let classification = ContentClassifier.classifyText(safeText)
         let hash = ContentClassifier.sha256Hex("\(classification.type.rawValue)::\(safeText)")
 
         if let existingIdx = clips.firstIndex(where: { $0.contentHash == hash }) {
-            var existing = clips.remove(at: existingIdx)
-            existing.lastUsedAt = Date()
-            existing.copyCount += 1
-            if let sourceAppName { existing.sourceAppName = sourceAppName }
-            if let sourceAppBundleID { existing.sourceAppBundleID = sourceAppBundleID }
-            clips.insert(existing, at: 0)
+            let existing = promoteExistingClip(at: existingIdx) { item in
+                item.lastUsedAt = Date()
+                item.copyCount += 1
+                if let sourceAppName { item.sourceAppName = sourceAppName }
+                if let sourceAppBundleID { item.sourceAppBundleID = sourceAppBundleID }
+            }
             enqueueIfRecording(existing)
             persistClips()
             return existing
@@ -601,10 +841,10 @@ final class ClipboardStore: ObservableObject {
     ) {
         let hash = "img::\(dataHash)"
         if let existingIdx = clips.firstIndex(where: { $0.contentHash == hash }) {
-            var existing = clips.remove(at: existingIdx)
-            existing.lastUsedAt = Date()
-            existing.copyCount += 1
-            clips.insert(existing, at: 0)
+            let existing = promoteExistingClip(at: existingIdx) { item in
+                item.lastUsedAt = Date()
+                item.copyCount += 1
+            }
             enqueueIfRecording(existing)
             persistClips()
             return
@@ -645,8 +885,7 @@ final class ClipboardStore: ObservableObject {
         // If single image file dropped/copied, treat as visual image if readable (including extensionless temp screenshots)
         if urls.count == 1, let first = urls.first {
             let ext = first.pathExtension.lowercased()
-            let knownImageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "tiff", "tif", "heic", "heif", "bmp", "gif"]
-            let shouldTryImage = knownImageExts.contains(ext) || ClipboardMonitor.isTemporaryOrCacheImageFile(first)
+            let shouldTryImage = ClipboardMonitor.temporaryImageExtensions.contains(ext) || ClipboardMonitor.isTemporaryOrCacheImageFile(first)
             if shouldTryImage,
                let data = try? Data(contentsOf: first),
                !data.isEmpty,
@@ -677,10 +916,10 @@ final class ClipboardStore: ObservableObject {
         let paths = urls.map(\.path)
         let hash = ContentClassifier.sha256Hex("files::" + paths.joined(separator: "|"))
         if let existingIdx = clips.firstIndex(where: { $0.contentHash == hash }) {
-            var existing = clips.remove(at: existingIdx)
-            existing.lastUsedAt = Date()
-            existing.copyCount += 1
-            clips.insert(existing, at: 0)
+            let existing = promoteExistingClip(at: existingIdx) { item in
+                item.lastUsedAt = Date()
+                item.copyCount += 1
+            }
             enqueueIfRecording(existing)
             persistClips()
             return
@@ -724,7 +963,7 @@ final class ClipboardStore: ObservableObject {
 
     private func enqueueIfRecording(_ item: ClipItem) {
         guard isQueueRecording else { return }
-        if !pasteQueueIDs.contains(item.id) {
+        if pasteQueuePositionMap[item.id] == nil {
             pasteQueueIDs.append(item.id)
             primePasteboardWithQueueHead()
             showToast(tf(.toastAddedToQueue, pasteQueueIDs.count))
@@ -740,15 +979,29 @@ final class ClipboardStore: ObservableObject {
     private func enforceRetentionLimit() {
         let limit = settings.historyLimit
         guard limit > 0 else { return }
-        let unpinned = clips.filter { !$0.isPinned && $0.collectionIDs.isEmpty }
-        guard unpinned.count > limit else { return }
+        var unpinnedCount = 0
+        for item in clips where !item.isPinned && item.collectionIDs.isEmpty {
+            unpinnedCount += 1
+        }
+        guard unpinnedCount > limit else { return }
 
-        let overflowCount = unpinned.count - limit
-        let toRemoveIDs = Set(unpinned.suffix(overflowCount).map(\.id))
-        for item in clips where toRemoveIDs.contains(item.id) {
-            storage.deleteMedia(for: item)
+        var toRemoveIDs = Set<UUID>()
+        toRemoveIDs.reserveCapacity(unpinnedCount - limit)
+        var seenUnpinned = 0
+        for item in clips where !item.isPinned && item.collectionIDs.isEmpty {
+            seenUnpinned += 1
+            if seenUnpinned > limit {
+                toRemoveIDs.insert(item.id)
+                storage.deleteMedia(for: item)
+            }
         }
         clips.removeAll { toRemoveIDs.contains($0.id) }
+        if !multiSelectedClipIDSet.isDisjoint(with: toRemoveIDs) {
+            multiSelectedClipIDs.removeAll { toRemoveIDs.contains($0) }
+        }
+        if let pid = previewClipID, toRemoveIDs.contains(pid) {
+            previewClipID = nil
+        }
         pruneStaleQueueIDs()
     }
 
@@ -773,6 +1026,14 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - Paste & Actions
 
+    /// The app a direct paste should land in: the last active non-Klipra app, if it is still running.
+    private var directPasteTarget: NSRunningApplication? {
+        guard let app = previouslyActiveApp,
+              !app.isTerminated,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
+        return app
+    }
+
     @discardableResult
     func pasteClip(
         _ item: ClipItem,
@@ -780,18 +1041,16 @@ final class ClipboardStore: ObservableObject {
         suppressFallbackToast: Bool = false
     ) -> PasteOutcome {
         let plain = asPlainText ?? settings.pasteAsPlainTextByDefault
-        monitor.suppressNextCapture(for: 1.0)
+        monitor.suppressNextCapture()
 
         let copied = PasteService.copyToPasteboard(item: item, storage: storage, asPlainText: plain)
         // Update monitor changeCount AFTER pasteboard write so we never self-re-capture
-        monitor.suppressNextCapture(for: 1.0)
+        monitor.suppressNextCapture()
         guard copied else { return .failed }
 
-        // Bump lastUsedAt
+        // Bump lastUsedAt atomically
         if let idx = clips.firstIndex(where: { $0.id == item.id }) {
-            clips[idx].lastUsedAt = Date()
-            let updated = clips.remove(at: idx)
-            clips.insert(updated, at: 0)
+            promoteExistingClip(at: idx) { $0.lastUsedAt = Date() }
             persistClips()
         }
 
@@ -805,7 +1064,7 @@ final class ClipboardStore: ObservableObject {
                !prevApp.isActive {
                 prevApp.activate(options: [])
             }
-            PasteService.simulateCommandVAfterModifierRelease(initialDelay: 0.08, maxWait: 0.45)
+            PasteService.simulateCommandVAfterModifierRelease(initialDelay: 0.08, maxWait: 0.45, target: directPasteTarget)
             return .pastedDirectly
         } else {
             if !suppressFallbackToast {
@@ -823,9 +1082,9 @@ final class ClipboardStore: ObservableObject {
             return
         }
 
-        monitor.suppressNextCapture(for: 1.0)
+        monitor.suppressNextCapture()
         PasteService.copyRawString(transformed)
-        monitor.suppressNextCapture(for: 1.0)
+        monitor.suppressNextCapture()
         onRequestHideOverlays?()
 
         if settings.directPasteEnabled && PasteService.hasAccessibilityPermission {
@@ -836,7 +1095,7 @@ final class ClipboardStore: ObservableObject {
                !prevApp.isActive {
                 prevApp.activate(options: [])
             }
-            PasteService.simulateCommandVAfterModifierRelease(initialDelay: 0.08, maxWait: 0.45)
+            PasteService.simulateCommandVAfterModifierRelease(initialDelay: 0.08, maxWait: 0.45, target: directPasteTarget)
         } else {
             showToast(t(.toastCopiedFallback))
         }
@@ -907,9 +1166,9 @@ final class ClipboardStore: ObservableObject {
                     sourceAppName: "Screenshot",
                     sourceAppBundleID: "com.apple.screencaptureui"
                 )
-                self.monitor.suppressNextCapture(for: 0.9)
+                self.monitor.suppressNextCapture()
                 PasteService.copyRawImage(image, pngData: data)
-                self.monitor.suppressNextCapture(for: 0.9)
+                self.monitor.suppressNextCapture()
             }
         }
     }
@@ -937,9 +1196,9 @@ final class ClipboardStore: ObservableObject {
                     sourceAppBundleID: Bundle.main.bundleIdentifier
                 )
                 self.selectedClipID = clip.id
-                self.monitor.suppressNextCapture(for: 0.9)
+                self.monitor.suppressNextCapture()
                 PasteService.copyRawString(hex)
-                self.monitor.suppressNextCapture(for: 0.9)
+                self.monitor.suppressNextCapture()
                 self.showToast(self.tf(.toastColorPicked, hex))
             }
         }
@@ -971,19 +1230,30 @@ final class ClipboardStore: ObservableObject {
         let mins = settings.secretAutoExpireMinutes
         guard mins > 0 else { return 0 }
         let cutoff = now.addingTimeInterval(-Double(mins * 60))
-        let expiredIDs = Set(clips.filter { item in
+        var expiredIDs = Set<UUID>()
+        for item in clips {
             guard !item.isPinned,
+                  item.lastUsedAt < cutoff,
                   (item.type == .text || item.type == .code),
                   let raw = item.textContent,
                   SensitiveContentDetector.isLikelySecret(raw) else {
-                return false
+                continue
             }
-            return item.lastUsedAt < cutoff
-        }.map(\.id))
+            expiredIDs.insert(item.id)
+        }
 
         guard !expiredIDs.isEmpty else { return 0 }
         clips.removeAll { expiredIDs.contains($0.id) }
-        pasteQueueIDs.removeAll { expiredIDs.contains($0) }
+        if !expiredIDs.isDisjoint(with: pasteQueuePositionMap.keys) {
+            let headExpired = pasteQueueIDs.first.map { expiredIDs.contains($0) } ?? false
+            pasteQueueIDs.removeAll { expiredIDs.contains($0) }
+            if headExpired {
+                primePasteboardWithQueueHead()
+            }
+        }
+        if !multiSelectedClipIDSet.isDisjoint(with: expiredIDs) {
+            multiSelectedClipIDs.removeAll { expiredIDs.contains($0) }
+        }
         if let pid = previewClipID, expiredIDs.contains(pid) {
             previewClipID = nil
         }
@@ -993,10 +1263,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func addTag(_ rawTag: String, to clipID: UUID) {
-        let cleaned = rawTag
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-            .lowercased()
+        let cleaned = ClipItem.normalizeTag(rawTag)
         guard !cleaned.isEmpty,
               let idx = clips.firstIndex(where: { $0.id == clipID }),
               !clips[idx].tags.contains(cleaned) else { return }
@@ -1018,14 +1285,18 @@ final class ClipboardStore: ObservableObject {
         copy.copyCount = 1
         copy.isPinned = false
         copy.contentHash = "\(item.contentHash)_dup_\(copy.id.uuidString.prefix(8))"
-        if let filename = item.imageFilename,
-           let img = storage.loadImage(filename: filename),
-           let saved = storage.saveImage(img, id: copy.id) {
-            copy.imageFilename = saved.imageFilename
-            copy.thumbnailFilename = saved.thumbnailFilename
+        if let filename = item.imageFilename {
+            if let cloned = storage.copyMedia(imageFilename: filename, thumbnailFilename: item.thumbnailFilename, to: copy.id) {
+                copy.imageFilename = cloned.imageFilename
+                copy.thumbnailFilename = cloned.thumbnailFilename
+            } else if let img = storage.loadImage(filename: filename),
+                      let saved = storage.saveImage(img, id: copy.id) {
+                copy.imageFilename = saved.imageFilename
+                copy.thumbnailFilename = saved.thumbnailFilename
+            }
         }
         clips.insert(copy, at: 0)
-        selectedClipID = copy.id
+        selectClipIfNeeded(copy.id)
         persistClips()
         showToast(t(.toastClipDuplicated))
     }
@@ -1034,9 +1305,9 @@ final class ClipboardStore: ObservableObject {
         guard let filename = item.imageFilename,
               let img = storage.loadImage(filename: filename),
               let scaled = MediaUtilities.resizedImage(img, scale: scale) else { return }
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawImage(scaled)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(tf(.toastCopied1xImage, Int(scaled.size.width), Int(scaled.size.height)))
     }
 
@@ -1045,9 +1316,9 @@ final class ClipboardStore: ObservableObject {
               let img = storage.loadImage(filename: filename),
               let jpeg = MediaUtilities.jpegData(from: img, quality: quality),
               let jpegImage = NSImage(data: jpeg) else { return }
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawImage(jpegImage, jpegData: jpeg)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         let sizeStr = ByteCountFormatter.string(fromByteCount: Int64(jpeg.count), countStyle: .file)
         showToast(tf(.toastCopiedJPEGImage, sizeStr))
     }
@@ -1056,9 +1327,9 @@ final class ClipboardStore: ObservableObject {
         guard let filename = item.imageFilename,
               let img = storage.loadImage(filename: filename),
               let rotated = MediaUtilities.rotatedImage90Clockwise(img) else { return }
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawImage(rotated)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(tf(.toastCopiedRotatedImage, Int(rotated.size.width), Int(rotated.size.height)))
     }
 
@@ -1066,9 +1337,9 @@ final class ClipboardStore: ObservableObject {
         guard let filename = item.imageFilename,
               let img = storage.loadImage(filename: filename),
               let gray = MediaUtilities.grayscaleImage(img) else { return }
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawImage(gray)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(t(.toastCopiedGrayscaleImage))
     }
 
@@ -1076,9 +1347,9 @@ final class ClipboardStore: ObservableObject {
         guard let filename = item.imageFilename,
               let img = storage.loadImage(filename: filename),
               let flipped = MediaUtilities.flippedImage(img, horizontal: horizontal) else { return }
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawImage(flipped)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(t(.toastCopiedFlippedImage))
     }
 
@@ -1141,7 +1412,9 @@ final class ClipboardStore: ObservableObject {
         }
         clips = merged
         pruneStaleQueueIDs()
-        multiSelectedClipIDs.removeAll { removedIDs.contains($0) }
+        if !multiSelectedClipIDSet.isDisjoint(with: removedIDs) {
+            multiSelectedClipIDs.removeAll { removedIDs.contains($0) }
+        }
         if let pid = previewClipID, removedIDs.contains(pid) {
             previewClipID = nil
         }
@@ -1203,23 +1476,45 @@ final class ClipboardStore: ObservableObject {
             payload = try fallbackDecoder.decode(KlipraBackupPayload.self, from: data)
         }
 
-        // Merge collections by ID (deduplicating within payload as well)
-        var seenColIDs = Set(collections.map(\.id))
+        // Merge collections by ID atomically (deduplicating within payload as well)
+        var updatedCollections = collections
+        var seenColIDs = Set(updatedCollections.map(\.id))
+        var collectionsChanged = false
         for col in payload.collections where seenColIDs.insert(col.id).inserted {
-            collections.append(col)
+            updatedCollections.append(col)
+            collectionsChanged = true
         }
-        storage.saveCollections(collections)
+        if collectionsChanged {
+            collections = updatedCollections
+            storage.saveCollections(updatedCollections)
+        }
 
-        // Merge clips by contentHash (deduplicating both against existing clips and within backup file)
-        var seenHashes = Set(clips.map(\.contentHash))
+        // Merge clips by contentHash atomically (deduplicating against existing clips and within backup file)
+        var updatedClips = clips
+        var seenHashes = Set(updatedClips.map(\.contentHash))
+        var seenIDs = Set(updatedClips.map(\.id))
         var importedCount = 0
-        for clip in payload.clips where seenHashes.insert(clip.contentHash).inserted {
-            clips.append(clip)
+        var importedIDs = Set<UUID>()
+        var importedImageFiles = Set<String>()
+        for clip in payload.clips where !seenIDs.contains(clip.id) && seenHashes.insert(clip.contentHash).inserted {
+            seenIDs.insert(clip.id)
+            importedIDs.insert(clip.id)
+            if let file = clip.imageFilename { importedImageFiles.insert(file) }
+            updatedClips.append(clip)
             importedCount += 1
         }
-        clips.sort { $0.lastUsedAt > $1.lastUsedAt }
-        persistClips()
-        ensureValidSelection()
+        if importedCount > 0 {
+            updatedClips.sort { $0.lastUsedAt > $1.lastUsedAt }
+            // Imported clips may match deleted ones still in the undo stack. Drop those entries so undo cannot
+            // re-insert a duplicate, and so the undo stack's eviction cannot delete media an imported clip uses.
+            recentlyDeleted.removeAll { entry in
+                importedIDs.contains(entry.item.id)
+                    || entry.item.imageFilename.map(importedImageFiles.contains) == true
+            }
+            clips = updatedClips
+            persistClips()
+            ensureValidSelection()
+        }
         return importedCount
     }
 
@@ -1253,14 +1548,18 @@ final class ClipboardStore: ObservableObject {
         }
     }
 
-    /// Formats a list of clips into a clean, readable Markdown digest report.
-    func buildMarkdownExport(for items: [ClipItem]) -> String {
+    private static let exportISOFormatter: ISO8601DateFormatter = {
         let df = ISO8601DateFormatter()
         df.formatOptions = [.withInternetDateTime]
+        return df
+    }()
+
+    /// Formats a list of clips into a clean, readable Markdown digest report.
+    func buildMarkdownExport(for items: [ClipItem]) -> String {
         var lines: [String] = [
             "# Klipra Clipboard Export",
             "",
-            "- Generated: \(df.string(from: Date()))",
+            "- Generated: \(Self.exportISOFormatter.string(from: Date()))",
             "- Total Clips: \(items.count)",
             ""
         ]
@@ -1275,7 +1574,7 @@ final class ClipboardStore: ObservableObject {
             var meta: [String] = [
                 "Type: `\(item.type.rawValue)`",
                 "Source: \(item.sourceAppName ?? "Unknown")",
-                "Saved: \(df.string(from: item.createdAt))"
+                "Saved: \(Self.exportISOFormatter.string(from: item.createdAt))"
             ]
             if item.isPinned { meta.append("Pinned") }
             if !item.tags.isEmpty {
@@ -1351,19 +1650,19 @@ final class ClipboardStore: ObservableObject {
     }
 
     func copyClipWithoutClosing(_ item: ClipItem, asPlainText: Bool = false) {
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         let ok = PasteService.copyToPasteboard(item: item, storage: storage, asPlainText: asPlainText)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         if ok {
             showToast(t(.copied))
         }
     }
 
-    func copyRawValue(_ value: String, label: String = "Copied") {
-        monitor.suppressNextCapture(for: 0.9)
+    func copyRawValue(_ value: String, label: String? = nil) {
+        monitor.suppressNextCapture()
         PasteService.copyRawString(value)
-        monitor.suppressNextCapture(for: 0.9)
-        showToast("\(label): \(value)")
+        monitor.suppressNextCapture()
+        showToast("\(label ?? t(.copied)): \(value)")
     }
 
     func togglePin(_ item: ClipItem) {
@@ -1382,8 +1681,12 @@ final class ClipboardStore: ObservableObject {
             }
         }
         let wasQueueHead = pasteQueueIDs.first == item.id
-        pasteQueueIDs.removeAll { $0 == item.id }
-        multiSelectedClipIDs.removeAll { $0 == item.id }
+        if pasteQueuePositionMap[item.id] != nil {
+            pasteQueueIDs.removeAll { $0 == item.id }
+        }
+        if multiSelectedClipIDSet.contains(item.id) {
+            multiSelectedClipIDs.removeAll { $0 == item.id }
+        }
         if wasQueueHead {
             primePasteboardWithQueueHead()
         }
@@ -1401,7 +1704,15 @@ final class ClipboardStore: ObservableObject {
 
     @discardableResult
     func undoLastDelete() -> Bool {
-        guard let last = recentlyDeleted.popLast() else { return false }
+        guard var last = recentlyDeleted.popLast() else { return false }
+        // The clip may already be back (e.g. a backup import restored it); never insert a duplicate ID.
+        if clips.contains(where: { $0.id == last.item.id }) {
+            selectedClipID = last.item.id
+            return false
+        }
+        // Drop collections deleted while the clip sat in the undo stack, or it would be stuck as "in a collection".
+        let liveCollectionIDs = Set(collections.map(\.id))
+        last.item.collectionIDs.removeAll { !liveCollectionIDs.contains($0) }
         let safeIndex = max(0, min(last.originalIndex, clips.count))
         clips.insert(last.item, at: safeIndex)
         selectedClipID = last.item.id
@@ -1413,19 +1724,23 @@ final class ClipboardStore: ObservableObject {
     // MARK: - Sequential Paste Queue (FIFO)
 
     var queuedClips: [ClipItem] {
-        pasteQueueIDs.compactMap { id in
-            clips.first(where: { $0.id == id })
+        if let cached = queuedClipsCache,
+           cached.revision == clipsRevision,
+           cached.queueIDs == pasteQueueIDs {
+            return cached.items
         }
+        let items = pasteQueueIDs.compactMap { clip(withID: $0) }
+        queuedClipsCache = (clipsRevision, pasteQueueIDs, items)
+        return items
     }
 
     func queuePosition(for itemID: UUID) -> Int? {
-        guard let idx = pasteQueueIDs.firstIndex(of: itemID) else { return nil }
-        return idx + 1
+        pasteQueuePositionMap[itemID]
     }
 
     func toggleInPasteQueue(_ item: ClipItem) {
-        if let idx = pasteQueueIDs.firstIndex(of: item.id) {
-            pasteQueueIDs.remove(at: idx)
+        if let pos = pasteQueuePositionMap[item.id] {
+            pasteQueueIDs.remove(at: pos - 1)
             primePasteboardWithQueueHead()
             showToast(t(.toastRemovedFromQueue))
         } else {
@@ -1446,18 +1761,23 @@ final class ClipboardStore: ObservableObject {
     func moveQueuedItem(at index: Int, by delta: Int) {
         let target = index + delta
         guard index >= 0, index < pasteQueueIDs.count,
-              target >= 0, target < pasteQueueIDs.count else { return }
-        let moved = pasteQueueIDs.remove(at: index)
-        pasteQueueIDs.insert(moved, at: target)
+              target >= 0, target < pasteQueueIDs.count,
+              target != index else { return }
+        var updated = pasteQueueIDs
+        let moved = updated.remove(at: index)
+        updated.insert(moved, at: target)
+        pasteQueueIDs = updated
         if index == 0 || target == 0 {
             primePasteboardWithQueueHead()
         }
     }
 
     func promoteQueuedItemToFront(_ itemID: UUID) {
-        guard let idx = pasteQueueIDs.firstIndex(of: itemID), idx > 0 else { return }
-        let id = pasteQueueIDs.remove(at: idx)
-        pasteQueueIDs.insert(id, at: 0)
+        guard let pos = pasteQueuePositionMap[itemID], pos > 1 else { return }
+        var updated = pasteQueueIDs
+        let id = updated.remove(at: pos - 1)
+        updated.insert(id, at: 0)
+        pasteQueueIDs = updated
         primePasteboardWithQueueHead()
     }
 
@@ -1466,6 +1786,8 @@ final class ClipboardStore: ObservableObject {
         pasteQueueIDs.removeFirst()
         if pasteQueueIDs.isEmpty {
             isQueueRecording = false
+            isQueuePaused = false
+            queueSessionCompleted = 0
             showToast(t(.toastQueueCleared))
         } else {
             primePasteboardWithQueueHead()
@@ -1496,10 +1818,10 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearPasteQueue() {
-        pasteQueueIDs.removeAll()
-        isQueueRecording = false
-        isQueuePaused = false
-        queueSessionCompleted = 0
+        if !pasteQueueIDs.isEmpty { pasteQueueIDs.removeAll() }
+        if isQueueRecording { isQueueRecording = false }
+        if isQueuePaused { isQueuePaused = false }
+        if queueSessionCompleted != 0 { queueSessionCompleted = 0 }
         showToast(t(.toastQueueCleared))
     }
 
@@ -1522,9 +1844,9 @@ final class ClipboardStore: ObservableObject {
         }
         guard !pieces.isEmpty else { return false }
         let merged = pieces.joined(separator: "\n")
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         PasteService.copyRawString(merged)
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
         showToast(tf(.toastQueueMergedCopied, items.count))
         return true
     }
@@ -1538,15 +1860,21 @@ final class ClipboardStore: ObservableObject {
             .replacingOccurrences(of: ":", with: "-")
             .replacingOccurrences(of: "\\", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let ext = strippingExtension, !ext.isEmpty {
-            let suffix = ".\(ext.lowercased())"
-            if cleaned.lowercased().hasSuffix(suffix) {
-                cleaned = String(cleaned.dropLast(suffix.count))
-            }
+        if let ext = strippingExtension, !ext.isEmpty,
+           let range = cleaned.range(of: ".\(ext)", options: [.caseInsensitive, .anchored, .backwards]) {
+            cleaned = String(cleaned[..<range.lowerBound])
         }
-        cleaned = String(cleaned.prefix(maxLength)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        cleaned = String(cleaned.prefix(maxLength)).trimmingCharacters(in: Self.filenameTrimCharacters)
         return cleaned.isEmpty ? "Klipra" : cleaned
     }
+
+    private static let codeFileExtensionMap: [String: String] = [
+        "json": "json", "swift": "swift", "python": "py", "typescript": "ts",
+        "javascript": "js", "html": "html", "css": "css", "sql": "sql",
+        "bash": "sh", "shell": "sh", "yaml": "yaml", "rust": "rs",
+        "go": "go", "markdown": "md", "xml": "xml", "kotlin": "kt",
+        "java": "java", "c++": "cpp", "c": "c", "ruby": "rb"
+    ]
 
     func exportSingleClipToFile(_ item: ClipItem) {
         if item.type == .image || item.type == .screenshot {
@@ -1562,14 +1890,7 @@ final class ClipboardStore: ObservableObject {
             contentType = .svg
         case .code:
             let lang = SyntaxHighlighter.detectLanguage(text).lowercased()
-            let extMap: [String: String] = [
-                "json": "json", "swift": "swift", "python": "py", "typescript": "ts",
-                "javascript": "js", "html": "html", "css": "css", "sql": "sql",
-                "bash": "sh", "shell": "sh", "yaml": "yaml", "rust": "rs",
-                "go": "go", "markdown": "md", "xml": "xml", "kotlin": "kt",
-                "java": "java", "c++": "cpp", "c": "c", "ruby": "rb"
-            ]
-            ext = extMap[lang] ?? "txt"
+            ext = Self.codeFileExtensionMap[lang] ?? "txt"
             contentType = ext == "json" ? .json : .plainText
         default:
             ext = "txt"
@@ -1595,13 +1916,14 @@ final class ClipboardStore: ObservableObject {
     func primePasteboardWithQueueHead() {
         guard monitorsEnabled, !isQueuePaused else { return }
         guard let headClip = queuedClips.first else { return }
-        monitor.suppressNextCapture(for: 0.9)
-        _ = PasteService.copyToPasteboard(
+        monitor.suppressNextCapture()
+        let wrote = PasteService.copyToPasteboard(
             item: headClip,
             storage: storage,
             asPlainText: settings.pasteAsPlainTextByDefault
         )
-        monitor.suppressNextCapture(for: 0.9)
+        monitor.suppressNextCapture()
+        queueHeadPasteboardChangeCount = wrote ? NSPasteboard.general.changeCount : nil
     }
 
     func retryQueueCommandVMonitor() {
@@ -1631,6 +1953,7 @@ final class ClipboardStore: ObservableObject {
                     self?.syncQueueCommandVMonitor()
                 }
             }
+            timer.tolerance = 0.25
             RunLoop.main.add(timer, forMode: .common)
             queueMonitorRetryTimer = timer
         }
@@ -1640,6 +1963,10 @@ final class ClipboardStore: ObservableObject {
         // Ignore ⌘V typed inside Klipra's own windows (e.g. search bar / snippet editor)
         guard !NSApp.isActive else { return }
         guard !pasteQueueIDs.isEmpty else { return }
+        // Only count this ⌘V as "pasted the queue head" if the clipboard still holds the head we loaded.
+        // Otherwise the user copied or pasted something else in between, and the queue must not skip items.
+        guard let headChangeCount = queueHeadPasteboardChangeCount,
+              NSPasteboard.general.changeCount == headChangeCount else { return }
         let now = Date()
         guard now >= suppressQueueAdvanceUntil else { return }
         guard now.timeIntervalSince(lastExternalQueuePasteAt) >= 0.16 else { return }
@@ -1692,11 +2019,17 @@ final class ClipboardStore: ObservableObject {
         // Drop any stale IDs no longer in clips
         while let nextID = pasteQueueIDs.first {
             pasteQueueIDs.removeFirst()
-            if let clip = clips.first(where: { $0.id == nextID }) {
+            if let clip = clip(withID: nextID) {
                 let outcome = pasteClip(clip, suppressFallbackToast: true)
+                if outcome == .failed {
+                    continue
+                }
+                queueSessionCompleted += 1
                 let remaining = pasteQueueIDs.count
                 if remaining == 0 {
                     isQueueRecording = false
+                    isQueuePaused = false
+                    queueSessionCompleted = 0
                 } else if outcome == .pastedDirectly {
                     // After synthetic ⌘V finishes reading #1, prime #2 so the user can press ⌘V directly next
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -1718,12 +2051,14 @@ final class ClipboardStore: ObservableObject {
                         showToast(t(.toastQueueCopiedCompleted))
                     }
                 case .failed:
-                    continue
+                    break
                 }
                 return true
             }
         }
         isQueueRecording = false
+        isQueuePaused = false
+        queueSessionCompleted = 0
         showToast(t(.toastQueueEmpty))
         return false
     }
@@ -1742,33 +2077,53 @@ final class ClipboardStore: ObservableObject {
         let classification = ContentClassifier.classifyText(text)
         clips[idx].type = classification.type
         clips[idx].colorHex = classification.normalizedColorHex
+        // Same hash recipe as `addTextClip`, so duplicate detection follows the edited content, not the old one.
+        clips[idx].contentHash = ContentClassifier.sha256Hex("\(classification.type.rawValue)::\(text)")
         persistClips()
     }
 
     func clearHistory(keepPinned: Bool = true) {
-        for item in clips {
-            if keepPinned && (item.isPinned || !item.collectionIDs.isEmpty) {
-                continue
+        let previousCount = clips.count
+        var hasRemovable = false
+        if previousCount > 0 {
+            for item in clips {
+                if keepPinned && (item.isPinned || !item.collectionIDs.isEmpty) {
+                    continue
+                }
+                hasRemovable = true
+                storage.deleteMedia(for: item)
             }
-            storage.deleteMedia(for: item)
+            if hasRemovable {
+                if keepPinned {
+                    clips.removeAll { !$0.isPinned && $0.collectionIDs.isEmpty }
+                } else {
+                    clips.removeAll()
+                }
+            }
         }
-        if keepPinned {
-            clips.removeAll { !$0.isPinned && $0.collectionIDs.isEmpty }
-        } else {
-            clips.removeAll()
+        if !keepPinned && !recentlyDeleted.isEmpty {
             for entry in recentlyDeleted {
                 storage.deleteMedia(for: entry.item)
             }
             recentlyDeleted.removeAll()
         }
-        let remainingIDs = Set(clips.map(\.id))
-        multiSelectedClipIDs.removeAll { !remainingIDs.contains($0) }
-        if let previewID = previewClipID, !remainingIDs.contains(previewID) {
-            previewClipID = nil
+        if clips.count != previousCount {
+            if clips.isEmpty {
+                if !multiSelectedClipIDs.isEmpty { multiSelectedClipIDs.removeAll() }
+                if previewClipID != nil { previewClipID = nil }
+            } else {
+                let remainingIDs = Set(clips.map(\.id))
+                if !multiSelectedClipIDSet.isSubset(of: remainingIDs) {
+                    multiSelectedClipIDs.removeAll { !remainingIDs.contains($0) }
+                }
+                if let previewID = previewClipID, !remainingIDs.contains(previewID) {
+                    previewClipID = nil
+                }
+            }
+            pruneStaleQueueIDs()
+            ensureValidSelection()
+            persistClips()
         }
-        pruneStaleQueueIDs()
-        ensureValidSelection()
-        persistClips()
         showToast(t(keepPinned ? .toastClearedUnpinned : .toastClearedAll))
     }
 
@@ -1785,14 +2140,25 @@ final class ClipboardStore: ObservableObject {
 
     func deleteCollection(_ collection: ClipCollection) {
         collections.removeAll { $0.id == collection.id }
-        for idx in clips.indices {
-            clips[idx].collectionIDs.removeAll { $0 == collection.id }
+        var updated = clips
+        var clipsChanged = false
+        for idx in updated.indices where updated[idx].collectionIDs.contains(collection.id) {
+            updated[idx].collectionIDs.removeAll { $0 == collection.id }
+            clipsChanged = true
+        }
+        if clipsChanged {
+            clips = updated
+        }
+        for idx in recentlyDeleted.indices {
+            recentlyDeleted[idx].item.collectionIDs.removeAll { $0 == collection.id }
         }
         if activeFilter == .collection(collection.id) {
             activeFilter = .all
         }
         storage.saveCollections(collections)
-        persistClips()
+        if clipsChanged {
+            persistClips()
+        }
     }
 
     func toggleCollection(_ collectionID: UUID, for itemID: UUID) {
@@ -1807,16 +2173,23 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - App Icon Lookup
 
+    private static let filenameTrimCharacters = CharacterSet(charactersIn: ". ")
+
     func sourceAppIcon(for bundleID: String?) -> NSImage? {
-        guard let bundleID else { return nil }
+        guard let bundleID, !bundleID.isEmpty else { return nil }
         if let cached = appIconCache[bundleID] {
             return cached
         }
+        guard !missingAppBundleIDs.contains(bundleID) else { return nil }
         if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+            let icon = MediaUtilities.cachedFileIcon(forPath: appURL.path)
             appIconCache[bundleID] = icon
             return icon
         }
+        if missingAppBundleIDs.count >= 256 {
+            missingAppBundleIDs.removeAll(keepingCapacity: true)
+        }
+        missingAppBundleIDs.insert(bundleID)
         return nil
     }
 
@@ -1834,12 +2207,49 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - Persistence & Insights
 
+    private func currentInsights() -> InsightsSnapshot {
+        if let cached = insightsCache, cached.clipsRevision == clipsRevision {
+            return cached
+        }
+        var totalCopies = 0
+        var ocrCount = 0
+        var appCounts: [String: (bundleID: String?, count: Int)] = [:]
+        for item in clips {
+            totalCopies += max(1, item.copyCount)
+            if item.ocrText?.isEmpty == false {
+                ocrCount += 1
+            }
+            if let app = item.sourceAppName, !app.isEmpty {
+                var current = appCounts[app] ?? (item.sourceAppBundleID, 0)
+                current.count += 1
+                if current.bundleID == nil { current.bundleID = item.sourceAppBundleID }
+                appCounts[app] = current
+            }
+        }
+        let topApps = appCounts
+            .map { (app: $0.key, bundleID: $0.value.bundleID, count: $0.value.count) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.app.localizedCaseInsensitiveCompare(rhs.app) == .orderedAscending
+            }
+            .prefix(5)
+            .map { $0 }
+        let snapshot = InsightsSnapshot(
+            clipsRevision: clipsRevision,
+            totalCopyInteractions: totalCopies,
+            ocrIndexedCount: ocrCount,
+            topSourceApps: topApps
+        )
+        insightsCache = snapshot
+        return snapshot
+    }
+
     var totalCopyInteractions: Int {
-        clips.reduce(0) { $0 + max(1, $1.copyCount) }
+        currentInsights().totalCopyInteractions
     }
 
     var ocrIndexedCount: Int {
-        clips.filter { ($0.ocrText?.isEmpty == false) }.count
+        currentInsights().ocrIndexedCount
     }
 
     struct DailyActivityPoint: Identifiable {
@@ -1851,6 +2261,9 @@ final class ClipboardStore: ObservableObject {
 
     private static let shortMonthDayFormatter: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = .autoupdatingCurrent
         f.dateFormat = "MM/dd"
         return f
     }()
@@ -1858,12 +2271,18 @@ final class ClipboardStore: ObservableObject {
     var last7DaysActivityBreakdown: [DailyActivityPoint] {
         let calendar = Calendar.current
         let todayStart = calendar.startOfDay(for: Date())
+        if let cached = dailyActivityCache,
+           cached.revision == clipsRevision,
+           cached.todayStart == todayStart {
+            return cached.points
+        }
+        let windowStart = calendar.date(byAdding: .day, value: -6, to: todayStart) ?? todayStart
         var buckets: [Date: Int] = [:]
-        for item in clips {
+        for item in clips where item.lastUsedAt >= windowStart {
             let day = calendar.startOfDay(for: item.lastUsedAt)
             buckets[day, default: 0] += 1
         }
-        return (0..<7).reversed().map { offset in
+        let points = (0..<7).reversed().map { offset in
             let date = calendar.date(byAdding: .day, value: -offset, to: todayStart) ?? todayStart
             let label = Self.shortMonthDayFormatter.string(from: date)
             return DailyActivityPoint(
@@ -1873,22 +2292,12 @@ final class ClipboardStore: ObservableObject {
                 isToday: offset == 0
             )
         }
+        dailyActivityCache = (clipsRevision, todayStart, points)
+        return points
     }
 
     var topSourceAppsBreakdown: [(app: String, bundleID: String?, count: Int)] {
-        var counts: [String: (bundleID: String?, count: Int)] = [:]
-        for item in clips {
-            guard let app = item.sourceAppName, !app.isEmpty else { continue }
-            var current = counts[app] ?? (item.sourceAppBundleID, 0)
-            current.count += 1
-            if current.bundleID == nil { current.bundleID = item.sourceAppBundleID }
-            counts[app] = current
-        }
-        return counts
-            .map { (app: $0.key, bundleID: $0.value.bundleID, count: $0.value.count) }
-            .sorted { $0.count > $1.count }
-            .prefix(5)
-            .map { $0 }
+        currentInsights().topSourceApps
     }
 
     func persistClips() {
@@ -1906,11 +2315,34 @@ final class ClipboardStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
+    /// Debounced like `persistClips()`: dragging a slider or typing in a settings field fires `didSet`
+    /// many times, but only the latest value is written, on the storage I/O queue.
+    private func persistSettings() {
+        if !monitorsEnabled {
+            // Synchronous write for deterministic unit tests
+            storage.saveSettings(settings)
+            return
+        }
+        pendingSettingsPersistWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingSettingsPersistWorkItem = nil
+            self.storage.saveSettingsAsync(self.settings)
+        }
+        pendingSettingsPersistWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
     func flushPendingPersistence() {
         pendingPersistWorkItem?.cancel()
         pendingPersistWorkItem = nil
+        // `saveClips` is a blocking write on the serial ioQueue, so it also drains any async settings write already queued.
         storage.saveClips(clips)
-        storage.waitForPendingWrites()
+        if pendingSettingsPersistWorkItem != nil {
+            pendingSettingsPersistWorkItem?.cancel()
+            pendingSettingsPersistWorkItem = nil
+            storage.saveSettings(settings)
+        }
     }
 
     func seedStarterDemoClips() {

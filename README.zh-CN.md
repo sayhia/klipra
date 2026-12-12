@@ -110,7 +110,7 @@ xattr -cr /Applications/Klipra.app && open /Applications/Klipra.app
 环境要求：**macOS 14+** 与 **Xcode 16+ / Swift 6**。
 
 ```bash
-# 运行全部 63 项单元与性能测试
+# 运行全部 71 项单元与性能测试
 swift test
 
 # 本地编译并启动 Klipra.app

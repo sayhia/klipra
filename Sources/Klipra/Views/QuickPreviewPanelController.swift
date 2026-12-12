@@ -32,7 +32,16 @@ final class QuickPreviewPanelController: NSObject {
             Task { @MainActor [weak self] in
                 guard let self, let panel = self.panel, panel.isVisible else { return }
                 let target = self.computeTargetFrame()
-                panel.setFrame(target, display: true, animate: true)
+                guard !NSEqualRects(panel.frame, target) else { return }
+                if KlipraMotion.systemReduceMotion {
+                    panel.setFrame(target, display: true, animate: false)
+                } else {
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.20
+                        ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                        panel.animator().setFrame(target, display: true)
+                    }
+                }
             }
         }
 
@@ -67,22 +76,43 @@ final class QuickPreviewPanelController: NSObject {
         let panel = ensurePanel()
         let finalFrame = computeTargetFrame()
 
+        let reduceMotion = KlipraMotion.systemReduceMotion
         if !panel.isVisible {
             var startFrame = finalFrame
-            startFrame.origin.y -= 12
+            if !reduceMotion {
+                startFrame.origin.y -= 12
+            }
             panel.setFrame(startFrame, display: true)
             panel.alphaValue = 0.01
             panel.orderFrontRegardless()
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.20
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-                panel.animator().setFrame(finalFrame, display: true)
+                ctx.duration = reduceMotion ? 0.10 : 0.20
+                ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                if !reduceMotion {
+                    panel.animator().setFrame(finalFrame, display: true)
+                }
                 panel.animator().alphaValue = 1.0
             }
         } else {
-            panel.alphaValue = 1.0
+            let activeScreen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
+            let switchedScreen = activeScreen != nil && panel.screen != activeScreen
+            let wasDismissing = panel.alphaValue < 0.99
+            if switchedScreen || wasDismissing {
+                let needsMove = switchedScreen || !NSEqualRects(panel.frame, finalFrame)
+                if needsMove && reduceMotion {
+                    panel.setFrame(finalFrame, display: true)
+                }
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = reduceMotion ? 0.10 : 0.18
+                    ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                    if needsMove && !reduceMotion {
+                        panel.animator().setFrame(finalFrame, display: true)
+                    }
+                    panel.animator().alphaValue = 1.0
+                }
+            }
             panel.makeKeyAndOrderFront(nil)
         }
         installKeyMonitor()
@@ -93,13 +123,18 @@ final class QuickPreviewPanelController: NSObject {
         let expectedToken = visibilityToken
         removeKeyMonitor()
         guard let panel, panel.isVisible else { return }
+        let reduceMotion = KlipraMotion.systemReduceMotion
         var endFrame = panel.frame
-        endFrame.origin.y -= 8
+        if !reduceMotion {
+            endFrame.origin.y -= 8
+        }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.13
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            ctx.duration = reduceMotion ? 0.09 : 0.13
+            ctx.timingFunction = KlipraMotion.panelDismissTimingFunction()
             panel.animator().alphaValue = 0.0
-            panel.animator().setFrame(endFrame, display: true)
+            if !reduceMotion {
+                panel.animator().setFrame(endFrame, display: true)
+            }
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.visibilityToken == expectedToken, self.store.previewClipID == nil else { return }
@@ -196,6 +231,54 @@ final class QuickPreviewPanelController: NSObject {
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
         let isEditingText = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let shortcuts = store.settings.shortcuts
+
+        if shortcuts.quickPreview.matches(event), (!isEditingText || shortcuts.quickPreview.carbonModifiers != 0) {
+            store.previewClipID = nil
+            return nil
+        }
+        let actionAnim = KlipraMotion.snappy(reduceMotion: KlipraMotion.systemReduceMotion)
+        if shortcuts.pinClip.matches(event), (!isEditingText || shortcuts.pinClip.carbonModifiers != 0), let item = store.previewClip {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(actionAnim) {
+                store.togglePin(item)
+            }
+            return nil
+        }
+        if shortcuts.enqueueClip.matches(event), (!isEditingText || shortcuts.enqueueClip.carbonModifiers != 0), let item = store.previewClip {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(actionAnim) {
+                store.toggleInPasteQueue(item)
+            }
+            return nil
+        }
+        if shortcuts.copyPlainText.matches(event), !isEditingText, let item = store.previewClip {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            store.copyClipWithoutClosing(item, asPlainText: true)
+            return nil
+        }
+        if shortcuts.deleteClip.matches(event), !isEditingText, let item = store.previewClip {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            withAnimation(actionAnim) {
+                store.deleteClip(item)
+                store.ensureValidSelection()
+                store.previewClipID = store.selectedClipID
+            }
+            return nil
+        }
+        if shortcuts.undoDelete.matches(event), !isEditingText, store.canUndoDelete {
+            var restored = false
+            withAnimation(actionAnim) {
+                restored = store.undoLastDelete()
+                if restored {
+                    store.previewClipID = store.selectedClipID
+                }
+            }
+            if restored {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                return nil
+            }
+        }
 
         switch event.keyCode {
         case 53: // Escape -> Close preview
@@ -208,16 +291,14 @@ final class QuickPreviewPanelController: NSObject {
                 return nil
             }
 
-        case 49: // Spacebar -> Toggle preview closed (unless typing title/text)
-            if !isEditingText {
-                store.previewClipID = nil
-                return nil
-            }
-
-        case 123: // Left arrow -> Quick Look previous clip
+        case 123: // Left arrow (Cmd+Left jumps to first)
             if !isEditingText {
                 let prev = store.selectedClipID
-                store.moveSelection(by: -1)
+                if modifiers == .command {
+                    store.jumpToEdge(first: true)
+                } else {
+                    store.moveSelection(by: -1)
+                }
                 if store.selectedClipID != prev {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.previewClipID = store.selectedClipID
@@ -225,10 +306,14 @@ final class QuickPreviewPanelController: NSObject {
                 return nil
             }
 
-        case 124: // Right arrow -> Quick Look next clip
+        case 124: // Right arrow (Cmd+Right jumps to last)
             if !isEditingText {
                 let prev = store.selectedClipID
-                store.moveSelection(by: 1)
+                if modifiers == .command {
+                    store.jumpToEdge(first: false)
+                } else {
+                    store.moveSelection(by: 1)
+                }
                 if store.selectedClipID != prev {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.previewClipID = store.selectedClipID
@@ -266,17 +351,11 @@ final class QuickPreviewPanelController: NSObject {
                 return nil
             }
 
-        case 8: // Cmd+C -> Copy previewed clip; Cmd+Shift+C -> Copy Plain Text / OCR
-            if !isEditingText, let item = store.previewClip {
-                if modifiers == .command {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    store.copyClipWithoutClosing(item, asPlainText: false)
-                    return nil
-                } else if modifiers == [.command, .shift] {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    store.copyClipWithoutClosing(item, asPlainText: true)
-                    return nil
-                }
+        case 8: // Cmd+C -> Copy previewed clip (copyPlainText handled dynamically above)
+            if !isEditingText, modifiers == .command, let item = store.previewClip {
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                store.copyClipWithoutClosing(item, asPlainText: false)
+                return nil
             }
 
         case 1: // Cmd+S -> Save / Export previewed clip to disk
@@ -293,49 +372,34 @@ final class QuickPreviewPanelController: NSObject {
         case 2: // Cmd+D -> Duplicate previewed clip & switch preview to the new copy
             if modifiers == .command && !isEditingText, let item = store.previewClip {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.duplicateClip(item)
-                store.previewClipID = store.selectedClipID
+                withAnimation(KlipraMotion.snappy(reduceMotion: KlipraMotion.systemReduceMotion)) {
+                    store.duplicateClip(item)
+                    store.previewClipID = store.selectedClipID
+                }
                 return nil
             }
 
-        case 14: // Cmd+E -> Toggle previewed clip in Paste Queue
-            if modifiers == .command && !isEditingText, let item = store.previewClip {
+        case 24, 69: // Cmd+= / Cmd++ / Numpad + -> Zoom In (images/screenshots only)
+            if (modifiers == .command || modifiers == [.command, .shift]) && !isEditingText,
+               let type = store.previewClip?.type, type == .image || type == .screenshot {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.toggleInPasteQueue(item)
-                return nil
-            }
-
-        case 24: // Cmd+= / Cmd++ -> Zoom In
-            if modifiers == .command && !isEditingText {
                 store.previewZoomEvent = (UUID(), 0.25)
                 return nil
             }
 
-        case 27: // Cmd+- -> Zoom Out
-            if modifiers == .command && !isEditingText {
+        case 27, 78: // Cmd+- / Numpad - -> Zoom Out (images/screenshots only)
+            if modifiers == .command && !isEditingText,
+               let type = store.previewClip?.type, type == .image || type == .screenshot {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 store.previewZoomEvent = (UUID(), -0.25)
                 return nil
             }
 
-        case 29: // Cmd+0 -> Reset Zoom
-            if modifiers == .command && !isEditingText {
-                store.previewZoomEvent = (UUID(), 0)
-                return nil
-            }
-
-        case 35: // Cmd+P -> Pin/Unpin
-            if modifiers == .command, let item = store.previewClip {
+        case 29, 82: // Cmd+0 / Numpad 0 -> Reset Zoom (images/screenshots only)
+            if modifiers == .command && !isEditingText,
+               let type = store.previewClip?.type, type == .image || type == .screenshot {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.togglePin(item)
-                return nil
-            }
-
-        case 51: // Cmd+Backspace -> Delete previewed clip and advance to next
-            if modifiers == .command && !isEditingText, let item = store.previewClip {
-                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                store.deleteClip(item)
-                store.ensureValidSelection()
-                store.previewClipID = store.selectedClipID
+                store.previewZoomEvent = (UUID(), 0)
                 return nil
             }
 
@@ -349,6 +413,7 @@ final class QuickPreviewPanelController: NSObject {
 
 private struct QuickPreviewHostView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -357,10 +422,12 @@ private struct QuickPreviewHostView: View {
                     store.previewClipID = nil
                 }
                 .id(item.id)
+                .transition(.opacity)
             } else {
                 Color.clear
             }
         }
+        .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: store.previewClipID)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

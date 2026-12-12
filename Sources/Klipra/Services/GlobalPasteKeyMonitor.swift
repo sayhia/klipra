@@ -5,20 +5,34 @@ import Foundation
 
 /// Listens for global ⌘V / ⇧⌘V keypresses via a passive CGEventTap so FIFO Paste Queue
 /// advances automatically whenever the user presses normal ⌘V in any application.
+///
+/// The tap is serviced on its own thread. A `.defaultTap` sits in the system's event path: every keystroke in
+/// every app waits for the callback to return. On the main run loop that meant typing anywhere stalled whenever
+/// Klipra's main thread was busy (image encoding, SwiftUI layout), and a long stall made macOS disable the tap.
+/// The callback only reads event fields and hops to the main queue, so it is safe off the main thread.
 final class GlobalPasteKeyMonitor {
     static let syntheticEventMagic: Int64 = 0x4B4C5052 // "KLPR"
 
+    /// Guards `eventTap`, which the tap thread reads to re-enable a timed-out tap.
+    private let lock = NSLock()
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var tapRunLoop: CFRunLoop?
     var onCommandVDetected: (() -> Void)?
 
     var isRunning: Bool {
-        eventTap != nil
+        currentTap() != nil
+    }
+
+    private func currentTap() -> CFMachPort? {
+        lock.lock()
+        defer { lock.unlock() }
+        return eventTap
     }
 
     @discardableResult
     func start() -> Bool {
-        if let tap = eventTap {
+        if let tap = currentTap() {
             CGEvent.tapEnable(tap: tap, enable: true)
             return true
         }
@@ -44,25 +58,52 @@ final class GlobalPasteKeyMonitor {
             userInfo: userInfo
         )
 
-        guard let tap else { return false }
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
+        guard let tap, let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { return false }
 
-        self.eventTap = tap
-        self.runLoopSource = source
+        lock.lock()
+        eventTap = tap
+        lock.unlock()
+        runLoopSource = source
+
+        var threadRunLoop: CFRunLoop?
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            let runLoop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(runLoop, source, .commonModes)
+            threadRunLoop = runLoop
+            ready.signal()
+            // Returns once `stop()` removes the source and stops this run loop.
+            CFRunLoopRun()
+        }
+        thread.name = "com.local.klipra.paste-key-tap"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        tapRunLoop = threadRunLoop
+
+        CGEvent.tapEnable(tap: tap, enable: true)
         return true
     }
 
     func stop() {
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            runLoopSource = nil
-        }
-        if let tap = eventTap {
+        lock.lock()
+        let tap = eventTap
+        eventTap = nil
+        lock.unlock()
+
+        if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
+        }
+        if let runLoop = tapRunLoop {
+            if let source = runLoopSource {
+                CFRunLoopRemoveSource(runLoop, source, .commonModes)
+            }
+            CFRunLoopStop(runLoop)
+            tapRunLoop = nil
+        }
+        runLoopSource = nil
+        if let tap {
             CFMachPortInvalidate(tap)
-            eventTap = nil
         }
     }
 
@@ -78,7 +119,7 @@ final class GlobalPasteKeyMonitor {
 
         // Re-enable automatically if macOS disables the tap due to momentary system load
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = monitor.eventTap {
+            if let tap = monitor.currentTap() {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             return Unmanaged.passUnretained(event)
@@ -110,7 +151,8 @@ final class GlobalPasteKeyMonitor {
             return Unmanaged.passUnretained(event)
         }
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak monitor] in
+            guard let monitor, monitor.isRunning else { return }
             monitor.onCommandVDetected?()
         }
 

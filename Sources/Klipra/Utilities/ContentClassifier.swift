@@ -7,6 +7,17 @@ struct ContentClassificationResult: Equatable {
 }
 
 enum ContentClassifier {
+    /// `#123` / `#1024` are far more often issue or PR numbers than colors. Short all-digit hex is treated as a
+    /// color only when every digit is the same (`#000`, `#333`, `#0000`), the forms people actually write.
+    /// Six- and eight-digit values (`#123456`) and anything with a letter A–F stay colors.
+    /// Color tools still parse any value via `ParsedColor.parse`; this only affects how a copied clip is typed.
+    static func isLikelyNumberReference(_ text: String) -> Bool {
+        guard text.hasPrefix("#") else { return false }
+        let body = text.dropFirst()
+        guard body.count == 3 || body.count == 4, body.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        return Set(body).count > 1
+    }
+
     static func classifyText(_ rawText: String) -> ContentClassificationResult {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -19,7 +30,7 @@ enum ContentClassifier {
         }
 
         // 2. Color literal (#HEX, rgb(), hsl())
-        if let parsedColor = ParsedColor.parse(trimmed) {
+        if !isLikelyNumberReference(trimmed), let parsedColor = ParsedColor.parse(trimmed) {
             return ContentClassificationResult(type: .color, normalizedColorHex: parsedColor.hexString)
         }
 
@@ -52,7 +63,7 @@ enum ContentClassifier {
     }
 
     private static func isSingleURL(_ text: String) -> Bool {
-        guard !text.contains("\n"), !text.contains(" ") else { return false }
+        guard !text.contains(where: \.isWhitespace) else { return false }
         guard let url = URL(string: text),
               let scheme = url.scheme?.lowercased(),
               ["http", "https", "ftp", "mailto", "ssh"].contains(scheme) else {
@@ -63,52 +74,100 @@ enum ContentClassifier {
         return host.contains(".") || host == "localhost" || host.contains(":")
     }
 
+    private static let strongCodePrefixes: [String] = [
+        "import ", "from ", "func ", "struct ", "class ", "enum ", "protocol ",
+        "const ", "let ", "var ", "function ", "export ", "async ", "def ",
+        "package ", "public ", "private ", "internal ", "interface ", "type ", "fn ", "use ",
+        "#include", "#!/", "curl ", "git ", "docker ", "kubectl ", "terraform ", "brew ",
+        "npm ", "pnpm ", "yarn ", "bun ", "node ", "python ", "python3 ", "swift ", "cargo ", "ssh ",
+        "FROM ", "query ", "mutation "
+    ]
+    private static let sqlCodePrefixes: [String] = [
+        "SELECT ", "INSERT ", "UPDATE ", "DELETE ", "CREATE TABLE", "ALTER TABLE", "WITH "
+    ]
+    private static let codeSymbols: [String] = [
+        "{", "}", "=>", "->", "==", "!=", "&&", "||", ");", "():", "</", "/>"
+    ]
+    private static let codeKeywords: [String] = [
+        "return ", "guard ", "switch ", "case ", "await ", "try ", "catch ", "elif ", "console.log", "print("
+    ]
+
     private static func looksLikeCode(_ text: String) -> Bool {
         var score = 0
-        let lines = text.components(separatedBy: .newlines)
+        let sample: Substring = text.utf8.count > 8192 ? text.prefix(8192) : text[...]
+
+        var firstLine: Substring = ""
+        var lineCount = 0
+        var indentedLines = 0
+        var lineStart = sample.startIndex
+        let sampleEnd = sample.endIndex
+        let maxScannedLines = 80
+
+        while lineStart <= sampleEnd && lineCount < maxScannedLines {
+            var lineEnd = lineStart
+            while lineEnd < sampleEnd {
+                let ch = sample[lineEnd]
+                // `isNewline` also matches "\r\n", which Swift treats as a single Character.
+                if ch.isNewline {
+                    break
+                }
+                lineEnd = sample.index(after: lineEnd)
+            }
+            let line = sample[lineStart..<lineEnd]
+            if lineCount == 0 {
+                firstLine = line
+            }
+            if indentedLines < 2 && (line.hasPrefix("  ") || line.hasPrefix("\t")) {
+                indentedLines += 1
+            }
+            lineCount += 1
+            if lineEnd == sampleEnd {
+                break
+            }
+            let next = sample.index(after: lineEnd)
+            if sample[lineEnd] == "\r" && next < sampleEnd && sample[next] == "\n" {
+                lineStart = sample.index(after: next)
+            } else {
+                lineStart = next
+            }
+        }
 
         // Strong single-line code signals
-        let strongPrefixes = [
-            "import ", "from ", "func ", "struct ", "class ", "enum ", "protocol ",
-            "const ", "let ", "var ", "function ", "export ", "async ", "def ",
-            "package ", "public ", "private ", "internal ", "interface ", "type ", "fn ", "use ",
-            "#include", "#!/", "curl ", "git ", "docker ", "kubectl ", "terraform ", "brew ",
-            "npm ", "pnpm ", "yarn ", "bun ", "node ", "python ", "python3 ", "swift ", "cargo ", "ssh ",
-            "FROM ", "query ", "mutation "
-        ]
-        let sqlPrefixes = ["SELECT ", "INSERT ", "UPDATE ", "DELETE ", "CREATE TABLE", "ALTER TABLE", "WITH "]
-        if let first = lines.first?.trimmingCharacters(in: .whitespaces) {
-            if strongPrefixes.contains(where: { first.hasPrefix($0) }) {
-                score += 3
-            } else {
-                let upperFirst = first.uppercased()
-                if sqlPrefixes.contains(where: { upperFirst.hasPrefix($0) }) {
-                    score += 3
-                }
+        var trimmedFirstStart = firstLine.startIndex
+        while trimmedFirstStart < firstLine.endIndex && firstLine[trimmedFirstStart].isWhitespace {
+            trimmedFirstStart = firstLine.index(after: trimmedFirstStart)
+        }
+        let trimmedFirst = firstLine[trimmedFirstStart...]
+        if !trimmedFirst.isEmpty {
+            if strongCodePrefixes.contains(where: { trimmedFirst.hasPrefix($0) }) {
+                return true
+            }
+            let upperPrefix = trimmedFirst.prefix(16).uppercased()
+            if sqlCodePrefixes.contains(where: { upperPrefix.hasPrefix($0) }) {
+                return true
             }
         }
 
         // JSON object/array check
         if (text.hasPrefix("{") && text.hasSuffix("}")) || (text.hasPrefix("[") && text.hasSuffix("]")) {
-            if text.contains("\":") || text.contains(": ") {
-                score += 3
+            if sample.contains("\":") || sample.contains(": ") {
+                return true
             }
         }
 
         // Multi-line structural signals
-        if lines.count >= 2 {
-            let symbols = ["{", "}", "=>", "->", "==", "!=", "&&", "||", ");", "():", "</", "/>"]
-            for sym in symbols where text.contains(sym) {
+        if lineCount >= 2 {
+            for sym in codeSymbols where sample.contains(sym) {
                 score += 1
+                if score >= 3 { return true }
             }
 
-            let indentedLines = lines.filter { $0.hasPrefix("  ") || $0.hasPrefix("\t") }.count
             if indentedLines >= 2 {
                 score += 2
+                if score >= 3 { return true }
             }
 
-            let codeKeywords = ["return ", "guard ", "switch ", "case ", "await ", "try ", "catch ", "elif ", "console.log", "print("]
-            if codeKeywords.contains(where: { text.contains($0) }) {
+            if codeKeywords.contains(where: { sample.contains($0) }) {
                 score += 2
             }
         }

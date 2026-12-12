@@ -10,47 +10,30 @@ enum SnippetTemplateEngine {
         "{{tomorrow}}", "{{yesterday}}", "{{timestamp}}"
     ]
 
-    private static let dateFormatter: DateFormatter = {
+    private static func makeFixedFormatter(_ format: String) -> DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = format
         return f
-    }()
+    }
 
-    private static let compactDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyyMMdd"
-        return f
-    }()
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
-        return f
-    }()
+    private static let dateFormatter = makeFixedFormatter("yyyy-MM-dd")
+    private static let compactDateFormatter = makeFixedFormatter("yyyyMMdd")
+    private static let timeFormatter = makeFixedFormatter("HH:mm:ss")
 
     private static let weekdayFormatter: DateFormatter = {
         let f = DateFormatter()
+        f.locale = .autoupdatingCurrent
+        f.timeZone = .autoupdatingCurrent
         f.dateFormat = "EEEE"
         return f
     }()
 
-    private static let yearFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy"
-        return f
-    }()
-
-    private static let monthFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MM"
-        return f
-    }()
-
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "dd"
-        return f
-    }()
+    private static let yearFormatter = makeFixedFormatter("yyyy")
+    private static let monthFormatter = makeFixedFormatter("MM")
+    private static let dayFormatter = makeFixedFormatter("dd")
 
     private static let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -59,42 +42,49 @@ enum SnippetTemplateEngine {
     }()
 
     static func containsTemplate(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return supportedTokens.contains(where: { lower.contains($0) })
+        guard text.contains("{{"), text.contains("}}") else { return false }
+        return supportedTokens.contains(where: { text.range(of: $0, options: .caseInsensitive) != nil })
     }
 
     static func expand(_ text: String, now: Date = Date(), uuidProvider: () -> String = { UUID().uuidString }) -> String {
-        guard containsTemplate(text) else { return text }
+        guard text.contains("{{"), text.contains("}}") else { return text }
 
-        let dateStr = dateFormatter.string(from: now)
-        let compactDateStr = compactDateFormatter.string(from: now)
-        let timeStr = timeFormatter.string(from: now)
-        let dateTimeStr = "\(dateStr) \(timeStr)"
-        let isoStr = isoFormatter.string(from: now)
-        let weekdayStr = weekdayFormatter.string(from: now)
-        let yearStr = yearFormatter.string(from: now)
-        let monthStr = monthFormatter.string(from: now)
-        let dayStr = dayFormatter.string(from: now)
-        let cal = Calendar.current
-        let tomorrowDate = cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86_400)
-        let yesterdayDate = cal.date(byAdding: .day, value: -1, to: now) ?? now.addingTimeInterval(-86_400)
-        let tomorrowStr = dateFormatter.string(from: tomorrowDate)
-        let yesterdayStr = dateFormatter.string(from: yesterdayDate)
-        let timestampStr = "\(Int(now.timeIntervalSince1970))"
+        var cachedDateStr: String?
+        let resolveDate: () -> String = {
+            if let cachedDateStr { return cachedDateStr }
+            let formatted = dateFormatter.string(from: now)
+            cachedDateStr = formatted
+            return formatted
+        }
+        var cachedTimeStr: String?
+        let resolveTime: () -> String = {
+            if let cachedTimeStr { return cachedTimeStr }
+            let formatted = timeFormatter.string(from: now)
+            cachedTimeStr = formatted
+            return formatted
+        }
 
         var output = text
-        output = replaceCaseInsensitive(output, token: "{{date_compact}}", with: compactDateStr)
-        output = replaceCaseInsensitive(output, token: "{{date}}", with: dateStr)
-        output = replaceCaseInsensitive(output, token: "{{time}}", with: timeStr)
-        output = replaceCaseInsensitive(output, token: "{{datetime}}", with: dateTimeStr)
-        output = replaceCaseInsensitive(output, token: "{{iso}}", with: isoStr)
-        output = replaceCaseInsensitive(output, token: "{{weekday}}", with: weekdayStr)
-        output = replaceCaseInsensitive(output, token: "{{year}}", with: yearStr)
-        output = replaceCaseInsensitive(output, token: "{{month}}", with: monthStr)
-        output = replaceCaseInsensitive(output, token: "{{day}}", with: dayStr)
-        output = replaceCaseInsensitive(output, token: "{{tomorrow}}", with: tomorrowStr)
-        output = replaceCaseInsensitive(output, token: "{{yesterday}}", with: yesterdayStr)
-        output = replaceCaseInsensitive(output, token: "{{timestamp}}", with: timestampStr)
+        output = replaceCaseInsensitive(output, token: "{{date_compact}}", with: compactDateFormatter.string(from: now))
+        output = replaceCaseInsensitive(output, token: "{{date}}", with: resolveDate())
+        output = replaceCaseInsensitive(output, token: "{{time}}", with: resolveTime())
+        output = replaceCaseInsensitive(output, token: "{{datetime}}", with: "\(resolveDate()) \(resolveTime())")
+        output = replaceCaseInsensitive(output, token: "{{iso}}", with: isoFormatter.string(from: now))
+        output = replaceCaseInsensitive(output, token: "{{weekday}}", with: weekdayFormatter.string(from: now))
+        output = replaceCaseInsensitive(output, token: "{{year}}", with: yearFormatter.string(from: now))
+        output = replaceCaseInsensitive(output, token: "{{month}}", with: monthFormatter.string(from: now))
+        output = replaceCaseInsensitive(output, token: "{{day}}", with: dayFormatter.string(from: now))
+        output = replaceCaseInsensitive(output, token: "{{tomorrow}}", with: {
+            let tomorrowDate = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86_400)
+            return dateFormatter.string(from: tomorrowDate)
+        }())
+        output = replaceCaseInsensitive(output, token: "{{yesterday}}", with: {
+            let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now.addingTimeInterval(-86_400)
+            return dateFormatter.string(from: yesterdayDate)
+        }())
+        output = replaceCaseInsensitive(output, token: "{{timestamp}}", with: "\(Int(now.timeIntervalSince1970))")
+
+        guard output.contains("{{"), output.contains("}}") else { return output }
 
         // Generate a fresh UUID for each {{uuid}} / {{uuid_lower}} / {{short_uuid}} occurrence
         while let range = output.range(of: "{{uuid_lower}}", options: .caseInsensitive) {
@@ -110,7 +100,14 @@ enum SnippetTemplateEngine {
         return output
     }
 
-    private static func replaceCaseInsensitive(_ source: String, token: String, with replacement: String) -> String {
-        source.replacingOccurrences(of: token, with: replacement, options: .caseInsensitive)
+    private static func replaceCaseInsensitive(
+        _ source: String,
+        token: String,
+        with replacement: @autoclosure () -> String
+    ) -> String {
+        guard source.contains("{{"), source.range(of: token, options: .caseInsensitive) != nil else {
+            return source
+        }
+        return source.replacingOccurrences(of: token, with: replacement(), options: .caseInsensitive)
     }
 }

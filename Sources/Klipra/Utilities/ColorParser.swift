@@ -29,33 +29,18 @@ struct ParsedColor: Equatable {
     }
 
     var hslString: String {
-        let maxC = max(red, green, blue)
-        let minC = min(red, green, blue)
-        let delta = maxC - minC
-        let l = (maxC + minC) / 2.0
-        var h: Double = 0
-        var s: Double = 0
-
-        if delta > 0.0001 {
-            s = delta / (1.0 - abs(2.0 * l - 1.0))
-            if maxC == red {
-                h = 60.0 * (((green - blue) / delta).truncatingRemainder(dividingBy: 6.0))
-            } else if maxC == green {
-                h = 60.0 * (((blue - red) / delta) + 2.0)
-            } else {
-                h = 60.0 * (((red - green) / delta) + 4.0)
-            }
-            if h < 0 { h += 360.0 }
-        }
-
-        let hi = Int(round(h))
+        let (h, s, l) = hslComponents
+        let hi = Int(round(h)) % 360
         let si = Int(round(s * 100))
         let li = Int(round(l * 100))
         return "hsl(\(hi)°, \(si)%, \(li)%)"
     }
 
     var swiftUIString: String {
-        String(format: "Color(red: %.3f, green: %.3f, blue: %.3f)", red, green, blue)
+        if alpha < 0.999 {
+            return String(format: "Color(red: %.3f, green: %.3f, blue: %.3f, opacity: %.2f)", red, green, blue, alpha)
+        }
+        return String(format: "Color(red: %.3f, green: %.3f, blue: %.3f)", red, green, blue)
     }
 
     var cssVariableString: String {
@@ -262,13 +247,44 @@ struct ParsedColor: Equatable {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
     }
 
+    private final class ParseCacheBox: NSObject {
+        let value: ParsedColor?
+        init(_ value: ParsedColor?) { self.value = value }
+    }
+
+    private static let parseCache: NSCache<NSString, ParseCacheBox> = {
+        let cache = NSCache<NSString, ParseCacheBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
     static func parse(_ raw: String) -> ParsedColor? {
+        guard !raw.isEmpty, raw.utf8.count <= 64 else { return nil }
+        let key = raw as NSString
+        if let cached = parseCache.object(forKey: key) {
+            return cached.value
+        }
+        let parsed = parseUncached(raw)
+        parseCache.setObject(ParseCacheBox(parsed), forKey: key)
+        return parsed
+    }
+
+    /// CSS alpha token: `0.5` or `50%`. Returns nil for anything else (so `rgba(255,0,0,abc)` is rejected
+    /// instead of silently becoming opaque).
+    private static func parseCSSAlpha(_ token: String) -> Double? {
+        if token.hasSuffix("%") {
+            return Double(token.dropLast()).map { $0 / 100.0 }
+        }
+        return Double(token)
+    }
+
+    private static func parseUncached(_ raw: String) -> ParsedColor? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 48 else { return nil }
 
         // 1. Hex format: #RGB, #RGBA, #RRGGBB, #RRGGBBAA, or 0xRRGGBB / 0xAARRGGBB
-        if trimmed.hasPrefix("#") || trimmed.lowercased().hasPrefix("0x") {
-            let is0x = trimmed.lowercased().hasPrefix("0x")
+        let is0x = trimmed.range(of: "0x", options: [.caseInsensitive, .anchored]) != nil
+        if trimmed.hasPrefix("#") || is0x {
             let hex = String(trimmed.dropFirst(is0x ? 2 : 1))
             guard hex.allSatisfy({ $0.isHexDigit }) else { return nil }
             switch hex.count {
@@ -328,8 +344,8 @@ struct ParsedColor: Equatable {
                   let g = Double(parts[1]),
                   let b = Double(parts[2]),
                   r >= 0, r <= 255, g >= 0, g <= 255, b >= 0, b <= 255 else { return nil }
-            let a = parts.count == 4 ? (Double(parts[3]) ?? 1.0) : 1.0
-            guard a >= 0, a <= 1 else { return nil }
+            guard let a = parts.count == 4 ? parseCSSAlpha(parts[3]) : 1.0,
+                  a >= 0, a <= 1 else { return nil }
             return ParsedColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: a)
         }
 
@@ -342,18 +358,19 @@ struct ParsedColor: Equatable {
             let parts = inner
                 .replacingOccurrences(of: "deg", with: "")
                 .replacingOccurrences(of: "°", with: "")
-                .replacingOccurrences(of: "%", with: "")
                 .replacingOccurrences(of: "/", with: ",")
                 .split(whereSeparator: { $0 == "," || $0 == " " })
                 .map { String($0).trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
+            // `%` is stripped from saturation/lightness only; alpha keeps it so "50%" means 0.5.
+            let stripPercent: (String) -> String = { $0.hasSuffix("%") ? String($0.dropLast()) : $0 }
             guard parts.count == 3 || parts.count == 4,
                   let hRaw = Double(parts[0]),
-                  let sRaw = Double(parts[1]),
-                  let lRaw = Double(parts[2]),
+                  let sRaw = Double(stripPercent(parts[1])),
+                  let lRaw = Double(stripPercent(parts[2])),
                   sRaw >= 0, sRaw <= 100, lRaw >= 0, lRaw <= 100 else { return nil }
-            let a = parts.count == 4 ? (Double(parts[3]) ?? 1.0) : 1.0
-            guard a >= 0, a <= 1 else { return nil }
+            guard let a = parts.count == 4 ? parseCSSAlpha(parts[3]) : 1.0,
+                  a >= 0, a <= 1 else { return nil }
 
             let h = ((hRaw.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
             let s = sRaw / 100.0
