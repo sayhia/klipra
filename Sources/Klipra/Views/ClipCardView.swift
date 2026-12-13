@@ -124,6 +124,7 @@ struct ClipCardView: View {
         .animation(reduceMotion ? nil : KlipraMotion.micro, value: isMultiSelected)
         .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: showPasteFlash)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onAppear { MouseDownModifierRecorder.installIfNeeded() }
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
@@ -148,7 +149,9 @@ struct ClipCardView: View {
             onPaste()
         }
         .onTapGesture(count: 1) {
-            let flags = NSEvent.modifierFlags
+            // Not the live `NSEvent.modifierFlags`: this fires only after the double-click interval, by which
+            // time the user may have released ⌘/⇧/⌥ (turning a ⌘-click into a plain click that clears the selection).
+            let flags = MouseDownModifierRecorder.modifiersAtLastMouseDown
             if flags.contains(.option) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
@@ -342,7 +345,7 @@ struct ClipCardView: View {
         ZStack(alignment: .bottomLeading) {
             CheckerboardBackground(squareSize: 9)
 
-            if let thumb = store.storage.loadThumbnail(item: item) {
+            if let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
                 Image(nsImage: thumb)
                     .resizable()
                     .scaledToFill()
@@ -655,9 +658,16 @@ struct ClipCardView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
-                let rawText = item.textContent ?? ""
+                // The card shows at most 7 lines, but clips can hold 500K characters and cards re-render on every
+                // store change (typing in search, arrow keys). Work on bounded prefixes:
+                // - display: enough characters for 7 lines;
+                // - detectors: past 16 KB every size-capped detector (timestamp, Base64, cron, JWT, math; all ≤ 8 KB)
+                //   already returns nothing, so only the template and cURL badges look at just the first 16K.
+                let fullText = item.textContent ?? ""
+                let rawText = String(fullText.prefix(2_000))
+                let summaryText = fullText.utf8.count > 16_384 ? String(fullText.prefix(16_384)) : fullText
                 let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let smartSummary = SmartDataDetector.cardSmartSummary(for: rawText, language: store.language)
+                let smartSummary = SmartDataDetector.cardSmartSummary(for: summaryText, language: store.language)
                 let detectedTimestamp = smartSummary.detectedTimestamp
                 let hasTemplate = smartSummary.hasTemplate
                 let hasBase64 = smartSummary.hasBase64
@@ -1273,5 +1283,26 @@ private struct SmartCopyChipButton: View {
         }
         .help(tooltip)
         .accessibilityLabel(tooltip)
+    }
+}
+
+/// Remembers the modifier keys held at the most recent left mouse-down inside Klipra, for tap handlers that run
+/// after SwiftUI's double-click wait. One app-wide local monitor, installed on first use and never removed.
+@MainActor
+enum MouseDownModifierRecorder {
+    private static var monitor: Any?
+    private static var lastFlags: NSEvent.ModifierFlags = []
+
+    static var modifiersAtLastMouseDown: NSEvent.ModifierFlags {
+        installIfNeeded()
+        return lastFlags
+    }
+
+    static func installIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            lastFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            return event
+        }
     }
 }

@@ -383,7 +383,10 @@ enum SmartDataDetector {
         options: [.caseInsensitive]
     )
     private static let emailExtractRegex = try? NSRegularExpression(
-        pattern: #"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}"#,
+        // Bounded local part (RFC 5321 max 64) and domain: the unbounded `+` backtracked quadratically on long
+        // runs of these characters without an `@` (3.5 s for a 20K-character base64 token).
+        // The lookbehind lets a match start only at the beginning of a run, so positions inside it fail at once.
+        pattern: #"(?<![A-Z0-9._%+\-])[A-Z0-9._%+\-]{1,64}@[A-Z0-9.\-]{1,253}\.[A-Z]{2,24}"#,
         options: [.caseInsensitive]
     )
     private static let hexColorExtractRegex = try? NSRegularExpression(
@@ -405,9 +408,13 @@ enum SmartDataDetector {
         extractMatches(using: hexColorExtractRegex, from: text).map { $0.uppercased() }
     }
 
+    /// Entities are only looked for in the first 64K UTF-16 units; previews list a handful at most.
+    private static let maxExtractionLength = 65_536
+
     private static func extractMatches(using regex: NSRegularExpression?, from text: String) -> [String] {
         guard let regex, !text.isEmpty else { return [] }
-        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let utf16Count = text.utf16.count
+        let nsRange = NSRange(location: 0, length: min(utf16Count, maxExtractionLength))
         var seen: Set<String> = []
         var results: [String] = []
         for match in regex.matches(in: text, options: [], range: nsRange) {

@@ -18,7 +18,7 @@ extension NotchShelfView {
                 case .image, .screenshot:
                     // Drawn at most 180×98 pt: the 480 px thumbnail is sharp enough, so skip decoding the full image.
                     if let fullImg = store.storage.cachedImage(filename: item.imageFilename)
-                        ?? store.storage.loadThumbnail(item: item) {
+                        ?? store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
                         HStack(spacing: 10) {
                             Image(nsImage: fullImg)
                                 .resizable()
@@ -129,7 +129,8 @@ extension NotchShelfView {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         } else {
-                            Text(item.textContent ?? item.displayTitle)
+                            // Capped like the Command Pod pane: laying out 500K characters would freeze the shelf.
+                            Text(item.textContent.map { String($0.prefix(2400)) } ?? item.displayTitle)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.90))
                                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -413,7 +413,7 @@ struct DataURIPopoverView: View {
             // Primary Copy Button with Animated Confirmation
             Button {
                 NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                store.copyAsDataURI(item, format: selectedFormat)
+                store.copyAsDataURI(item, format: selectedFormat, precomputed: payload)
                 copyFeedbackToken += 1
                 let expected = copyFeedbackToken
                 copiedFeedback = true
@@ -450,13 +450,15 @@ struct DataURIPopoverView: View {
         .frame(width: 344)
         .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: selectedFormat)
         .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: copiedFeedback)
-        .onAppear {
-            cachedPayload = store.dataURIPayload(for: item)
+        .task(id: item.id) {
+            cachedPayload = nil
+            let loaded = await store.dataURIPayloadAsync(for: item)
+            guard !Task.isCancelled else { return }
+            cachedPayload = loaded
         }
         .onChange(of: item.id) { _, _ in
             copyFeedbackToken += 1
             copiedFeedback = false
-            cachedPayload = store.dataURIPayload(for: item)
         }
         .onDisappear {
             copyFeedbackToken += 1

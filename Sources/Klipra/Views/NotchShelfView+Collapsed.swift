@@ -262,7 +262,7 @@ extension NotchShelfView {
     @ViewBuilder
     func miniPulseMediaBadge(for clip: ClipItem) -> some View {
         if (clip.type == .image || clip.type == .screenshot),
-           let thumb = store.storage.loadThumbnail(item: clip) {
+           let thumb = store.storage.loadThumbnail(item: clip, allowFullImageFallback: false) {
             Image(nsImage: thumb)
                 .resizable()
                 .scaledToFill()
