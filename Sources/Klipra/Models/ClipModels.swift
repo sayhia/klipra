@@ -58,11 +58,13 @@ enum ClipType: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    private static let codeAccentColor = Color(red: 110.0 / 255.0, green: 118.0 / 255.0, blue: 129.0 / 255.0)
+
     var accentColor: Color {
         switch self {
         case .text: return Color(nsColor: .secondaryLabelColor)
         case .link: return Color(nsColor: .systemBlue)
-        case .code: return Color(hex: "#6E7681") ?? .secondary
+        case .code: return Self.codeAccentColor
         case .color: return Color(nsColor: .systemPink)
         case .image: return Color(nsColor: .systemGreen)
         case .screenshot: return Color(nsColor: .systemOrange)
@@ -199,8 +201,92 @@ struct ClipItem: Identifiable, Codable, Hashable {
         contentHash = try c.decodeIfPresent(String.self, forKey: .contentHash) ?? id.uuidString
     }
 
+    /// Strips a leading ASCII `www.` prefix case-insensitively without compiling a regular expression.
+    static func strippingWWWPrefix(from host: String) -> String {
+        let utf8 = host.utf8
+        guard utf8.count > 4 else { return host }
+        let i0 = utf8.startIndex
+        let i1 = utf8.index(after: i0)
+        let i2 = utf8.index(after: i1)
+        let i3 = utf8.index(after: i2)
+        let isW: (UInt8) -> Bool = { $0 == 0x77 || $0 == 0x57 }
+        if isW(utf8[i0]), isW(utf8[i1]), isW(utf8[i2]), utf8[i3] == 0x2E {
+            return String(host.dropFirst(4))
+        }
+        return host
+    }
+
+    /// Scans forward without splitting the whole buffer and returns up to `maxLength` characters
+    /// from the first line containing non-whitespace characters.
+    private static func firstTrimmedLinePrefix(in text: String, maxLength: Int) -> String? {
+        guard maxLength > 0, !text.isEmpty else { return nil }
+        var idx = text.startIndex
+        let end = text.endIndex
+        while idx < end {
+            while idx < end {
+                let ch = text[idx]
+                if ch.isNewline || !ch.isWhitespace {
+                    break
+                }
+                idx = text.index(after: idx)
+            }
+            if idx >= end { return nil }
+            let ch = text[idx]
+            if ch.isNewline {
+                idx = text.index(after: idx)
+                continue
+            }
+            let contentStart = idx
+            var count = 0
+            var lastNonWhitespaceEnd = idx
+            while idx < end && count < maxLength {
+                let c = text[idx]
+                if c.isNewline {
+                    break
+                }
+                let next = text.index(after: idx)
+                if !c.isWhitespace {
+                    lastNonWhitespaceEnd = next
+                }
+                idx = next
+                count += 1
+            }
+            return String(text[contentStart..<lastNonWhitespaceEnd])
+        }
+        return nil
+    }
+
+    /// Returns up to `maxLength` characters starting at the first non-whitespace/newline character,
+    /// avoiding a full-string trimmed copy on long OCR captures.
+    private static func trimmedPrefix(in text: String, maxLength: Int) -> String? {
+        guard maxLength > 0, !text.isEmpty else { return nil }
+        let end = text.endIndex
+        var start = text.startIndex
+        while start < end {
+            let c = text[start]
+            if !c.isWhitespace && !c.isNewline {
+                break
+            }
+            start = text.index(after: start)
+        }
+        guard start < end else { return nil }
+        var cursor = start
+        var count = 0
+        var lastVisibleEnd = start
+        while cursor < end && count < maxLength {
+            let c = text[cursor]
+            let next = text.index(after: cursor)
+            if !c.isWhitespace && !c.isNewline {
+                lastVisibleEnd = next
+            }
+            cursor = next
+            count += 1
+        }
+        return String(text[start..<lastVisibleEnd])
+    }
+
     var displayTitle: String {
-        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let title, title.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
             return title
         }
         switch type {
@@ -209,18 +295,18 @@ struct ClipItem: Identifiable, Codable, Hashable {
         case .link:
             if let raw = textContent, let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
                let host = url.host {
-                return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                return Self.strippingWWWPrefix(from: host)
             }
             return textContent ?? "Link"
         case .file:
             if let paths = filePaths, !paths.isEmpty {
-                let first = URL(fileURLWithPath: paths[0]).lastPathComponent
+                let first = (paths[0] as NSString).lastPathComponent
                 return paths.count > 1 ? "\(first) +\(paths.count - 1)" : first
             }
             return "File"
         case .screenshot:
-            if let ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return String(ocrText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+            if let ocrText, let prefix = Self.trimmedPrefix(in: ocrText, maxLength: 48) {
+                return prefix
             }
             return "Screenshot"
         case .image:
@@ -231,17 +317,9 @@ struct ClipItem: Identifiable, Codable, Hashable {
         case .svg:
             return "SVG Vector"
         case .code:
-            let firstLine = (textContent ?? "")
-                .split(separator: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .first { !$0.isEmpty } ?? "Code Snippet"
-            return String(firstLine.prefix(48))
+            return (textContent.flatMap { Self.firstTrimmedLinePrefix(in: $0, maxLength: 48) }) ?? "Code Snippet"
         case .text:
-            let firstLine = (textContent ?? "")
-                .split(separator: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .first { !$0.isEmpty } ?? "Text Clip"
-            return String(firstLine.prefix(48))
+            return (textContent.flatMap { Self.firstTrimmedLinePrefix(in: $0, maxLength: 48) }) ?? "Text Clip"
         }
     }
 
@@ -254,11 +332,69 @@ struct ClipItem: Identifiable, Codable, Hashable {
             sourceAppName,
             type.displayName,
             tags.map { "#\($0)" }.joined(separator: " "),
-            filePaths?.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: " ")
+            filePaths?.map { ($0 as NSString).lastPathComponent }.joined(separator: " ")
         ]
         .compactMap { $0 }
         .joined(separator: "\n")
         .lowercased()
+    }
+
+    /// Checks whether a pre-lowercased search token matches any searchable field without
+    /// concatenating and lowercasing the entire payload on every clip.
+    func containsSearchToken(_ lowercasedToken: String) -> Bool {
+        guard !lowercasedToken.isEmpty else { return true }
+        if lowercasedToken.contains("\n") {
+            return searchableText.contains(lowercasedToken)
+        }
+        if let title, title.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+            return true
+        }
+        if let colorHex, colorHex.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+            return true
+        }
+        if let sourceAppName, sourceAppName.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+            return true
+        }
+        if type.displayName.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+            return true
+        }
+        if !tags.isEmpty {
+            if lowercasedToken == "#" {
+                return true
+            }
+            if lowercasedToken.contains(" ") {
+                let joined = tags.map { "#\($0)" }.joined(separator: " ")
+                if joined.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+                    return true
+                }
+            } else if lowercasedToken.hasPrefix("#") {
+                let suffix = lowercasedToken.dropFirst()
+                if tags.contains(where: { $0.range(of: suffix, options: [.caseInsensitive, .anchored]) != nil }) {
+                    return true
+                }
+            } else if tags.contains(where: { $0.range(of: lowercasedToken, options: .caseInsensitive) != nil }) {
+                return true
+            }
+        }
+        if let filePaths, !filePaths.isEmpty {
+            if lowercasedToken.contains(" ") && filePaths.count > 1 {
+                let joined = filePaths.map { ($0 as NSString).lastPathComponent }.joined(separator: " ")
+                if joined.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+                    return true
+                }
+            } else if filePaths.contains(where: {
+                ($0 as NSString).lastPathComponent.range(of: lowercasedToken, options: .caseInsensitive) != nil
+            }) {
+                return true
+            }
+        }
+        if let textContent, textContent.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+            return true
+        }
+        if let ocrText, ocrText.range(of: lowercasedToken, options: .caseInsensitive) != nil {
+            return true
+        }
+        return false
     }
 
     var relativeTimestamp: String {
@@ -267,6 +403,8 @@ struct ClipItem: Identifiable, Codable, Hashable {
 
     private static let shortDateFormatter: DateFormatter = {
         let f = DateFormatter()
+        f.locale = .autoupdatingCurrent
+        f.timeZone = .autoupdatingCurrent
         f.dateStyle = .short
         return f
     }()
@@ -433,6 +571,24 @@ struct KeyCombo: Codable, Equatable, Hashable {
         guard UInt32(event.keyCode) == keyCode else { return false }
         let mods = Self.carbonModifiers(from: event.modifierFlags)
         return mods == carbonModifiers
+    }
+
+    func matchesWithAddedShift(keyCode eventKeyCode: UInt32, carbonModifiers eventModifiers: UInt32) -> Bool {
+        guard carbonModifiers != 0, carbonModifiers & Self.shiftMask == 0 else { return false }
+        let normalized = eventModifiers & Self.allCarbonModifiersMask
+        return eventKeyCode == keyCode && normalized == (carbonModifiers | Self.shiftMask)
+    }
+
+    func matchesWithAddedShift(_ event: NSEvent) -> Bool {
+        matchesWithAddedShift(
+            keyCode: UInt32(event.keyCode),
+            carbonModifiers: Self.carbonModifiers(from: event.modifierFlags)
+        )
+    }
+
+    var shiftedCompactKeys: String? {
+        guard carbonModifiers != 0, carbonModifiers & Self.shiftMask == 0 else { return nil }
+        return KeyCombo(keyCode: keyCode, carbonModifiers: carbonModifiers | Self.shiftMask).compactKeys
     }
 
     var modifierSymbols: [String] {
@@ -845,6 +1001,12 @@ enum NotchShelfMode: String, Codable, CaseIterable, Identifiable {
         return all[(idx + 1) % all.count]
     }
 
+    var previous: NotchShelfMode {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .commandList }
+        return all[(idx - 1 + all.count) % all.count]
+    }
+
     var l10nKey: L10nKey {
         switch self {
         case .commandList: return .notchModeCommandList
@@ -907,6 +1069,12 @@ enum NotchVisualStyle: String, Codable, CaseIterable, Identifiable {
         let all = Self.allCases
         guard let idx = all.firstIndex(of: self) else { return .obsidian }
         return all[(idx + 1) % all.count]
+    }
+
+    var previous: NotchVisualStyle {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .obsidian }
+        return all[(idx - 1 + all.count) % all.count]
     }
 }
 
@@ -1301,5 +1469,23 @@ struct AppSettings: Codable, Equatable {
         playSoundOnCopy = try container.decodeIfPresent(Bool.self, forKey: .playSoundOnCopy) ?? defaults.playSoundOnCopy
         showInDock = try container.decodeIfPresent(Bool.self, forKey: .showInDock) ?? defaults.showInDock
         autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? defaults.autoCheckUpdates
+    }
+}
+
+extension ClipItem {
+    private static let tagTrimCharacters = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "_"))
+
+    /// Normalizes a raw user-entered tag for space-delimited `#tag` search queries.
+    static func normalizeTag(_ rawTag: String) -> String {
+        let stripped = rawTag
+            .replacingOccurrences(of: "#", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let parts = stripped
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        return parts
+            .joined(separator: "-")
+            .trimmingCharacters(in: tagTrimCharacters)
     }
 }

@@ -2,6 +2,74 @@ import AppKit
 import SwiftUI
 
 enum SyntaxHighlighter {
+    private final class StringBox: NSObject {
+        let value: String
+        init(_ value: String) { self.value = value }
+    }
+
+    private final class AttributedStringBox: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let languageCache: NSCache<NSString, StringBox> = {
+        let cache = NSCache<NSString, StringBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static let highlightCache: NSCache<NSString, AttributedStringBox> = {
+        let cache = NSCache<NSString, AttributedStringBox>()
+        cache.countLimit = 180
+        return cache
+    }()
+
+    private static let searchHighlightCache: NSCache<NSString, AttributedStringBox> = {
+        let cache = NSCache<NSString, AttributedStringBox>()
+        cache.countLimit = 180
+        return cache
+    }()
+
+    private static let commentColor = Color.secondary.opacity(0.75)
+    private static let stringColor = Color(hex: "#E11D48") ?? .red
+    private static let numberColor = Color(hex: "#D97706") ?? .orange
+    private static let keywordColor = Color(hex: "#7C3AED") ?? .purple
+
+    private static func cacheKey(for text: String, prefix: String = "") -> NSString {
+        let byteCount = text.utf8.count
+        if byteCount <= 4096 {
+            return (prefix.isEmpty ? text : "\(prefix)\0\(text)") as NSString
+        }
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        let head = text.prefix(48)
+        let tail = text.suffix(48)
+        return "\(prefix)#\(byteCount)#\(hash)#\(head)#\(tail)" as NSString
+    }
+
+    private static func prefixLines(of code: String, maxLines: Int, maxCharacters: Int = 4096) -> String {
+        guard maxLines > 0, !code.isEmpty else { return "" }
+        var linesSeen = 1
+        var charsSeen = 0
+        var idx = code.startIndex
+        while idx < code.endIndex {
+            if code[idx].isNewline {
+                if linesSeen >= maxLines { break }
+                linesSeen += 1
+            }
+            charsSeen += 1
+            if charsSeen >= maxCharacters {
+                idx = code.index(after: idx)
+                break
+            }
+            idx = code.index(after: idx)
+        }
+        return String(code[..<idx])
+    }
+
     private static let keywords: Set<String> = [
         "import", "func", "struct", "class", "enum", "protocol", "extension", "let", "var",
         "return", "guard", "else", "if", "switch", "case", "default", "for", "while", "in",
@@ -14,14 +82,25 @@ enum SyntaxHighlighter {
     ]
 
     static func detectLanguage(_ code: String) -> String {
+        let key = cacheKey(for: code)
+        if let cached = languageCache.object(forKey: key) {
+            return cached.value
+        }
+        let detected = computeDetectedLanguage(code)
+        languageCache.setObject(StringBox(detected), forKey: key)
+        return detected
+    }
+
+    private static func computeDetectedLanguage(_ code: String) -> String {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}")) || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")) {
+        if trimmed.utf8.count <= 262_144,
+           (trimmed.hasPrefix("{") && trimmed.hasSuffix("}")) || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")) {
             if let data = trimmed.data(using: .utf8),
                (try? JSONSerialization.jsonObject(with: data, options: [])) != nil {
                 return "JSON"
             }
         }
-        let upper = trimmed.uppercased()
+        let upper = trimmed.prefix(24).uppercased()
         if upper.hasPrefix("SELECT ") || upper.hasPrefix("INSERT ") || upper.hasPrefix("UPDATE ") || upper.hasPrefix("DELETE ") || upper.hasPrefix("CREATE TABLE") || upper.hasPrefix("ALTER TABLE") || upper.hasPrefix("WITH ") {
             return "SQL"
         }
@@ -36,6 +115,13 @@ enum SyntaxHighlighter {
         }
         if trimmed.hasPrefix("#!/") || trimmed.hasPrefix("curl ") || trimmed.hasPrefix("git ") || trimmed.hasPrefix("docker ") || trimmed.hasPrefix("kubectl ") || trimmed.hasPrefix("terraform ") || trimmed.hasPrefix("brew ") || trimmed.hasPrefix("npm ") || trimmed.hasPrefix("pnpm ") || trimmed.hasPrefix("yarn ") || trimmed.hasPrefix("bun ") || trimmed.hasPrefix("swift ") || trimmed.hasPrefix("cargo ") || trimmed.hasPrefix("ssh ") {
             return "Shell"
+        }
+        // Go and Rust first: their markers (`func `, `struct `) would otherwise match the broader Swift check.
+        if trimmed.contains("package ") && trimmed.contains("func ") {
+            return "Go"
+        }
+        if trimmed.contains("fn ") && (trimmed.contains("let mut ") || trimmed.contains("impl ") || trimmed.contains("-> Result<")) {
+            return "Rust"
         }
         if trimmed.contains("struct ") || trimmed.contains("guard let ") || trimmed.contains("some View") || trimmed.contains("@State") || trimmed.contains("func ") {
             return "Swift"
@@ -52,12 +138,6 @@ enum SyntaxHighlighter {
         if trimmed.contains("<html") || trimmed.contains("<div") || trimmed.contains("</") {
             return "HTML / XML"
         }
-        if trimmed.contains("package ") && trimmed.contains("func ") {
-            return "Go"
-        }
-        if trimmed.contains("fn ") && (trimmed.contains("let mut ") || trimmed.contains("impl ") || trimmed.contains("-> Result<")) {
-            return "Rust"
-        }
         if (trimmed.contains("{") && trimmed.contains("}")) && (trimmed.contains("display:") || trimmed.contains("background:") || trimmed.contains("color:") || trimmed.contains("@media")) {
             return "CSS"
         }
@@ -68,10 +148,19 @@ enum SyntaxHighlighter {
     }
 
     static func highlightSearchMatches(in text: String, query: String) -> AttributedString {
+        guard !query.isEmpty, !text.isEmpty else { return AttributedString(text) }
+        let shouldCache = text.utf8.count <= 4096
+        let key: NSString? = shouldCache ? cacheKey(for: text, prefix: query) : nil
+        if let key, let cached = searchHighlightCache.object(forKey: key) {
+            return cached.value
+        }
         var attributed = AttributedString(text)
         let parsed = ParsedSearchQuery.parse(query)
         let tokens = parsed.freeTextTokens.filter { !$0.isEmpty }
-        guard !tokens.isEmpty else { return attributed }
+        guard !tokens.isEmpty else {
+            if let key { searchHighlightCache.setObject(AttributedStringBox(attributed), forKey: key) }
+            return attributed
+        }
 
         let nsText = text as NSString
         for token in tokens {
@@ -89,53 +178,60 @@ enum SyntaxHighlighter {
                 searchRange = NSRange(location: nextLoc, length: nsText.length - nextLoc)
             }
         }
+        if let key {
+            searchHighlightCache.setObject(AttributedStringBox(attributed), forKey: key)
+        }
         return attributed
     }
 
-    private static let commentRegex = try? NSRegularExpression(pattern: #"//[^\n]*|#[^\n]*|--[^\n]*"#, options: [])
-    private static let stringRegex = try? NSRegularExpression(pattern: #"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"#, options: [])
-    private static let numberRegex = try? NSRegularExpression(pattern: #"\b\d+(?:\.\d+)?\b"#, options: [])
-    private static let keywordRegex: NSRegularExpression? = {
-        let pattern = "\\b(" + keywords.joined(separator: "|") + ")\\b"
+    private static let regularMonoFont: Font = .system(size: 11.5, design: .monospaced)
+    private static let boldMonoFont: Font = .system(size: 11.5, weight: .semibold, design: .monospaced)
+    /// Single-pass combined tokenizer ordered strings -> comments -> keywords -> numbers so keywords
+    /// and digits inside strings or comments keep their literal styling and URLs inside strings stay intact.
+    private static let tokenRegex: NSRegularExpression? = {
+        let escapedKeywords = keywords
+            .sorted { $0.count > $1.count }
+            .map(NSRegularExpression.escapedPattern(for:))
+            .joined(separator: "|")
+        let pattern = #"("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(//[^\n]*|#[^\n]*|--[^\n]*)|(\b(?:"#
+            + escapedKeywords
+            + #")\b)|(\b\d+(?:\.\d+)?\b)"#
         return try? NSRegularExpression(pattern: pattern, options: [])
     }()
 
     static func highlight(_ code: String, maxLines: Int = 18) -> AttributedString {
-        let lines = code.components(separatedBy: .newlines).prefix(maxLines)
-        let truncated = lines.joined(separator: "\n")
+        let truncated = prefixLines(of: code, maxLines: maxLines)
+        let key = cacheKey(for: truncated, prefix: "L\(maxLines)")
+        if let cached = highlightCache.object(forKey: key) {
+            return cached.value
+        }
         var result = AttributedString(truncated)
-        result.font = .system(size: 11.5, design: .monospaced)
+        result.font = regularMonoFont
         result.foregroundColor = Color.primary.opacity(0.92)
 
-        // Use precompiled static NSRegularExpression instances for 120fps scrolling
-        applyRegex(commentRegex, color: Color.secondary.opacity(0.75), in: &result, source: truncated)
-        applyRegex(stringRegex, color: Color(hex: "#E11D48") ?? .red, in: &result, source: truncated)
-        applyRegex(numberRegex, color: Color(hex: "#D97706") ?? .orange, in: &result, source: truncated)
-        applyRegex(keywordRegex, color: Color(hex: "#7C3AED") ?? .purple, bold: true, in: &result, source: truncated)
-
-        return result
-    }
-
-    private static func applyRegex(
-        _ regex: NSRegularExpression?,
-        color: Color,
-        bold: Bool = false,
-        in attributed: inout AttributedString,
-        source: String
-    ) {
-        guard let regex else { return }
-        let nsRange = NSRange(source.startIndex..<source.endIndex, in: source)
-        let matches = regex.matches(in: source, options: [], range: nsRange)
-        for match in matches {
-            guard let swiftRange = Range(match.range, in: source),
-                  let lower = AttributedString.Index(swiftRange.lowerBound, within: attributed),
-                  let upper = AttributedString.Index(swiftRange.upperBound, within: attributed) else {
-                continue
-            }
-            attributed[lower..<upper].foregroundColor = color
-            if bold {
-                attributed[lower..<upper].font = .system(size: 11.5, weight: .semibold, design: .monospaced)
+        if let tokenRegex, !truncated.isEmpty {
+            let nsRange = NSRange(truncated.startIndex..<truncated.endIndex, in: truncated)
+            tokenRegex.enumerateMatches(in: truncated, options: [], range: nsRange) { match, _, _ in
+                guard let match,
+                      let swiftRange = Range(match.range, in: truncated),
+                      let lower = AttributedString.Index(swiftRange.lowerBound, within: result),
+                      let upper = AttributedString.Index(swiftRange.upperBound, within: result) else {
+                    return
+                }
+                if match.range(at: 1).location != NSNotFound {
+                    result[lower..<upper].foregroundColor = stringColor
+                } else if match.range(at: 2).location != NSNotFound {
+                    result[lower..<upper].foregroundColor = commentColor
+                } else if match.range(at: 3).location != NSNotFound {
+                    result[lower..<upper].foregroundColor = keywordColor
+                    result[lower..<upper].font = boldMonoFont
+                } else if match.range(at: 4).location != NSNotFound {
+                    result[lower..<upper].foregroundColor = numberColor
+                }
             }
         }
+
+        highlightCache.setObject(AttributedStringBox(result), forKey: key)
+        return result
     }
 }

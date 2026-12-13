@@ -15,7 +15,6 @@ final class AppCoordinator: ObservableObject {
     private var pasteQueueFloatingController: PasteQueueFloatingController?
     private var settingsWindow: NSWindow?
     private var cancellables: Set<AnyCancellable> = []
-    private var workspaceObserver: NSObjectProtocol?
     private var hasStarted = false
 
     private init() {
@@ -87,11 +86,14 @@ final class AppCoordinator: ObservableObject {
         }
 
         store.onSettingsAppearanceChanged = { appearance in
-            NSApp.appearance = appearance.nsAppearance
+            let target = appearance.nsAppearance
+            if NSApp.appearance?.name != target?.name {
+                NSApp.appearance = target
+            }
         }
 
+        // `store.previouslyActiveApp` is kept current by ClipboardStore's own workspace observer.
         setupHotkeys()
-        observeActiveApplications()
         observeLanguageForSettingsTitle()
         UpdateService.shared.startBackgroundScheduler { [weak self] in
             self?.store.settings.autoCheckUpdates ?? false
@@ -107,28 +109,6 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func observeActiveApplications() {
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.bundleIdentifier != Bundle.main.bundleIdentifier {
-            store.previouslyActiveApp = front
-        }
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if app.bundleIdentifier != Bundle.main.bundleIdentifier {
-                    self.store.previouslyActiveApp = app
-                }
-            }
-        }
-    }
-
     private func observeLanguageForSettingsTitle() {
         store.$settings
             .map(\.language)
@@ -141,7 +121,9 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func applyActivationPolicy(showInDock: Bool) {
-        NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+        let target: NSApplication.ActivationPolicy = showInDock ? .regular : .accessory
+        guard NSApp.activationPolicy() != target else { return }
+        NSApp.setActivationPolicy(target)
     }
 
     private func setupHotkeys() {
@@ -187,10 +169,15 @@ final class AppCoordinator: ObservableObject {
     }
 
     nonisolated static let selectSettingsSectionNotification = Notification.Name("klipra.selectSettingsSection")
+    /// Posted when the Settings window closes, so an active shortcut recorder stops capturing keys.
+    nonisolated static let settingsWindowWillCloseNotification = Notification.Name("klipra.settingsWindowWillClose")
 
     func openSettingsWindow(selecting sectionRawValue: String? = nil) {
         if let existing = settingsWindow {
             existing.title = "\(store.t(.appName)) — \(store.t(.settings))"
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
             if !existing.isVisible {
                 centerWindowOnActiveScreen(existing)
             }
@@ -220,6 +207,19 @@ final class AppCoordinator: ObservableObject {
             frame: initialRect
         )
         self.settingsWindow = window
+        // SwiftUI `onDisappear` is not reliable for a hosted view in a window that is closed but kept alive
+        // (`isReleasedWhenClosed = false`). Without this, closing Settings mid-recording would leave every global
+        // hotkey unregistered and the recorder's key monitor swallowing keys app-wide.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                NotificationCenter.default.post(name: Self.settingsWindowWillCloseNotification, object: nil)
+                self?.hotkeys.setSuspendedForRecording(false)
+            }
+        }
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -290,26 +290,39 @@ private struct MenuBarStatusLabel: View {
     @ObservedObject var store: ClipboardStore
 
     var body: some View {
-        if store.isQueueRecording {
-            HStack(spacing: 3) {
-                Image(systemName: "record.circle.fill")
-                if !store.pasteQueueIDs.isEmpty {
+        Group {
+            if store.isQueueRecording {
+                HStack(spacing: 3) {
+                    Image(systemName: "record.circle.fill")
+                    if !store.pasteQueueIDs.isEmpty {
+                        Text("\(store.pasteQueueIDs.count)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                }
+                .accessibilityLabel("\(store.t(.appName)) — \(store.t(.queueRecordingBadge)) (\(store.pasteQueueIDs.count))")
+            } else if !store.pasteQueueIDs.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: store.isQueuePaused ? "pause.circle.fill" : "list.number")
+                        .contentTransition(.symbolEffect(.replace))
                     Text("\(store.pasteQueueIDs.count)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
+                .accessibilityLabel(
+                    store.isQueuePaused
+                        ? "\(store.t(.appName)) — \(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count)) (\(store.t(.queuePausedBadge)))"
+                        : "\(store.t(.appName)) — \(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count))"
+                )
+            } else if store.isPaused {
+                Image(systemName: "pause.circle")
+                    .accessibilityLabel("\(store.t(.appName)) — \(store.t(.paused))")
+            } else {
+                Image(systemName: "doc.on.clipboard.fill")
+                    .accessibilityLabel(store.t(.appName))
             }
-        } else if !store.pasteQueueIDs.isEmpty {
-            HStack(spacing: 3) {
-                Image(systemName: "list.number")
-                Text("\(store.pasteQueueIDs.count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-            }
-        } else if store.isPaused {
-            Image(systemName: "pause.circle")
-        } else {
-            Image(systemName: "doc.on.clipboard.fill")
         }
     }
 }

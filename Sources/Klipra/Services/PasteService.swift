@@ -36,27 +36,42 @@ enum PasteService {
         asPlainText: Bool = false
     ) -> Bool {
         let pb = NSPasteboard.general
+
+        // Load anything that can fail before clearing, so a missing image file never wipes the user's clipboard.
+        let usesOCRText = asPlainText && !(item.ocrText ?? "").isEmpty
+        var preloadedImage: (image: NSImage?, data: Data?) = (nil, nil)
+        switch item.type {
+        case .image, .screenshot:
+            guard !usesOCRText else { break }
+            guard let filename = item.imageFilename else { return false }
+            preloadedImage = storage.loadImageWithRawData(filename: filename)
+            guard preloadedImage.image != nil || preloadedImage.data != nil else { return false }
+        case .file:
+            guard let paths = item.filePaths, !paths.isEmpty else { return false }
+        default:
+            break
+        }
+
         pb.clearContents()
 
         let wrote: Bool
         switch item.type {
         case .image, .screenshot:
-            if asPlainText, let ocr = item.ocrText, !ocr.isEmpty {
+            if usesOCRText, let ocr = item.ocrText {
                 wrote = pb.setString(ocr, forType: .string)
-            } else if let filename = item.imageFilename {
-                let pngURL = storage.imageURL(for: filename)
-                if let pngData = try? Data(contentsOf: pngURL),
-                   let img = storage.loadImage(filename: filename) {
+            } else if item.imageFilename != nil {
+                let (img, pngData) = preloadedImage
+                if let img, let pngData {
                     let wroteImage = pb.writeObjects([img])
-                    pb.setData(pngData, forType: .png)
-                    wrote = wroteImage || pb.data(forType: .png) != nil
-                } else if let img = storage.loadImage(filename: filename) {
+                    let wrotePNG = pb.setData(pngData, forType: .png)
+                    wrote = wroteImage || wrotePNG
+                } else if let img {
                     wrote = pb.writeObjects([img])
+                } else if let pngData {
+                    wrote = pb.setData(pngData, forType: .png)
                 } else {
                     wrote = false
                 }
-            } else if let img = storage.loadImage(filename: item.imageFilename) {
-                wrote = pb.writeObjects([img])
             } else {
                 wrote = false
             }
@@ -65,9 +80,9 @@ enum PasteService {
             if asPlainText, let paths = item.filePaths {
                 wrote = pb.setString(paths.joined(separator: "\n"), forType: .string)
             } else if let paths = item.filePaths, !paths.isEmpty {
-                let existing = paths.filter { FileManager.default.fileExists(atPath: $0) }
-                if !existing.isEmpty {
-                    let urls = existing.map { NSURL(fileURLWithPath: $0) }
+                let fm = FileManager.default
+                let urls = paths.compactMap { fm.fileExists(atPath: $0) ? NSURL(fileURLWithPath: $0) : nil }
+                if !urls.isEmpty {
                     wrote = pb.writeObjects(urls)
                 } else {
                     // Fallback to copying raw file paths if original files were moved/deleted
@@ -83,7 +98,10 @@ enum PasteService {
 
         case .text, .link, .code, .svg:
             let raw = item.textContent ?? ""
-            let output = (item.type == .text || item.type == .code)
+            // Expand {{date}}/{{uuid}}/… only in snippets the user wrote in Klipra (NewSnippetSheet saves them with
+            // Klipra's bundle ID). Captured text such as Jinja/Handlebars templates must be pasted verbatim.
+            let isUserSnippet = item.sourceAppBundleID != nil && item.sourceAppBundleID == Bundle.main.bundleIdentifier
+            let output = (item.type == .text || item.type == .code) && isUserSnippet
                 ? SnippetTemplateEngine.expand(raw)
                 : raw
             wrote = pb.setString(output, forType: .string)
@@ -104,32 +122,46 @@ enum PasteService {
     static func copyRawImage(_ image: NSImage, pngData: Data? = nil, jpegData: Data? = nil) {
         let pb = NSPasteboard.general
         pb.clearContents()
-        _ = pb.writeObjects([image])
+        var wrote = pb.writeObjects([image])
         if let pngData {
-            pb.setData(pngData, forType: .png)
+            wrote = pb.setData(pngData, forType: .png) || wrote
         }
         if let jpegData {
-            pb.setData(jpegData, forType: NSPasteboard.PasteboardType("public.jpeg"))
+            wrote = pb.setData(jpegData, forType: NSPasteboard.PasteboardType("public.jpeg")) || wrote
         }
-        pb.setData(Data(), forType: Self.internalMarkerType)
+        if wrote {
+            pb.setData(Data(), forType: Self.internalMarkerType)
+        }
     }
 
     /// Waits briefly until interfering hotkey modifiers (Control/Option/Shift) are released
     /// so triggering from global shortcuts like ⌃⌘P doesn't turn ⌘V into ⌃⌘V, then synthesizes ⌘V.
+    /// Posts ⌘V once the user's modifiers are released and, when `target` is given, once that app is frontmost.
+    /// `activate()` is asynchronous and slow apps (Electron, another Space) can take longer than the initial delay;
+    /// posting early would deliver ⌘V to Klipra itself (e.g. into the timeline's search field).
+    /// If the deadline passes while Klipra is still frontmost, nothing is posted: the clip stays on the clipboard.
     static func simulateCommandVAfterModifierRelease(
         initialDelay: TimeInterval = 0.08,
-        maxWait: TimeInterval = 0.45
+        maxWait: TimeInterval = 0.45,
+        target: NSRunningApplication? = nil
     ) {
         guard hasAccessibilityPermission else { return }
-        let deadline = Date().addingTimeInterval(maxWait)
+        // Waiting for activation gets a longer budget than waiting for modifier release alone.
+        let deadline = DispatchTime.now() + (target == nil ? maxWait : max(maxWait, 0.8))
+        let targetPID = target?.processIdentifier
 
         func attempt() {
             let flags = CGEventSource.flagsState(.hidSystemState)
             let interfering: CGEventFlags = [.maskControl, .maskAlternate, .maskShift]
-            if !flags.intersection(interfering).isEmpty && Date() < deadline {
+            let modifiersHeld = !flags.intersection(interfering).isEmpty
+            let targetFrontmost = targetPID.map { NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 } ?? true
+            if (modifiersHeld || !targetFrontmost) && DispatchTime.now() < deadline {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
                     attempt()
                 }
+                return
+            }
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier {
                 return
             }
             simulateCommandV()

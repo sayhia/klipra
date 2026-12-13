@@ -12,13 +12,29 @@ struct ParsedSearchQuery: Equatable {
     var requiredAppFragment: String?
     var excludedAppFragments: [String] = []
     var requirePinned: Bool = false
+    var excludePinned: Bool = false
     var requireOCR: Bool = false
+    var excludeOCR: Bool = false
     var requireSecret: Bool = false
+    var excludeSecret: Bool = false
     var requireAnyTag: Bool = false
+    var excludeAnyTag: Bool = false
     var dateWindow: SearchDateWindow?
     var requiredTags: [String] = []
+    var excludedTags: [String] = []
     var freeTextTokens: [String] = []
     var excludedTextTokens: [String] = []
+
+    private final class CacheBox: NSObject {
+        let value: ParsedSearchQuery
+        init(_ value: ParsedSearchQuery) { self.value = value }
+    }
+
+    private static let parseCache: NSCache<NSString, CacheBox> = {
+        let cache = NSCache<NSString, CacheBox>()
+        cache.countLimit = 128
+        return cache
+    }()
 
     var isEmpty: Bool {
         requiredType == nil
@@ -26,16 +42,40 @@ struct ParsedSearchQuery: Equatable {
             && requiredAppFragment == nil
             && excludedAppFragments.isEmpty
             && !requirePinned
+            && !excludePinned
             && !requireOCR
+            && !excludeOCR
             && !requireSecret
+            && !excludeSecret
             && !requireAnyTag
+            && !excludeAnyTag
             && dateWindow == nil
             && requiredTags.isEmpty
+            && excludedTags.isEmpty
             && freeTextTokens.isEmpty
             && excludedTextTokens.isEmpty
     }
 
+    /// Precomputed calendar boundaries shared across a single filtering pass.
+    struct MatchContext {
+        let startOfToday: Date
+        let startOfYesterday: Date?
+        let startOfWeek: Date?
+
+        init(now: Date = Date(), calendar: Calendar = .current) {
+            let today = calendar.startOfDay(for: now)
+            self.startOfToday = today
+            self.startOfYesterday = calendar.date(byAdding: .day, value: -1, to: today)
+            self.startOfWeek = calendar.date(byAdding: .day, value: -7, to: now)
+        }
+    }
+
     func matches(_ item: ClipItem, now: Date = Date()) -> Bool {
+        let context = dateWindow != nil ? MatchContext(now: now) : nil
+        return matches(item, context: context)
+    }
+
+    func matches(_ item: ClipItem, context: MatchContext?) -> Bool {
         if let requiredType, item.type != requiredType {
             return false
         }
@@ -43,56 +83,74 @@ struct ParsedSearchQuery: Equatable {
             return false
         }
         if let appFrag = requiredAppFragment {
-            guard let app = item.sourceAppName?.lowercased(), app.contains(appFrag) else {
+            guard let app = item.sourceAppName,
+                  app.range(of: appFrag, options: .caseInsensitive) != nil else {
                 return false
             }
         }
-        if !excludedAppFragments.isEmpty, let app = item.sourceAppName?.lowercased() {
-            if excludedAppFragments.contains(where: { app.contains($0) }) {
+        if !excludedAppFragments.isEmpty, let app = item.sourceAppName {
+            if excludedAppFragments.contains(where: { app.range(of: $0, options: .caseInsensitive) != nil }) {
                 return false
             }
         }
         if requirePinned && !item.isPinned {
             return false
         }
+        if excludePinned && item.isPinned {
+            return false
+        }
         if requireOCR {
-            guard let ocr = item.ocrText, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard let ocr = item.ocrText, ocr.contains(where: { !$0.isWhitespace && !$0.isNewline }) else {
                 return false
             }
+        }
+        if excludeOCR, let ocr = item.ocrText, ocr.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
+            return false
         }
         if requireSecret {
             guard let text = item.textContent, SensitiveContentDetector.isLikelySecret(text) else {
                 return false
             }
         }
+        if excludeSecret, let text = item.textContent, SensitiveContentDetector.isLikelySecret(text) {
+            return false
+        }
         if requireAnyTag && item.tags.isEmpty {
             return false
         }
+        if excludeAnyTag && !item.tags.isEmpty {
+            return false
+        }
         if let window = dateWindow {
-            let cal = Calendar.current
-            let startOfToday = cal.startOfDay(for: now)
+            let bounds = context ?? MatchContext()
             switch window {
             case .today:
-                if item.lastUsedAt < startOfToday { return false }
+                if item.lastUsedAt < bounds.startOfToday { return false }
             case .yesterday:
-                guard let startOfYesterday = cal.date(byAdding: .day, value: -1, to: startOfToday) else { return false }
-                if item.lastUsedAt < startOfYesterday || item.lastUsedAt >= startOfToday { return false }
+                guard let startOfYesterday = bounds.startOfYesterday else { return false }
+                if item.lastUsedAt < startOfYesterday || item.lastUsedAt >= bounds.startOfToday { return false }
             case .last7Days:
-                guard let startOfWeek = cal.date(byAdding: .day, value: -7, to: now) else { return false }
+                guard let startOfWeek = bounds.startOfWeek else { return false }
                 if item.lastUsedAt < startOfWeek { return false }
             }
         }
         for tag in requiredTags {
-            if !item.tags.contains(where: { $0.lowercased().contains(tag) }) {
+            if !item.tags.contains(where: { $0.range(of: tag, options: .caseInsensitive) != nil }) {
                 return false
             }
         }
-        if !freeTextTokens.isEmpty || !excludedTextTokens.isEmpty {
-            let haystack = item.searchableText
-            if !freeTextTokens.allSatisfy({ haystack.contains($0) }) {
+        for tag in excludedTags {
+            if item.tags.contains(where: { $0.range(of: tag, options: .caseInsensitive) != nil }) {
                 return false
             }
-            if excludedTextTokens.contains(where: { haystack.contains($0) }) {
+        }
+        if !freeTextTokens.isEmpty {
+            if !freeTextTokens.allSatisfy({ item.containsSearchToken($0) }) {
+                return false
+            }
+        }
+        if !excludedTextTokens.isEmpty {
+            if excludedTextTokens.contains(where: { item.containsSearchToken($0) }) {
                 return false
             }
         }
@@ -100,12 +158,19 @@ struct ParsedSearchQuery: Equatable {
     }
 
     static func parse(_ rawQuery: String) -> ParsedSearchQuery {
+        guard !rawQuery.isEmpty else { return ParsedSearchQuery() }
+        let shouldCache = rawQuery.utf8.count <= 512
+        let key: NSString? = shouldCache ? (rawQuery as NSString) : nil
+        if let key, let cached = parseCache.object(forKey: key) {
+            return cached.value
+        }
         var result = ParsedSearchQuery()
         let rawTokens = tokenizePreservingQuotes(rawQuery)
 
         for entry in rawTokens {
             let token = entry.text
-            let lower = token.lowercased()
+            let rawLower = token.lowercased()
+            let lower = normalizeOperatorColon(rawLower)
 
             // Quoted exact phrase always goes to freeTextTokens (or excluded if prefixed with - before quote)
             if entry.wasQuoted {
@@ -119,7 +184,7 @@ struct ParsedSearchQuery: Equatable {
                 continue
             }
 
-            // Negation tokens: -type:image, -app:xcode, -word
+            // Negation tokens: -type:image, -app:xcode, -tag:draft, -#draft, -is:pinned, -is:secret, -word
             if lower.hasPrefix("-"), lower.count > 1 {
                 let body = String(lower.dropFirst())
                 if body.hasPrefix("type:"), let type = mapClipType(String(body.dropFirst(5))) {
@@ -131,6 +196,38 @@ struct ParsedSearchQuery: Equatable {
                         result.excludedAppFragments.append(app)
                         continue
                     }
+                } else if body.hasPrefix("tag:") {
+                    let tag = ClipItem.normalizeTag(String(body.dropFirst(4)))
+                    if !tag.isEmpty {
+                        if !result.excludedTags.contains(tag) {
+                            result.excludedTags.append(tag)
+                        }
+                    } else {
+                        result.excludedTextTokens.append(body)
+                    }
+                    continue
+                } else if body.hasPrefix("#"), body.count > 1, ParsedColor.parse(body) == nil {
+                    let tag = ClipItem.normalizeTag(String(body.dropFirst()))
+                    if tag.contains(where: \.isLetter) {
+                        if !result.excludedTags.contains(tag) {
+                            result.excludedTags.append(tag)
+                        }
+                    } else {
+                        result.excludedTextTokens.append(body)
+                    }
+                    continue
+                } else if body == "is:pinned" || body == "is:pin" {
+                    result.excludePinned = true
+                    continue
+                } else if body == "has:ocr" || body == "is:ocr" {
+                    result.excludeOCR = true
+                    continue
+                } else if body == "is:secret" || body == "is:sensitive" {
+                    result.excludeSecret = true
+                    continue
+                } else if body == "has:tag" || body == "has:tags" {
+                    result.excludeAnyTag = true
+                    continue
                 } else {
                     result.excludedTextTokens.append(body)
                     continue
@@ -147,6 +244,14 @@ struct ParsedSearchQuery: Equatable {
                 let value = String(lower.dropFirst(4))
                 if !value.isEmpty {
                     result.requiredAppFragment = value
+                    continue
+                }
+            } else if lower.hasPrefix("tag:") {
+                let value = ClipItem.normalizeTag(String(lower.dropFirst(4)))
+                if !value.isEmpty {
+                    if !result.requiredTags.contains(value) {
+                        result.requiredTags.append(value)
+                    }
                     continue
                 }
             } else if lower == "is:pinned" || lower == "is:pin" {
@@ -171,13 +276,18 @@ struct ParsedSearchQuery: Equatable {
                 result.dateWindow = .last7Days
                 continue
             } else if lower.hasPrefix("#"), lower.count > 1, ParsedColor.parse(token) == nil {
-                let tagBody = String(lower.dropFirst())
+                let tagBody = ClipItem.normalizeTag(String(lower.dropFirst()))
                 if tagBody.contains(where: \.isLetter) {
-                    result.requiredTags.append(tagBody)
+                    if !result.requiredTags.contains(tagBody) {
+                        result.requiredTags.append(tagBody)
+                    }
                     continue
                 }
             }
             result.freeTextTokens.append(lower)
+        }
+        if let key {
+            parseCache.setObject(CacheBox(result), forKey: key)
         }
         return result
     }
@@ -196,28 +306,30 @@ struct ParsedSearchQuery: Equatable {
             while i < chars.count && chars[i].isWhitespace { i += 1 }
             guard i < chars.count else { break }
 
-            // Handle negated quoted phrase: -"foo bar"
-            if chars[i] == "-", i + 1 < chars.count, chars[i + 1] == "\"" {
+            // Handle negated quoted phrase: -"foo bar" or -“foo bar”
+            if chars[i] == "-", i + 1 < chars.count, isOpeningQuote(chars[i + 1]) {
+                let opener = chars[i + 1]
                 i += 2
                 var buf: [Character] = []
-                while i < chars.count && chars[i] != "\"" {
+                while i < chars.count && !isClosingQuote(chars[i], matching: opener) {
                     buf.append(chars[i])
                     i += 1
                 }
-                if i < chars.count && chars[i] == "\"" { i += 1 }
+                if i < chars.count && isClosingQuote(chars[i], matching: opener) { i += 1 }
                 tokens.append(RawToken(text: String(buf), wasQuoted: true, isNegated: true))
                 continue
             }
 
-            // Handle quoted phrase: "foo bar"
-            if chars[i] == "\"" {
+            // Handle quoted phrase: "foo bar" or “foo bar”
+            if isOpeningQuote(chars[i]) {
+                let opener = chars[i]
                 i += 1
                 var buf: [Character] = []
-                while i < chars.count && chars[i] != "\"" {
+                while i < chars.count && !isClosingQuote(chars[i], matching: opener) {
                     buf.append(chars[i])
                     i += 1
                 }
-                if i < chars.count && chars[i] == "\"" { i += 1 }
+                if i < chars.count && isClosingQuote(chars[i], matching: opener) { i += 1 }
                 tokens.append(RawToken(text: String(buf), wasQuoted: true, isNegated: false))
                 continue
             }
@@ -230,6 +342,23 @@ struct ParsedSearchQuery: Equatable {
             tokens.append(RawToken(text: String(buf), wasQuoted: false, isNegated: false))
         }
         return tokens
+    }
+
+    private static func isOpeningQuote(_ ch: Character) -> Bool {
+        ch == "\"" || ch == "\u{201C}"
+    }
+
+    private static func isClosingQuote(_ ch: Character, matching opener: Character) -> Bool {
+        opener == "\"" ? ch == "\"" : (ch == "\u{201D}" || ch == "\u{201C}" || ch == "\"")
+    }
+
+    private static func normalizeOperatorColon(_ token: String) -> String {
+        guard token.contains("：") else { return token }
+        let prefixes = ["type：", "app：", "tag：", "is：", "has：", "-type：", "-app：", "-tag：", "-is：", "-has："]
+        for prefix in prefixes where token.hasPrefix(prefix) {
+            return prefix.replacingOccurrences(of: "：", with: ":") + token.dropFirst(prefix.count)
+        }
+        return token
     }
 
     private static func mapClipType(_ value: String) -> ClipType? {

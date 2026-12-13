@@ -76,6 +76,27 @@ enum TextTransformKind: String, CaseIterable, Identifiable {
 }
 
 enum TextTransformer {
+    private static let jsonStringEncoder = JSONEncoder()
+    private static let jsonStringDecoder = JSONDecoder()
+    private static let nonAlphanumericSet = CharacterSet.alphanumerics.inverted
+
+    private static func splitLines(_ text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    }
+
+    private static func trimmingHorizontalWhitespace(_ line: Substring) -> Substring {
+        var start = line.startIndex
+        var end = line.endIndex
+        while start < end, line[start].isWhitespace, !line[start].isNewline {
+            start = line.index(after: start)
+        }
+        while end > start {
+            let prev = line.index(before: end)
+            guard line[prev].isWhitespace, !line[prev].isNewline else { break }
+            end = prev
+        }
+        return line[start..<end]
+    }
     static func transform(_ text: String, kind: TextTransformKind) -> String? {
         switch kind {
         case .uppercase:
@@ -95,17 +116,20 @@ enum TextTransformer {
         case .trim:
             return text.trimmingCharacters(in: .whitespacesAndNewlines)
         case .singleLine:
-            let parts = text
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
+            var parts: [Substring] = []
+            for line in splitLines(text) {
+                let trimmed = trimmingHorizontalWhitespace(line)
+                if !trimmed.isEmpty {
+                    parts.append(trimmed)
+                }
+            }
             return parts.joined(separator: " ")
         case .sortLines:
-            let lines = text.components(separatedBy: .newlines)
+            let lines = splitLines(text)
             return lines.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: "\n")
         case .deduplicateLines:
-            var seen = Set<String>()
-            let result = text.components(separatedBy: .newlines).filter { seen.insert($0).inserted }
+            var seen = Set<Substring>()
+            let result = splitLines(text).filter { seen.insert($0).inserted }
             return result.joined(separator: "\n")
         case .prettyJSON:
             guard let data = text.data(using: .utf8),
@@ -127,14 +151,16 @@ enum TextTransformer {
             }
             return compact
         case .urlEncode:
-            return text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+            // Component encoding: only RFC 3986 unreserved characters stay literal, so `& = + ? /` are escaped too.
+            return text.addingPercentEncoding(withAllowedCharacters: Self.urlUnreservedCharacters) ?? text
         case .urlDecode:
             return text.removingPercentEncoding ?? text
         case .base64Encode:
             return Data(text.utf8).base64EncodedString()
         case .base64Decode:
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let data = Data(base64Encoded: trimmed),
+            // Drop all whitespace, including the line breaks of wrapped (MIME / PEM-style) Base64.
+            let compact = String(text.filter { !$0.isWhitespace })
+            guard let data = Data(base64Encoded: compact),
                   let decoded = String(data: data, encoding: .utf8) else {
                 return nil
             }
@@ -142,7 +168,7 @@ enum TextTransformer {
         case .stripMarkdown:
             return stripMarkdownSyntax(text)
         case .escapeJSON:
-            guard let data = try? JSONEncoder().encode(text),
+            guard let data = try? jsonStringEncoder.encode(text),
                   let encoded = String(data: data, encoding: .utf8) else {
                 return nil
             }
@@ -151,56 +177,84 @@ enum TextTransformer {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let wrapped = (trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"")) ? trimmed : "\"\(trimmed)\""
             guard let data = wrapped.data(using: .utf8),
-                  let decoded = try? JSONDecoder().decode(String.self, from: data) else {
+                  let decoded = try? jsonStringDecoder.decode(String.self, from: data) else {
                 return nil
             }
             return decoded
         case .slugify:
             let lowered = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
-            let parts = lowered.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+            let parts = lowered.components(separatedBy: nonAlphanumericSet).filter { !$0.isEmpty }
             return parts.joined(separator: "-")
         case .reverseLines:
-            return text.components(separatedBy: .newlines).reversed().joined(separator: "\n")
+            return splitLines(text).reversed().joined(separator: "\n")
         case .numberLines:
-            return text.components(separatedBy: .newlines)
+            return splitLines(text)
                 .enumerated()
                 .map { "\($0.offset + 1). \($0.element)" }
                 .joined(separator: "\n")
         case .removeEmptyLines:
-            return text.components(separatedBy: .newlines)
-                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            return splitLines(text)
+                .filter { !trimmingHorizontalWhitespace($0).isEmpty }
                 .joined(separator: "\n")
         case .sha256Hash:
             return ContentClassifier.sha256Hex(text)
         }
     }
 
+    private static let markdownFenceRegex = try? NSRegularExpression(pattern: #"```[a-zA-Z0-9_-]*\n?"#, options: [])
+    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"!?\[([^\]]+)\]\([^\)]+\)"#, options: [])
+    private static let markdownLinePrefixRegex = try? NSRegularExpression(pattern: #"^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+)"#, options: [.anchorsMatchLines])
+    private static let urlUnreservedCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
+    /// Paired markers only (`**b**`, `_i_`, `~~s~~`, `` `c` ``), so `snake_case` names and URLs survive.
+    /// `_`/`__` must sit on word boundaries, matching how Markdown treats intraword underscores.
+    private static let markdownEmphasisRegex = try? NSRegularExpression(
+        pattern: #"(\*\*|~~|\*|`)(?=\S)(.+?)(?<=\S)\1|(?<![A-Za-z0-9])(__|_)(?=\S)(.+?)(?<=\S)\3(?![A-Za-z0-9])"#,
+        options: []
+    )
+
+    private static func replacingMatches(
+        of regex: NSRegularExpression?,
+        in input: String,
+        with template: String
+    ) -> String {
+        guard let regex else { return input }
+        let range = NSRange(input.startIndex..<input.endIndex, in: input)
+        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
+    }
+
     private static func stripMarkdownSyntax(_ input: String) -> String {
         var result = input
         // Remove code fences while keeping inner code
-        result = result.replacingOccurrences(of: #"```[a-zA-Z0-9_-]*\n?"#, with: "", options: .regularExpression)
+        result = replacingMatches(of: markdownFenceRegex, in: result, with: "")
         // Convert markdown links [label](url) -> label
-        result = result.replacingOccurrences(of: #"!?\[([^\]]+)\]\([^\)]+\)"#, with: "$1", options: .regularExpression)
+        result = replacingMatches(of: markdownLinkRegex, in: result, with: "$1")
         // Strip heading markers and blockquotes at start of lines
-        result = result.replacingOccurrences(of: #"(?m)^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+)"#, with: "", options: .regularExpression)
+        result = replacingMatches(of: markdownLinePrefixRegex, in: result, with: "")
         // Strip bold/italic/inline code markers
-        result = result.replacingOccurrences(of: #"[*_~`]+"#, with: "", options: .regularExpression)
+        result = replacingMatches(of: markdownEmphasisRegex, in: result, with: "$2$4")
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func identifierWords(from input: String) -> [String] {
-        // Insert spaces before camelCase transitions, then split on non-alphanumeric separators
+        // Insert spaces at lower/digit -> Upper and ACRONYM -> Word boundaries, then split on separators
+        let chars = Array(input)
         var expanded = ""
-        var prevWasLowerOrDigit = false
-        for ch in input {
-            if ch.isUppercase && prevWasLowerOrDigit {
-                expanded.append(" ")
+        expanded.reserveCapacity(chars.count + 8)
+        for i in chars.indices {
+            let ch = chars[i]
+            if i > 0, ch.isUppercase {
+                let prev = chars[i - 1]
+                let nextIsLower = (i + 1 < chars.count) && chars[i + 1].isLowercase
+                if prev.isLowercase || prev.isNumber || (prev.isUppercase && nextIsLower) {
+                    expanded.append(" ")
+                }
             }
             expanded.append(ch)
-            prevWasLowerOrDigit = ch.isLowercase || ch.isNumber
         }
         return expanded
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .components(separatedBy: nonAlphanumericSet)
             .filter { !$0.isEmpty }
     }
 }

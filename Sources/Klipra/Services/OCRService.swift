@@ -1,5 +1,5 @@
-import AppKit
 import Foundation
+import ImageIO
 import Vision
 
 enum OCRService {
@@ -26,22 +26,38 @@ enum OCRService {
         return result.isEmpty ? nil : result
     }
 
-    /// Performs local on-device OCR using Apple's Vision framework.
+    /// Performs local on-device OCR using Apple's Vision framework, reading image metadata and
+    /// decoding entirely off the caller's executor.
     static func recognizeText(in imageURL: URL) async -> String? {
-        guard let image = NSImage(contentsOf: imageURL),
-              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              cgImage.width >= 16, cgImage.height >= 16 else {
-            return nil
-        }
-
-        return await withCheckedContinuation { continuation in
+        await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
+                guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                let handler: VNImageRequestHandler
+                if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                   let width = props[kCGImagePropertyPixelWidth] as? Int,
+                   let height = props[kCGImagePropertyPixelHeight] as? Int {
+                    guard width >= 16, height >= 16 else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    handler = VNImageRequestHandler(url: imageURL, options: [:])
+                } else if let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                          cgImage.width >= 16, cgImage.height >= 16 {
+                    handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                } else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
                 request.usesLanguageCorrection = true
                 request.recognitionLanguages = ["zh-Hans", "zh-Hant", "ja-JP", "en-US"]
 
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                 do {
                     try handler.perform([request])
                     let observations = request.results ?? []

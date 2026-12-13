@@ -2,6 +2,8 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 enum DataURIFormat: String, CaseIterable, Identifiable {
     case dataURI
@@ -160,10 +162,10 @@ enum MediaUtilities {
         let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
 
         let cgImage: CGImage?
-        if let gpuImage = CIContext().createCGImage(transformed, from: transformed.extent) {
+        if let gpuImage = Self.gpuCIContext.createCGImage(transformed, from: transformed.extent) {
             cgImage = gpuImage
         } else {
-            cgImage = CIContext(options: [.useSoftwareRenderer: true])
+            cgImage = Self.softwareCIContext
                 .createCGImage(transformed, from: transformed.extent)
         }
 
@@ -246,13 +248,22 @@ enum MediaUtilities {
         svgDataURIPayload(from: svgMarkup)?.dataURI
     }
 
+    /// Extracts a backing CGImage directly when available, avoiding large uncompressed TIFF round-trips.
+    private static func extractCGImage(from image: NSImage) -> CGImage? {
+        if let direct = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return direct
+        }
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.cgImage
+    }
+
     /// Downscales an image by `scale` (e.g. 0.5 for Retina 2x -> 1x) and returns PNG data + NSImage.
     static func resizedImage(_ image: NSImage, scale: CGFloat) -> NSImage? {
         let clamped = max(0.1, min(scale, 2.0))
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
-        let targetW = max(1, Int(round(CGFloat(bitmap.pixelsWide) * clamped)))
-        let targetH = max(1, Int(round(CGFloat(bitmap.pixelsHigh) * clamped)))
+        guard let cgSource = extractCGImage(from: image) else { return nil }
+        let targetW = max(1, Int(round(CGFloat(cgSource.width) * clamped)))
+        let targetH = max(1, Int(round(CGFloat(cgSource.height) * clamped)))
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -263,7 +274,7 @@ enum MediaUtilities {
             bytesPerRow: 0,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let cgSource = bitmap.cgImage else { return nil }
+        ) else { return nil }
 
         ctx.interpolationQuality = .high
         ctx.draw(cgSource, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
@@ -271,20 +282,24 @@ enum MediaUtilities {
         return NSImage(cgImage: resizedCG, size: NSSize(width: targetW, height: targetH))
     }
 
-    /// Converts an NSImage into compressed JPEG data.
+    /// Converts an NSImage into compressed JPEG data directly via ImageIO.
     static func jpegData(from image: NSImage, quality: CGFloat = 0.82) -> Data? {
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
-        return bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality])
+        guard let cgSource = extractCGImage(from: image) else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let options = [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
+        CGImageDestinationAddImage(destination, cgSource, options)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return out as Data
     }
 
     /// Rotates an NSImage 90 degrees clockwise using pure CoreGraphics (headless-safe).
     static func rotatedImage90Clockwise(_ image: NSImage) -> NSImage? {
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let cgSource = bitmap.cgImage else { return nil }
-        let srcW = bitmap.pixelsWide
-        let srcH = bitmap.pixelsHigh
+        guard let cgSource = extractCGImage(from: image) else { return nil }
+        let srcW = cgSource.width
+        let srcH = cgSource.height
         guard srcW > 0, srcH > 0 else { return nil }
 
         let dstW = srcH
@@ -311,11 +326,9 @@ enum MediaUtilities {
 
     /// Converts an NSImage to monochrome grayscale using pure CoreGraphics (headless-safe).
     static func grayscaleImage(_ image: NSImage) -> NSImage? {
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let cgSource = bitmap.cgImage else { return nil }
-        let width = bitmap.pixelsWide
-        let height = bitmap.pixelsHigh
+        guard let cgSource = extractCGImage(from: image) else { return nil }
+        let width = cgSource.width
+        let height = cgSource.height
         guard width > 0, height > 0 else { return nil }
 
         let graySpace = CGColorSpaceCreateDeviceGray()
@@ -355,11 +368,9 @@ enum MediaUtilities {
 
     /// Flips an NSImage horizontally or vertically using pure CoreGraphics (headless-safe).
     static func flippedImage(_ image: NSImage, horizontal: Bool) -> NSImage? {
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let cgSource = bitmap.cgImage else { return nil }
-        let width = bitmap.pixelsWide
-        let height = bitmap.pixelsHigh
+        guard let cgSource = extractCGImage(from: image) else { return nil }
+        let width = cgSource.width
+        let height = cgSource.height
         guard width > 0, height > 0 else { return nil }
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -387,12 +398,24 @@ enum MediaUtilities {
     }
 
     /// Extracts SVG vector dimensions (`W × H`) from `viewBox` or explicit `width`/`height` attributes.
+    private static let gpuCIContext = CIContext()
+    private static let softwareCIContext = CIContext(options: [.useSoftwareRenderer: true])
+    private static let svgViewBoxRegex = try? NSRegularExpression(
+        pattern: #"viewBox\s*=\s*["']\s*[-+]?\d*\.?\d+[\s,]+[-+]?\d*\.?\d+[\s,]+(\d*\.?\d+)[\s,]+(\d*\.?\d+)\s*["']"#,
+        options: [.caseInsensitive]
+    )
+    private static let svgWidthRegex = try? NSRegularExpression(
+        pattern: #"\bwidth\s*=\s*["'](\d+(?:\.\d+)?)(?:px)?["']"#,
+        options: [.caseInsensitive]
+    )
+    private static let svgHeightRegex = try? NSRegularExpression(
+        pattern: #"\bheight\s*=\s*["'](\d+(?:\.\d+)?)(?:px)?["']"#,
+        options: [.caseInsensitive]
+    )
+
     static func extractSVGDimensions(from svgMarkup: String) -> String? {
         let range = NSRange(svgMarkup.startIndex..<svgMarkup.endIndex, in: svgMarkup)
-        if let vbRegex = try? NSRegularExpression(
-            pattern: #"viewBox\s*=\s*["']\s*[-+]?\d*\.?\d+[\s,]+[-+]?\d*\.?\d+[\s,]+(\d*\.?\d+)[\s,]+(\d*\.?\d+)\s*["']"#,
-            options: [.caseInsensitive]
-        ),
+        if let vbRegex = Self.svgViewBoxRegex,
            let match = vbRegex.firstMatch(in: svgMarkup, range: range),
            let wRange = Range(match.range(at: 1), in: svgMarkup),
            let hRange = Range(match.range(at: 2), in: svgMarkup),
@@ -404,8 +427,8 @@ enum MediaUtilities {
             return "\(wStr) × \(hStr)"
         }
 
-        if let wRegex = try? NSRegularExpression(pattern: #"\bwidth\s*=\s*["'](\d+(?:\.\d+)?)(?:px)?["']"#, options: [.caseInsensitive]),
-           let hRegex = try? NSRegularExpression(pattern: #"\bheight\s*=\s*["'](\d+(?:\.\d+)?)(?:px)?["']"#, options: [.caseInsensitive]),
+        if let wRegex = Self.svgWidthRegex,
+           let hRegex = Self.svgHeightRegex,
            let wm = wRegex.firstMatch(in: svgMarkup, range: range),
            let hm = hRegex.firstMatch(in: svgMarkup, range: range),
            let wr = Range(wm.range(at: 1), in: svgMarkup),
@@ -415,10 +438,53 @@ enum MediaUtilities {
         return nil
     }
 
-    /// Extracts up to `maxColors` visually distinct dominant colors from an image via fast quantized sampling.
+    private final class DominantPaletteBox: NSObject {
+        let colors: [ParsedColor]
+
+        init(colors: [ParsedColor]) {
+            self.colors = colors
+        }
+    }
+
+    private static let dominantPaletteCache: NSCache<NSString, DominantPaletteBox> = {
+        let cache = NSCache<NSString, DominantPaletteBox>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    private static let paletteThumbnailOptions: CFDictionary = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 96,
+        kCGImageSourceShouldCacheImmediately: false
+    ] as CFDictionary
+
+    private static func dominantPaletteCacheKey(for imageURL: URL, maxColors: Int) -> NSString? {
+        let path = imageURL.path
+        guard !path.isEmpty else { return nil }
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return "\(path)#\(maxColors)#\(st.st_size)#\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)" as NSString
+    }
+
+    /// Returns a previously computed dominant palette when the backing image file is unchanged.
+    static func cachedDominantColors(from imageURL: URL, maxColors: Int = 5) -> [ParsedColor]? {
+        guard maxColors > 0, let key = dominantPaletteCacheKey(for: imageURL, maxColors: maxColors) else {
+            return nil
+        }
+        return dominantPaletteCache.object(forKey: key)?.colors
+    }
+
+    /// Extracts up to `maxColors` visually distinct dominant colors by decoding directly at thumbnail scale.
     static func extractDominantColors(from imageURL: URL, maxColors: Int = 5) -> [ParsedColor] {
-        guard let image = NSImage(contentsOf: imageURL),
-              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        guard maxColors > 0 else { return [] }
+        let cacheKey = dominantPaletteCacheKey(for: imageURL, maxColors: maxColors)
+        if let cacheKey, let cached = dominantPaletteCache.object(forKey: cacheKey) {
+            return cached.colors
+        }
+
+        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, paletteThumbnailOptions) else {
             return []
         }
 
@@ -438,7 +504,7 @@ enum MediaUtilities {
         ctx.interpolationQuality = .medium
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
 
-        // Quantize into 5-bit RGB buckets (32x32x32)
+        // Quantize into 4-bit RGB buckets (16x16x16), un-premultiplying translucent pixels
         struct Bucket {
             var count: Int = 0
             var rSum: Double = 0
@@ -448,11 +514,16 @@ enum MediaUtilities {
         var buckets: [Int: Bucket] = [:]
 
         for i in stride(from: 0, to: pixelBuffer.count, by: 4) {
-            let a = pixelBuffer[i + 3]
+            let a = Int(pixelBuffer[i + 3])
             guard a > 120 else { continue }
-            let r = Int(pixelBuffer[i])
-            let g = Int(pixelBuffer[i + 1])
-            let b = Int(pixelBuffer[i + 2])
+            var r = Int(pixelBuffer[i])
+            var g = Int(pixelBuffer[i + 1])
+            var b = Int(pixelBuffer[i + 2])
+            if a < 255 {
+                r = min(255, (r * 255 + (a >> 1)) / a)
+                g = min(255, (g * 255 + (a >> 1)) / a)
+                b = min(255, (b * 255 + (a >> 1)) / a)
+            }
             let key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
             var bucket = buckets[key] ?? Bucket()
             bucket.count += 1
@@ -484,15 +555,80 @@ enum MediaUtilities {
                 picked.append(c)
             }
         }
+        if let cacheKey {
+            dominantPaletteCache.setObject(DominantPaletteBox(colors: picked), forKey: cacheKey)
+        }
         return picked
+    }
+
+    struct CachedFileMetadata {
+        let exists: Bool
+        let formattedSize: String?
+    }
+
+    private final class CachedFileMetadataBox: NSObject {
+        let metadata: CachedFileMetadata
+        let timestamp: CFAbsoluteTime
+
+        init(metadata: CachedFileMetadata, timestamp: CFAbsoluteTime) {
+            self.metadata = metadata
+            self.timestamp = timestamp
+        }
+    }
+
+    private static let fileIconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 160
+        return cache
+    }()
+
+    private static let fileMetadataCache: NSCache<NSString, CachedFileMetadataBox> = {
+        let cache = NSCache<NSString, CachedFileMetadataBox>()
+        cache.countLimit = 200
+        return cache
+    }()
+
+    /// Returns a cached Finder icon for a local path to avoid repeated synchronous LaunchServices lookups on redraw.
+    static func cachedFileIcon(forPath path: String) -> NSImage {
+        let key = (path.isEmpty ? "__klipra_empty_path__" : path) as NSString
+        if let cached = fileIconCache.object(forKey: key) {
+            return cached
+        }
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        fileIconCache.setObject(icon, forKey: key)
+        return icon
+    }
+
+    /// Returns cached existence and formatted file size with a short TTL to avoid per-frame filesystem checks.
+    static func cachedFileMetadata(forPath path: String, ttl: TimeInterval = 5.0) -> CachedFileMetadata {
+        guard !path.isEmpty else {
+            return CachedFileMetadata(exists: false, formattedSize: nil)
+        }
+        let key = path as NSString
+        let now = CFAbsoluteTimeGetCurrent()
+        if ttl > 0, let box = fileMetadataCache.object(forKey: key) {
+            let effectiveTTL = box.metadata.exists ? ttl : min(ttl, 1.5)
+            if (now - box.timestamp) < effectiveTTL {
+                return box.metadata
+            }
+        }
+        let metadata: CachedFileMetadata
+        var st = stat()
+        if stat(path, &st) == 0 {
+            let isDirectory = (st.st_mode & S_IFMT) == S_IFDIR
+            let sizeText: String? = (!isDirectory && st.st_size > 0)
+                ? ByteCountFormatter.string(fromByteCount: Int64(st.st_size), countStyle: .file)
+                : nil
+            metadata = CachedFileMetadata(exists: true, formattedSize: sizeText)
+        } else {
+            metadata = CachedFileMetadata(exists: false, formattedSize: nil)
+        }
+        fileMetadataCache.setObject(CachedFileMetadataBox(metadata: metadata, timestamp: now), forKey: key)
+        return metadata
     }
 
     /// Returns a human-readable disk size string (e.g. "342 KB") for a local media file.
     static func formattedFileSize(at url: URL) -> String? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = attrs[.size] as? Int64, size > 0 else {
-            return nil
-        }
-        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        cachedFileMetadata(forPath: url.path).formattedSize
     }
 }

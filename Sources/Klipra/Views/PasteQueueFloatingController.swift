@@ -20,6 +20,7 @@ final class PasteQueueFloatingController: NSObject {
     private var panel: PasteQueueFloatingPanel?
     private var hasPositionedOnce = false
     private var visibilityToken: Int = 0
+    private var pendingHideOriginX: CGFloat? = nil
     private var cancellables: Set<AnyCancellable> = []
 
     init(store: ClipboardStore, onOpenTimeline: @escaping () -> Void) {
@@ -27,21 +28,43 @@ final class PasteQueueFloatingController: NSObject {
         self.onOpenTimeline = onOpenTimeline
         super.init()
 
-        Publishers.CombineLatest4(
-            store.$pasteQueueIDs,
-            store.$isQueueRecording,
-            widgetState.$isCompact,
-            store.$isQueueCommandVMonitorActive
-        )
-        .receive(on: RunLoop.main)
-        .sink { [weak self] ids, recording, compact, tapActive in
-            self?.syncVisibilityAndSize(
-                hasItems: !ids.isEmpty,
-                isRecording: recording,
-                isCompact: compact,
-                itemCount: ids.count,
-                tapActive: tapActive
+        struct QueuePanelLayoutState: Equatable {
+            let shouldShow: Bool
+            let targetHeight: CGFloat
+        }
+
+        Publishers.CombineLatest(
+            Publishers.CombineLatest4(
+                store.$pasteQueueIDs,
+                store.$isQueueRecording,
+                widgetState.$isCompact,
+                store.$isQueueCommandVMonitorActive
+            ),
+            Publishers.CombineLatest(
+                store.$isQueuePaused,
+                store.$queueSessionCompleted
             )
+        )
+        .map { primary, secondary in
+            let (ids, recording, compact, tapActive) = primary
+            let (isPaused, completed) = secondary
+            let hasItems = !ids.isEmpty
+            let shouldShow = hasItems || recording
+            let targetHeight = shouldShow
+                ? Self.computeHeight(
+                    isCompact: compact,
+                    itemCount: ids.count,
+                    tapActive: tapActive,
+                    isPaused: isPaused,
+                    hasProgress: completed > 0 && hasItems
+                )
+                : 0
+            return QueuePanelLayoutState(shouldShow: shouldShow, targetHeight: targetHeight)
+        }
+        .removeDuplicates()
+        .receive(on: RunLoop.main)
+        .sink { [weak self] state in
+            self?.syncVisibilityAndSize(shouldShow: state.shouldShow, targetHeight: state.targetHeight)
         }
         .store(in: &cancellables)
 
@@ -50,64 +73,101 @@ final class PasteQueueFloatingController: NSObject {
             .sink { [weak self] _ in
                 guard let self, let panel = self.panel, panel.isVisible else { return }
                 let clamped = self.clampedFrame(panel.frame)
-                panel.setFrame(clamped, display: true)
+                guard !NSEqualRects(panel.frame, clamped) else { return }
+                if KlipraMotion.systemReduceMotion {
+                    panel.setFrame(clamped, display: true)
+                } else {
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.19
+                        ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                        panel.animator().setFrame(clamped, display: true)
+                    }
+                }
             }
             .store(in: &cancellables)
     }
 
-    private func syncVisibilityAndSize(hasItems: Bool, isRecording: Bool, isCompact: Bool, itemCount: Int, tapActive: Bool) {
-        let shouldShow = hasItems || isRecording
+    private func syncVisibilityAndSize(shouldShow: Bool, targetHeight: CGFloat) {
         if shouldShow {
             visibilityToken += 1
+            let restoredOriginX = pendingHideOriginX
+            pendingHideOriginX = nil
             let panel = ensurePanel()
-            let targetHeight = computeHeight(isCompact: isCompact, itemCount: itemCount, tapActive: tapActive)
-            resizePanelKeepingTopRight(panel, width: 312, height: targetHeight)
+            resizePanelKeepingTopRight(panel, width: 312, height: targetHeight, overrideOriginX: restoredOriginX)
             if !panel.isVisible {
+                let reduceMotion = KlipraMotion.systemReduceMotion
                 let finalFrame = panel.frame
                 var startFrame = finalFrame
-                startFrame.origin.x += 12
+                if !reduceMotion {
+                    startFrame.origin.x += 12
+                }
                 panel.setFrame(startFrame, display: true)
                 panel.alphaValue = 0
                 panel.orderFrontRegardless()
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.22
-                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-                    panel.animator().setFrame(finalFrame, display: true)
+                    ctx.duration = reduceMotion ? 0.11 : 0.22
+                    ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                    if !reduceMotion {
+                        panel.animator().setFrame(finalFrame, display: true)
+                    }
                     panel.animator().alphaValue = 1
                 }
-            } else {
-                panel.alphaValue = 1
+            } else if panel.alphaValue < 0.99 {
+                let reduceMotion = KlipraMotion.systemReduceMotion
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = reduceMotion ? 0.10 : 0.18
+                    ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                    panel.animator().alphaValue = 1
+                }
             }
         } else {
             hide()
         }
     }
 
-    private func computeHeight(isCompact: Bool, itemCount: Int, tapActive: Bool) -> CGFloat {
+    private static func computeHeight(isCompact: Bool, itemCount: Int, tapActive: Bool, isPaused: Bool, hasProgress: Bool) -> CGFloat {
         if isCompact {
             return 56
         }
-        let needsPermissionBanner = itemCount > 0 && !tapActive
+        let needsPermissionBanner = itemCount > 0 && !isPaused && !tapActive
         let permissionBonus: CGFloat = needsPermissionBanner ? 48 : 0
+        let progressBonus: CGFloat = hasProgress ? 22 : 0
         if itemCount == 0 {
             return 162
         }
         let upcomingCount = max(0, min(itemCount - 1, 4))
-        return min(176 + CGFloat(upcomingCount) * 38 + permissionBonus, 396)
+        return min(176 + CGFloat(upcomingCount) * 38 + permissionBonus + progressBonus, 418)
     }
 
     private func hide() {
         visibilityToken += 1
         let expectedToken = visibilityToken
         guard let panel, panel.isVisible else { return }
+        let reduceMotion = KlipraMotion.systemReduceMotion
+        var originalFrame = panel.frame
+        if let savedX = pendingHideOriginX {
+            originalFrame.origin.x = savedX
+        } else {
+            pendingHideOriginX = originalFrame.origin.x
+        }
+        var endFrame = originalFrame
+        if !reduceMotion {
+            endFrame.origin.x += 10
+        }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.15
+            ctx.duration = reduceMotion ? 0.09 : 0.15
+            ctx.timingFunction = KlipraMotion.panelDismissTimingFunction()
             panel.animator().alphaValue = 0
+            if !reduceMotion {
+                panel.animator().setFrame(endFrame, display: true)
+            }
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.visibilityToken == expectedToken,
                       self.store.pasteQueueIDs.isEmpty && !self.store.isQueueRecording else { return }
+                self.pendingHideOriginX = nil
                 self.panel?.orderOut(nil)
+                self.panel?.setFrame(originalFrame, display: false)
             }
         })
     }
@@ -142,7 +202,7 @@ final class PasteQueueFloatingController: NSObject {
         return newPanel
     }
 
-    private func resizePanelKeepingTopRight(_ panel: NSPanel, width: CGFloat, height: CGFloat) {
+    private func resizePanelKeepingTopRight(_ panel: NSPanel, width: CGFloat, height: CGFloat, overrideOriginX: CGFloat? = nil) {
         if !hasPositionedOnce {
             let mouseLoc = NSEvent.mouseLocation
             let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
@@ -157,11 +217,23 @@ final class PasteQueueFloatingController: NSObject {
             }
         }
         var frame = panel.frame
+        if let overrideOriginX {
+            frame.origin.x = overrideOriginX
+        }
         let topY = frame.maxY
         frame.size = NSSize(width: width, height: height)
         frame.origin.y = topY - height
         let clamped = clampedFrame(frame)
-        panel.setFrame(clamped, display: true, animate: true)
+        guard !NSEqualRects(panel.frame, clamped) else { return }
+        if panel.isVisible {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = KlipraMotion.systemReduceMotion ? 0.10 : 0.19
+                ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                panel.animator().setFrame(clamped, display: true)
+            }
+        } else {
+            panel.setFrame(clamped, display: true, animate: false)
+        }
     }
 
     private func clampedFrame(_ frame: NSRect) -> NSRect {
@@ -182,7 +254,6 @@ struct PasteQueueFloatingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var widgetState: PasteQueueWidgetState
     let onOpenTimeline: () -> Void
-    @State private var recPulse: Bool = false
 
     private var queued: [ClipItem] {
         store.queuedClips
@@ -200,71 +271,66 @@ struct PasteQueueFloatingView: View {
 
             if widgetState.isCompact {
                 compactPillView
+                    .transition(.opacity)
             } else {
                 expandedCardView
+                    .transition(.opacity)
             }
         }
+        .overlay(alignment: .top) {
+            LinearGradient(
+                colors: [borderTint.opacity(0.0), borderTint.opacity(0.65), borderTint.opacity(0.0)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 1.5)
+            .allowsHitTesting(false)
+        }
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(KlipraGlassRimOverlay(cornerRadius: 13, lineWidth: 0.85))
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         )
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: store.pasteQueueIDs)
-        .animation(.easeOut(duration: 0.16), value: store.isQueueRecording)
-        .animation(.easeOut(duration: 0.16), value: store.isQueuePaused)
-        .onAppear {
-            if store.isQueueRecording && !reduceMotion {
-                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
-                    recPulse = true
-                }
-            } else {
-                recPulse = false
-            }
-        }
-        .onChange(of: store.isQueueRecording) { _, recording in
-            if recording && !reduceMotion {
-                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
-                    recPulse = true
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    recPulse = false
-                }
-            }
-        }
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: store.pasteQueueIDs)
+        .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: widgetState.isCompact)
+        .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: store.isQueueRecording)
+        .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: store.isQueuePaused)
     }
 
     // MARK: - Compact Pill Mode
 
     private var compactPillView: some View {
-        HStack(spacing: 8) {
+        let badgeTint: Color = store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+        let statusLabel: String = store.isQueuePaused
+            ? store.t(.queuePausedBadge)
+            : (store.isQueueCommandVMonitorActive ? store.t(.queueReadyCommandV) : store.settings.shortcuts.pasteNextQueue.compactKeys)
+        let statusTint: Color = store.isQueuePaused || !store.isQueueCommandVMonitorActive
+            ? Color(nsColor: .systemOrange)
+            : Color(nsColor: .systemGreen)
+        return HStack(spacing: 8) {
             if store.isQueueRecording {
-                ZStack {
-                    Circle()
-                        .fill(Color.red.opacity(recPulse ? 0.06 : 0.45))
-                        .frame(width: recPulse ? 14 : 8, height: recPulse ? 14 : 8)
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 7.5, height: 7.5)
-                }
-                .frame(width: 14, height: 14)
+                KlipraStatusDot(color: .red, size: 7.5, isPulsing: true)
+                    .frame(width: 14, height: 14)
             } else {
                 Text("#1")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2.5)
-                    .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(badgeTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
 
             if let head = queued.first {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(head.displayTitle)
+                    Text(safePreviewTitle(for: head))
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
-                    Text("\(store.t(.queueReadyCommandV)) • \(store.tf(.pasteQueueLabel, queued.count))")
+                    Text("\(statusLabel) • \(store.tf(.pasteQueueLabel, queued.count))")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color(nsColor: .systemGreen))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(statusTint)
                 }
             } else {
                 Text(store.t(.queueRecordingBadge))
@@ -281,13 +347,15 @@ struct PasteQueueFloatingView: View {
                     disabled: false
                 ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.skipNextQueuedItem()
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        store.skipNextQueuedItem()
+                    }
                 }
             }
 
             QueueMiniIconButton(
                 systemName: "chevron.down",
-                tooltip: store.t(.pasteQueueLabel),
+                tooltip: store.tf(.pasteQueueLabel, queued.count),
                 disabled: false
             ) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -299,8 +367,10 @@ struct PasteQueueFloatingView: View {
                 tooltip: store.t(.clearQueue),
                 disabled: false
             ) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.clearPasteQueue()
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                    store.clearPasteQueue()
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -324,6 +394,7 @@ struct PasteQueueFloatingView: View {
 
                 Text(store.tf(.pasteQueueLabel, queued.count))
                     .font(.system(size: 12.5, weight: .bold))
+                    .monospacedDigit()
                     .contentTransition(.numericText())
 
                 Spacer()
@@ -333,16 +404,11 @@ struct PasteQueueFloatingView: View {
                     store.toggleQueueRecording()
                 } label: {
                     HStack(spacing: 4) {
-                        ZStack {
-                            if store.isQueueRecording {
-                                Circle()
-                                    .fill(Color.red.opacity(recPulse ? 0.05 : 0.45))
-                                    .frame(width: recPulse ? 11 : 6, height: recPulse ? 11 : 6)
-                            }
-                            Circle()
-                                .fill(store.isQueueRecording ? Color.red : Color.secondary.opacity(0.6))
-                                .frame(width: 6, height: 6)
-                        }
+                        KlipraStatusDot(
+                            color: store.isQueueRecording ? .red : .secondary.opacity(0.6),
+                            size: 6,
+                            isPulsing: store.isQueueRecording
+                        )
                         .frame(width: 10, height: 10)
                         Text(store.t(store.isQueueRecording ? .queueRecordingBadge : .queueStartRecording))
                             .font(.system(size: 10, weight: .semibold))
@@ -354,9 +420,14 @@ struct PasteQueueFloatingView: View {
                             .fill(store.isQueueRecording ? Color.red.opacity(0.16) : Color.primary.opacity(0.07))
                     )
                     .foregroundStyle(store.isQueueRecording ? .red : .secondary)
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.94))
+                .klipraHoverEffect(brightness: 0.06)
                 .help(store.t(.queueRecordTooltip))
+                .accessibilityLabel(store.t(.queueRecordTooltip))
+                .accessibilityValue(store.t(store.isQueueRecording ? .queueRecordingBadge : .queueStartRecording))
+                .accessibilityAddTraits(store.isQueueRecording ? .isSelected : [])
 
                 QueueMiniIconButton(
                     systemName: "chevron.up",
@@ -372,8 +443,10 @@ struct PasteQueueFloatingView: View {
                     tooltip: store.t(.clearQueue),
                     disabled: false
                 ) {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.clearPasteQueue()
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        store.clearPasteQueue()
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -387,20 +460,22 @@ struct PasteQueueFloatingView: View {
                 let total = store.queueSessionCompleted + queued.count
                 let progress = Double(store.queueSessionCompleted) / Double(max(1, total))
                 let percent = Int(round(progress * 100))
+                let progressTint = store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
                 HStack(spacing: 8) {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.08))
                             Capsule()
-                                .fill(Color(nsColor: .systemGreen))
+                                .fill(progressTint)
                                 .frame(width: max(4, geo.size.width * progress))
+                                .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: progress)
                         }
                     }
                     .frame(height: 4)
 
                     Text("\(store.queueSessionCompleted)/\(total) · \(percent)%")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(nsColor: .systemGreen))
+                        .foregroundStyle(progressTint)
                         .contentTransition(.numericText())
                         .monospacedDigit()
                 }
@@ -410,6 +485,8 @@ struct PasteQueueFloatingView: View {
 
             if let head = queued.first {
                 // Hero UP NEXT (#1) Card
+                let headAccent = store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)
+                let statusAccent = (store.isQueueCommandVMonitorActive && !store.isQueuePaused) ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text("#1")
@@ -417,23 +494,23 @@ struct PasteQueueFloatingView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(Color(nsColor: .systemGreen), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .background(headAccent, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                         Text(store.t(.queueUpNext))
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: .systemGreen))
+                            .foregroundStyle(headAccent)
 
                         Spacer()
 
                         Text(store.isQueuePaused
                              ? store.t(.queuePausedBadge)
-                             : (store.isQueueCommandVMonitorActive ? store.t(.queueReadyCommandV) : "⌃⌘P"))
+                             : (store.isQueueCommandVMonitorActive ? store.t(.queueReadyCommandV) : store.settings.shortcuts.pasteNextQueue.compactKeys))
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(store.isQueuePaused ? .secondary : (store.isQueueCommandVMonitorActive ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange)))
+                            .foregroundStyle(statusAccent)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
-                                (store.isQueuePaused ? Color.secondary : (store.isQueueCommandVMonitorActive ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))).opacity(0.14),
+                                statusAccent.opacity(0.14),
                                 in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                             )
                     }
@@ -455,17 +532,12 @@ struct PasteQueueFloatingView: View {
                         Spacer(minLength: 4)
 
                         VStack(spacing: 4) {
-                            Button {
+                            QueueSkipNextButton(tooltip: store.t(.queueSkipNext)) {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                store.skipNextQueuedItem()
-                            } label: {
-                                Image(systemName: "forward.end.fill")
-                                    .font(.system(size: 10))
-                                    .frame(width: 24, height: 22)
-                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                                    store.skipNextQueuedItem()
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .help(store.t(.queueSkipNext))
                         }
                     }
                 }
@@ -481,7 +553,7 @@ struct PasteQueueFloatingView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 9)
                 .id(head.id)
-                .transition(.asymmetric(
+                .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .move(edge: .bottom).combined(with: .opacity),
                     removal: .move(edge: .leading).combined(with: .opacity)
                 ))
@@ -489,48 +561,28 @@ struct PasteQueueFloatingView: View {
                 // Upcoming Items (#2, #3, ...)
                 if queued.count > 1 {
                     ScrollView {
-                        VStack(spacing: 4) {
+                        LazyVStack(spacing: 4) {
                             ForEach(Array(queued.dropFirst().enumerated()), id: \.element.id) { offset, clip in
                                 let displayIndex = offset + 2
-                                HStack(spacing: 7) {
-                                    Text("#\(displayIndex)")
-                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 22)
-
-                                    miniPreviewBadge(for: clip, size: 22)
-
-                                    Text(safePreviewTitle(for: clip))
-                                        .font(.system(size: 11.5))
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                                    Button {
+                                FloatingQueueUpcomingRow(
+                                    displayIndex: displayIndex,
+                                    title: safePreviewTitle(for: clip),
+                                    promoteTooltip: store.t(.queuePromoteFirst),
+                                    removeTooltip: store.t(.removeFromQueue),
+                                    badge: { miniPreviewBadge(for: clip, size: 22) },
+                                    onPromote: {
                                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                        store.promoteQueuedItemToFront(clip.id)
-                                    } label: {
-                                        Image(systemName: "arrow.up.to.line")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 20, height: 20)
+                                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                                            store.promoteQueuedItemToFront(clip.id)
+                                        }
+                                    },
+                                    onRemove: {
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                                            store.removeFromPasteQueue(clip.id)
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .help(store.t(.queuePromoteFirst))
-
-                                    Button {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                        store.removeFromPasteQueue(clip.id)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 18, height: 18)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                                )
                             }
                         }
                         .padding(.horizontal, 10)
@@ -571,6 +623,7 @@ struct PasteQueueFloatingView: View {
                     .controlSize(.mini)
 
                     Button {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         store.retryQueueCommandVMonitor()
                     } label: {
                         Image(systemName: "arrow.clockwise")
@@ -579,6 +632,7 @@ struct PasteQueueFloatingView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
                     .help(store.t(.refresh))
+                    .accessibilityLabel(store.t(.refresh))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -591,19 +645,26 @@ struct PasteQueueFloatingView: View {
             // Bottom Mini Toolbar
             HStack(spacing: 8) {
                 Button {
-                    store.toggleQueuePause()
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        store.toggleQueuePause()
+                    }
                 } label: {
                     Label(store.t(store.isQueuePaused ? .queueResumeToggle : .queuePauseToggle),
                           systemImage: store.isQueuePaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 10, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(store.isQueuePaused ? Color.orange : .secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.94))
+                .klipraHoverEffect(idleOpacity: 0.86, hoverOpacity: 1.0)
                 .disabled(queued.isEmpty)
+                .opacity(queued.isEmpty ? 0.40 : 1.0)
 
                 Menu {
                     ForEach(QueueAfterPasteKey.allCases) { mode in
                         Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             store.queueAfterPasteKey = mode
                         } label: {
                             Label(mode.badge, systemImage: store.queueAfterPasteKey == mode ? "checkmark" : "return")
@@ -634,7 +695,9 @@ struct PasteQueueFloatingView: View {
                     disabled: queued.count < 2
                 ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    store.reversePasteQueue()
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        store.reversePasteQueue()
+                    }
                 }
 
                 QueueMiniIconButton(
@@ -667,7 +730,7 @@ struct PasteQueueFloatingView: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(c)
                 .frame(width: size, height: size)
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
         } else if (item.type == .image || item.type == .screenshot),
                   let thumb = store.storage.loadThumbnail(item: item) {
             Image(nsImage: thumb)
@@ -701,17 +764,123 @@ private struct QueueMiniIconButton: View {
             Image(systemName: systemName)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(isHovering && !disabled ? .primary : .secondary)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 22, height: 22)
                 .background(
                     Circle()
                         .fill(isHovering && !disabled ? Color.primary.opacity(0.09) : Color.clear)
                 )
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .contentShape(Circle())
+                .animation(KlipraMotion.hover, value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1.0)
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
+    }
+}
+
+private struct FloatingQueueUpcomingRow<Badge: View>: View {
+    let displayIndex: Int
+    let title: String
+    let promoteTooltip: String
+    let removeTooltip: String
+    @ViewBuilder let badge: () -> Badge
+    let onPromote: () -> Void
+    let onRemove: () -> Void
+
+    @State private var isHoveringRow = false
+    @State private var isHoveringPromote = false
+    @State private var isHoveringRemove = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text("#\(displayIndex)")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+
+            badge()
+
+            Text(title)
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onPromote) {
+                Image(systemName: "arrow.up.to.line")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isHoveringPromote ? Color.accentColor : .secondary)
+                    .frame(width: 20, height: 20)
+                    .background(
+                        Circle().fill(isHoveringPromote ? Color.accentColor.opacity(0.14) : Color.clear)
+                    )
+                    .contentShape(Circle())
+                    .animation(KlipraMotion.hover, value: isHoveringPromote)
+            }
+            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.88))
+            .onHover { isHoveringPromote = $0 }
+            .help(promoteTooltip)
+            .accessibilityLabel(promoteTooltip)
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(isHoveringRemove ? Color.red : .secondary)
+                    .frame(width: 19, height: 19)
+                    .background(
+                        Circle().fill(isHoveringRemove ? Color.red.opacity(0.14) : Color.clear)
+                    )
+                    .contentShape(Circle())
+                    .animation(KlipraMotion.hover, value: isHoveringRemove)
+            }
+            .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.88))
+            .onHover { isHoveringRemove = $0 }
+            .help(removeTooltip)
+            .accessibilityLabel(removeTooltip)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            Color.primary.opacity(isHoveringRow ? 0.085 : 0.05),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .animation(KlipraMotion.hover, value: isHoveringRow)
+        .onHover { isHoveringRow = $0 }
+        .onDisappear {
+            isHoveringRow = false
+            isHoveringPromote = false
+            isHoveringRemove = false
+        }
+    }
+}
+
+private struct QueueSkipNextButton: View {
+    let tooltip: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "forward.end.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(isHovering ? .primary : .secondary)
+                .frame(width: 24, height: 22)
+                .background(
+                    Color.primary.opacity(isHovering ? 0.14 : 0.08),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
         .help(tooltip)
         .accessibilityLabel(tooltip)
     }

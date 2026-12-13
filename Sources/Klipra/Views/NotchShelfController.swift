@@ -52,7 +52,7 @@ final class NotchHoverContainerView: NSView {
         }
         let area = NSTrackingArea(
             rect: activeTrackingRect,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
+            options: [.mouseEnteredAndExited, .activeAlways],
             owner: self,
             userInfo: nil
         )
@@ -68,11 +68,6 @@ final class NotchHoverContainerView: NSView {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         onHoverChanged?(false)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        onHoverChanged?(true)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -98,6 +93,8 @@ final class NotchShelfController: NSObject {
     private let onOpenTimeline: () -> Void
     private var panel: NotchPanel?
     nonisolated(unsafe) private var hoverWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var trailingHoverEvalWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var globalHoverDispatchPending: Bool = false
     nonisolated(unsafe) private var shrinkPanelWorkItem: DispatchWorkItem?
     nonisolated(unsafe) private var pulseDismissWorkItem: DispatchWorkItem?
     nonisolated(unsafe) private var keyMonitor: Any?
@@ -105,6 +102,10 @@ final class NotchShelfController: NSObject {
     nonisolated(unsafe) private var outsideClickMonitor: Any?
     nonisolated(unsafe) private var globalMouseMonitor: Any?
     nonisolated(unsafe) private var localMouseMonitor: Any?
+    private var lastHoverEvalTime: CFAbsoluteTime = 0
+    private var lastHoverEvalPoint: NSPoint = .zero
+    private var lastHoverEvalButtons: Int = 0
+    private var cachedCollapsedHotZones: (timestamp: CFAbsoluteTime, request: NotchLayoutRequest, builtInOnly: Bool, entries: [(screenID: CGDirectDisplayID, rect: NSRect, suppressed: Bool)])?
     private var lastCursorInsideHotZone: Bool = false
     private var suppressAutoExpandUntil: Date = .distantPast
     private var scrollAccumulator: CGFloat = 0
@@ -113,9 +114,13 @@ final class NotchShelfController: NSObject {
     private var lastKnownTopClipID: UUID?
     private var collapsedPeekIndex: Int = 0
     private var forceShowInFullScreen: Bool = false
+    /// Set when the shelf is opened by the hotkey with the cursor elsewhere. Hover-collapse stays off until the
+    /// cursor has entered the shelf once; otherwise the first small mouse movement closed it within ~0.5 s.
+    private var awaitingFirstHoverAfterKeyboardOpen: Bool = false
     private var lastHotZoneEntryTime: Date = .distantPast
     private var lastDisplaySwitchAt: Date = .distantPast
     private var cancellables: Set<AnyCancellable> = []
+    private static let quickSlotKeyCodeMap: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8]
 
     init(store: ClipboardStore, onOpenTimeline: @escaping () -> Void) {
         self.store = store
@@ -174,6 +179,7 @@ final class NotchShelfController: NSObject {
         // Subtle Dynamic Island live pulse whenever a new clip is captured while collapsed
         store.$clips
             .map(\.first)
+            .removeDuplicates { $0?.id == $1?.id }
             .receive(on: RunLoop.main)
             .sink { [weak self] topClip in
                 guard let self else { return }
@@ -281,6 +287,7 @@ final class NotchShelfController: NSObject {
 
     deinit {
         hoverWorkItem?.cancel()
+        trailingHoverEvalWorkItem?.cancel()
         shrinkPanelWorkItem?.cancel()
         pulseDismissWorkItem?.cancel()
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
@@ -311,12 +318,15 @@ final class NotchShelfController: NSObject {
         removeInteractionMonitors()
         removePersistentHoverMonitors()
         lastCursorInsideHotZone = false
+        forceShowInFullScreen = false
+        awaitingFirstHoverAfterKeyboardOpen = false
         notchModel.isPinnedOpen = false
         notchModel.isExpanded = false
         notchModel.isHoveringPill = false
         notchModel.isMagneticNear = false
         notchModel.isDragWakeActive = false
         notchModel.capturePulseClip = nil
+        notchModel.collapsedPeekLabel = nil
         panel?.orderOut(nil)
     }
 
@@ -325,11 +335,13 @@ final class NotchShelfController: NSObject {
             forceShowInFullScreen = true
             show()
             expandAnimated()
+            awaitingFirstHoverAfterKeyboardOpen = !isCursorInsideCurrentHotZone()
         } else if notchModel.isExpanded {
             collapse(force: true)
         } else {
             forceShowInFullScreen = true
             expandAnimated()
+            awaitingFirstHoverAfterKeyboardOpen = !isCursorInsideCurrentHotZone()
         }
     }
 
@@ -346,7 +358,7 @@ final class NotchShelfController: NSObject {
         notchModel.collapsedPeekLabel = nil
         updatePanelFrame(expanded: true, pulsing: false, followCursorScreen: true)
         performHaptic(.generic)
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = KlipraMotion.systemReduceMotion
         let expandAnim = store.settings.notchAnimationStyle.expandAnimation(reduceMotion: reduceMotion)
         withAnimation(expandAnim) {
             notchModel.isExpanded = true
@@ -359,6 +371,7 @@ final class NotchShelfController: NSObject {
         if !force && notchModel.isPinnedOpen {
             return
         }
+        awaitingFirstHoverAfterKeyboardOpen = false
         hoverWorkItem?.cancel()
         hoverWorkItem = nil
         if force {
@@ -371,7 +384,7 @@ final class NotchShelfController: NSObject {
         notchModel.isDragWakeActive = false
         notchModel.showStyleDrawer = false
         notchModel.showInlineInspector = false
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = KlipraMotion.systemReduceMotion
         let collapseAnim = store.settings.notchAnimationStyle.collapseAnimation(reduceMotion: reduceMotion)
         withAnimation(collapseAnim) {
             notchModel.isExpanded = false
@@ -387,10 +400,10 @@ final class NotchShelfController: NSObject {
         pulseDismissWorkItem?.cancel()
         notchModel.collapsedPeekLabel = peekLabel
         updatePanelFrame(expanded: false, pulsing: true)
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = KlipraMotion.systemReduceMotion
         withAnimation(
             reduceMotion
-                ? .easeOut(duration: 0.14)
+                ? KlipraMotion.micro
                 : store.settings.notchAnimationStyle.expandAnimation(reduceMotion: false)
         ) {
             notchModel.capturePulseClip = clip
@@ -407,7 +420,7 @@ final class NotchShelfController: NSObject {
                 self.schedulePulseDismiss(after: 1.2)
                 return
             }
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            withAnimation(KlipraMotion.gentle(reduceMotion: KlipraMotion.systemReduceMotion)) {
                 self.notchModel.capturePulseClip = nil
                 self.notchModel.collapsedPeekLabel = nil
             }
@@ -417,6 +430,7 @@ final class NotchShelfController: NSObject {
     }
 
     private func handleExpansionChanged(_ expanded: Bool) {
+        invalidateHotZoneCache()
         panel?.allowKeyFocus = expanded
 
         if expanded {
@@ -444,7 +458,7 @@ final class NotchShelfController: NSObject {
             notchModel.searchQuery = ""
             notchModel.quickTypeFilter = nil
             // Wait for the SwiftUI morphing collapse animation to finish before shrinking the NSPanel
-            scheduleCollapsedFrameShrink(delay: 0.36)
+            scheduleCollapsedFrameShrink(delay: KlipraMotion.systemReduceMotion ? 0.14 : 0.36)
 
             let shouldSuppress = suppressFocusRestoreOnNextCollapse
             suppressFocusRestoreOnNextCollapse = false
@@ -458,6 +472,14 @@ final class NotchShelfController: NSObject {
                prev.bundleIdentifier != Bundle.main.bundleIdentifier,
                NSApp.isActive {
                 prev.activate(options: [])
+            } else if let timeline = NSApp.windows.first(where: { $0 is QuickPastePanel && $0.isVisible }) {
+                // The expanded notch took key focus from the open timeline; hand it back so arrows/Return/Esc work.
+                timeline.makeKeyAndOrderFront(nil)
+            }
+
+            // Summoned by hotkey while the Notch Shelf feature is off: remove the pill again once closed.
+            if !store.settings.notchShelfEnabled {
+                hide()
             }
         }
     }
@@ -479,7 +501,11 @@ final class NotchShelfController: NSObject {
             NotchShelfView(
                 notchModel: notchModel,
                 onOpenTimeline: { [weak self] in
-                    self?.suppressFocusRestoreOnNextCollapse = true
+                    // Only arm the flag if a collapse will actually happen; when already collapsed nothing
+                    // would clear it, and the next real collapse would skip restoring focus.
+                    if self?.notchModel.isExpanded == true {
+                        self?.suppressFocusRestoreOnNextCollapse = true
+                    }
                     self?.collapse(force: true)
                     self?.onOpenTimeline()
                 },
@@ -491,7 +517,7 @@ final class NotchShelfController: NSObject {
                 },
                 onHoverChanged: { [weak self] _ in
                     DispatchQueue.main.async { [weak self] in
-                        self?.evaluateCursorHoverState()
+                        self?.scheduleCoalescedHoverEvaluation(immediate: true)
                     }
                 }
             )
@@ -512,9 +538,7 @@ final class NotchShelfController: NSObject {
         container.addSubview(hosting)
 
         container.onHoverChanged = { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.evaluateCursorHoverState()
-            }
+            self?.scheduleCoalescedHoverEvaluation(immediate: true)
         }
         container.onScrollWheel = { [weak self] event in
             guard let self else { return false }
@@ -596,6 +620,7 @@ final class NotchShelfController: NSObject {
     }
 
     private func updatePanelFrame(expanded: Bool, pulsing: Bool = false, followCursorScreen: Bool = false) {
+        invalidateHotZoneCache()
         guard let panel else { return }
         guard let screen = targetScreen(followCursor: followCursorScreen) else { return }
 
@@ -702,7 +727,7 @@ final class NotchShelfController: NSObject {
         let isEditingText = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let shortcuts = store.settings.shortcuts
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = KlipraMotion.systemReduceMotion
         let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
 
         // Cmd+W -> Collapse Notch Shelf cleanly (standard macOS panel close)
@@ -725,9 +750,12 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
-        // Custom Cycle Notch Mode shortcut (default Cmd+M)
-        if shortcuts.cycleNotchMode.matches(event) {
-            let nextMode = store.settings.notchShelfMode.next
+        // Custom Cycle Notch Mode shortcut (default Cmd+M; Shift reverses any non-Shift binding)
+        let isReverseModeCycle = shortcuts.cycleNotchMode.matchesWithAddedShift(event)
+        if shortcuts.cycleNotchMode.matches(event) || isReverseModeCycle {
+            let nextMode = isReverseModeCycle
+                ? store.settings.notchShelfMode.previous
+                : store.settings.notchShelfMode.next
             performHaptic(.alignment)
             withAnimation(store.settings.notchAnimationStyle.expandAnimation(reduceMotion: reduceMotion)) {
                 store.settings.notchShelfMode = nextMode
@@ -740,6 +768,17 @@ final class NotchShelfController: NSObject {
             return nil
         }
 
+        // Custom Reset Filters shortcut inside expanded Notch Shelf
+        if shortcuts.resetFilters.matches(event),
+           (!notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil) {
+            performHaptic(.alignment)
+            withAnimation(KlipraMotion.micro(reduceMotion: KlipraMotion.systemReduceMotion)) {
+                notchModel.searchQuery = ""
+                notchModel.quickTypeFilter = nil
+            }
+            return nil
+        }
+
         // Custom Quick Preview shortcut (default Space) -> Unified Quick Preview across ALL 3 Notch modes!
         if shortcuts.quickPreview.matches(event) {
             let allowEmptyCommandPreview = store.settings.notchShelfMode == .commandList && notchModel.searchQuery.isEmpty
@@ -747,17 +786,19 @@ final class NotchShelfController: NSObject {
             if canTrigger, let selected = notchModel.selectedItem(in: store) {
                 suppressFocusRestoreOnNextCollapse = true
                 collapse(force: true)
-                store.selectedClipID = selected.id
+                store.selectClipIfNeeded(selected.id)
                 store.previewClipID = selected.id
                 return nil
             }
         }
 
-        // Cmd+S -> Cycle Notch Visual Style live with subtle confirmation banner
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "s" {
-            let nextStyle = store.settings.notchVisualStyle.next
+        // Cmd+S / Shift+Cmd+S -> Cycle Notch Visual Style live with subtle confirmation banner
+        if (modifiers == .command || modifiers == [.command, .shift]), event.charactersIgnoringModifiers?.lowercased() == "s" {
+            let nextStyle = modifiers.contains(.shift)
+                ? store.settings.notchVisualStyle.previous
+                : store.settings.notchVisualStyle.next
             performHaptic(.alignment)
-            withAnimation(.easeInOut(duration: 0.22)) {
+            withAnimation(KlipraMotion.styleSwitch(reduceMotion: reduceMotion)) {
                 store.settings.notchVisualStyle = nextStyle
             }
             notchModel.triggerStyleSwitchBanner(
@@ -768,9 +809,15 @@ final class NotchShelfController: NSObject {
 
         // Custom Undo Delete shortcut (default Cmd+Z)
         if (!isEditingText || notchModel.searchQuery.isEmpty), shortcuts.undoDelete.matches(event) {
-            if store.undoLastDelete() {
+            var restored = false
+            withAnimation(selAnim) {
+                restored = store.undoLastDelete()
+                if restored {
+                    notchModel.ensureValidSelection(from: store)
+                }
+            }
+            if restored {
                 performHaptic(.levelChange)
-                notchModel.ensureValidSelection(from: store)
                 return nil
             }
         }
@@ -793,6 +840,20 @@ final class NotchShelfController: NSObject {
             store.copyClipWithoutClosing(selected)
             notchModel.triggerPastedFeedback(for: selected.id)
             performHaptic(.levelChange)
+            return nil
+        }
+
+        // Cmd+D -> Duplicate selected item in place (consistent with Timeline & Quick Preview)
+        if (!isEditingText || notchModel.searchQuery.isEmpty),
+           modifiers == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "d",
+           let selected = notchModel.selectedItem(in: store) {
+            performHaptic(.alignment)
+            withAnimation(selAnim) {
+                store.duplicateClip(selected)
+                notchModel.selectItemIfNeeded(store.clips.first?.id)
+                notchModel.ensureValidSelection(from: store)
+            }
             return nil
         }
 
@@ -842,7 +903,7 @@ final class NotchShelfController: NSObject {
                     notchModel.showStyleDrawer = false
                 }
             } else if !notchModel.searchQuery.isEmpty || notchModel.quickTypeFilter != nil {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(KlipraMotion.contentSwitch(reduceMotion: KlipraMotion.systemReduceMotion)) {
                     notchModel.searchQuery = ""
                     notchModel.quickTypeFilter = nil
                 }
@@ -903,6 +964,9 @@ final class NotchShelfController: NSObject {
                 }
                 if notchModel.selectedItemID != prev {
                     performHaptic(.alignment)
+                } else if mode == .wingTabs {
+                    performHaptic(.alignment)
+                    notchModel.triggerEdgeBounce(direction: -1)
                 }
                 return nil
             } else if isEditingText {
@@ -920,6 +984,9 @@ final class NotchShelfController: NSObject {
                 }
                 if notchModel.selectedItemID != prev {
                     performHaptic(.alignment)
+                } else if mode == .wingTabs {
+                    performHaptic(.alignment)
+                    notchModel.triggerEdgeBounce(direction: 1)
                 }
                 return nil
             }
@@ -943,8 +1010,7 @@ final class NotchShelfController: NSObject {
         case 18, 19, 20, 21, 23, 22, 26, 28, 25: // 1..9 (when not typing) or Cmd+1..9 -> Instant paste slot (Option+Cmd -> queue)
             let isBareDigit = !isEditingText && modifiers.isEmpty
             if isBareDigit || modifiers == .command || modifiers == [.command, .option] {
-                let map: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8]
-                if let idx = map[event.keyCode] {
+                if let idx = Self.quickSlotKeyCodeMap[event.keyCode] {
                     let list = notchModel.items(from: store)
                     if idx < list.count {
                         let target = list[idx]
@@ -1021,7 +1087,7 @@ final class NotchShelfController: NSObject {
         case 51: // Bare Backspace (when not typing) -> Delete selected item
             if !isEditingText, modifiers.isEmpty, let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.generic)
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                     store.deleteClip(selected)
                     notchModel.ensureValidSelection(from: store)
                 }
@@ -1093,7 +1159,7 @@ final class NotchShelfController: NSObject {
 
         guard abs(dominantDelta) > 0.01 else { return true }
 
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = KlipraMotion.systemReduceMotion
         let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
 
         let applyScrollStep: (Int) -> Void = { [weak self] step in
@@ -1124,6 +1190,9 @@ final class NotchShelfController: NSObject {
             return true
         }
 
+        if scrollAccumulator != 0 && (scrollAccumulator > 0) != (dominantDelta > 0) {
+            scrollAccumulator = 0
+        }
         scrollAccumulator += dominantDelta
         let threshold: CGFloat = (mode == .wingTabs) ? 26 : 32
         if abs(scrollAccumulator) >= threshold {
@@ -1135,22 +1204,85 @@ final class NotchShelfController: NSObject {
 
     // MARK: - Unified Screen-Coordinate Hover Tracking (Zero-Drop, Zero-Race)
 
+    private func invalidateHotZoneCache() {
+        cachedCollapsedHotZones = nil
+    }
+
+    private func screenDisplayID(_ screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+    }
+
+    private func scheduleCoalescedHoverEvaluation(immediate: Bool = false) {
+        guard store.settings.notchShelfEnabled, panel != nil else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        let mouseLoc = NSEvent.mouseLocation
+        let buttons = NSEvent.pressedMouseButtons
+        let buttonsChanged = buttons != lastHoverEvalButtons
+
+        if !immediate && !buttonsChanged {
+            let dx = mouseLoc.x - lastHoverEvalPoint.x
+            let dy = mouseLoc.y - lastHoverEvalPoint.y
+            if (dx * dx + dy * dy) < 2.25 {
+                return
+            }
+        }
+
+        let minInterval: CFAbsoluteTime = 1.0 / 45.0
+        let elapsed = now - lastHoverEvalTime
+        if immediate || buttonsChanged || elapsed >= minInterval {
+            trailingHoverEvalWorkItem?.cancel()
+            trailingHoverEvalWorkItem = nil
+            lastHoverEvalTime = now
+            lastHoverEvalPoint = mouseLoc
+            lastHoverEvalButtons = buttons
+            evaluateCursorHoverState(mouseLoc: mouseLoc, isDraggingNow: buttons != 0)
+            return
+        }
+
+        guard trailingHoverEvalWorkItem == nil else { return }
+        let remaining = max(0.008, minInterval - elapsed)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.trailingHoverEvalWorkItem = nil
+            let loc = NSEvent.mouseLocation
+            let btns = NSEvent.pressedMouseButtons
+            self.lastHoverEvalTime = CFAbsoluteTimeGetCurrent()
+            self.lastHoverEvalPoint = loc
+            self.lastHoverEvalButtons = btns
+            self.evaluateCursorHoverState(mouseLoc: loc, isDraggingNow: btns != 0)
+        }
+        trailingHoverEvalWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
     private func installPersistentHoverMonitors() {
         guard globalMouseMonitor == nil, localMouseMonitor == nil else { return }
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.evaluateCursorHoverState()
+            guard let self else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self.scheduleCoalescedHoverEvaluation()
+                }
+            } else if !self.globalHoverDispatchPending {
+                self.globalHoverDispatchPending = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.globalHoverDispatchPending = false
+                    self.scheduleCoalescedHoverEvaluation()
+                }
             }
         }
 
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
-            self?.evaluateCursorHoverState()
+            self?.scheduleCoalescedHoverEvaluation()
             return event
         }
     }
 
     private func removePersistentHoverMonitors() {
+        trailingHoverEvalWorkItem?.cancel()
+        trailingHoverEvalWorkItem = nil
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
@@ -1173,34 +1305,52 @@ final class NotchShelfController: NSObject {
         return solution.hotZoneRect
     }
 
-    private func isCursorInsideCurrentHotZone() -> Bool {
-        guard store.settings.notchShelfEnabled, let panel else { return false }
-        let mouseLoc = NSEvent.mouseLocation
+    private func collapsedHotZoneEntries(screens: [NSScreen], builtInOnly: Bool) -> [(screenID: CGDirectDisplayID, rect: NSRect, suppressed: Bool)] {
+        let now = CFAbsoluteTimeGetCurrent()
+        let request = makeLayoutRequest(expanded: false, pulsing: notchModel.capturePulseClip != nil)
+        if let cached = cachedCollapsedHotZones,
+           (now - cached.timestamp) < 0.25,
+           cached.request == request,
+           cached.builtInOnly == builtInOnly,
+           cached.entries.count == screens.count {
+            return cached.entries
+        }
+        let entries: [(screenID: CGDirectDisplayID, rect: NSRect, suppressed: Bool)] = screens.map { screen in
+            let metrics = NotchScreenMetrics.from(screen: screen)
+            let sol = NotchGeometryEngine.solve(screen: metrics, request: request)
+            return (screenDisplayID(screen), sol.hotZoneRect, sol.isSuppressedForFullScreen)
+        }
+        cachedCollapsedHotZones = (now, request, builtInOnly, entries)
+        return entries
+    }
+
+    private func resolveCurrentHotZone(mouseLoc: NSPoint) -> (inside: Bool, collapsedRect: NSRect?) {
+        guard store.settings.notchShelfEnabled, let panel else { return (false, nil) }
         if !notchModel.isExpanded {
-            let externalMode = store.settings.notchExternalDisplayMode
-            if externalMode == .builtInOnly,
-               let notchScreen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
-                let metrics = NotchScreenMetrics.from(screen: notchScreen)
-                let sol = NotchGeometryEngine.solve(
-                    screen: metrics,
-                    request: makeLayoutRequest(expanded: false, pulsing: notchModel.capturePulseClip != nil)
-                )
-                guard !sol.isSuppressedForFullScreen else { return false }
+            let screens = NSScreen.screens
+            guard !screens.isEmpty else { return (false, nil) }
+            let builtInOnly = store.settings.notchExternalDisplayMode == .builtInOnly
+            let entries = collapsedHotZoneEntries(screens: screens, builtInOnly: builtInOnly)
+
+            let activeScreen = panel.screen ?? NSScreen.main ?? screens.first
+            let activeScreenID = activeScreen.map(screenDisplayID)
+            let activeEntry = activeScreenID.flatMap { id in entries.first(where: { $0.screenID == id }) }
+            let collapsedRect = (activeEntry.map { $0.suppressed ? nil : $0.rect }) ?? nil
+
+            if builtInOnly,
+               let notchIndex = screens.firstIndex(where: { $0.safeAreaInsets.top > 0 }) {
+                let notchScreen = screens[notchIndex]
+                let entry = entries[notchIndex]
+                guard !entry.suppressed else { return (false, nil) }
                 if panel.screen !== notchScreen || !panel.isVisible {
                     updatePanelFrame(expanded: false, pulsing: notchModel.capturePulseClip != nil, followCursorScreen: false)
                 }
-                return sol.hotZoneRect.contains(mouseLoc)
+                return (entry.rect.contains(mouseLoc), entry.rect)
             }
             // Multi-monitor awareness: if the cursor enters the top-center notch zone of any non-fullscreen
             // screen, smoothly reposition & restore the collapsed shelf to that screen automatically.
-            if let matchedScreen = NSScreen.screens.first(where: { screen in
-                let metrics = NotchScreenMetrics.from(screen: screen)
-                let sol = NotchGeometryEngine.solve(
-                    screen: metrics,
-                    request: makeLayoutRequest(expanded: false, pulsing: notchModel.capturePulseClip != nil)
-                )
-                return !sol.isSuppressedForFullScreen && sol.hotZoneRect.contains(mouseLoc)
-            }) {
+            if let matchedIndex = entries.firstIndex(where: { !$0.suppressed && $0.rect.contains(mouseLoc) }) {
+                let matchedScreen = screens[matchedIndex]
                 if panel.screen !== matchedScreen || !panel.isVisible {
                     let now = Date()
                     if now.timeIntervalSince(lastDisplaySwitchAt) >= 0.12 {
@@ -1208,14 +1358,18 @@ final class NotchShelfController: NSObject {
                         updatePanelFrame(expanded: false, pulsing: notchModel.capturePulseClip != nil, followCursorScreen: true)
                     }
                 }
-                return true
+                return (true, entries[matchedIndex].rect)
             }
-            return false
+            return (false, collapsedRect)
         }
-        guard panel.isVisible else { return false }
+        guard panel.isVisible else { return (false, nil) }
         let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen else { return false }
-        return currentHotZoneRect(on: screen).contains(mouseLoc)
+        guard let screen else { return (false, nil) }
+        return (currentHotZoneRect(on: screen).contains(mouseLoc), nil)
+    }
+
+    private func isCursorInsideCurrentHotZone() -> Bool {
+        resolveCurrentHotZone(mouseLoc: NSEvent.mouseLocation).inside
     }
 
     private func hasActivePopUpMenu() -> Bool {
@@ -1234,35 +1388,30 @@ final class NotchShelfController: NSObject {
         return store.settings.notchShelfMode == .commandList && editingText && !notchModel.searchQuery.isEmpty
     }
 
-    private func isCursorInExpandedHalo(expandX: CGFloat, expandY: CGFloat) -> Bool {
-        guard store.settings.notchShelfEnabled, let panel, !notchModel.isExpanded else { return false }
-        let mouseLoc = NSEvent.mouseLocation
-        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen else { return false }
-        let metrics = NotchScreenMetrics.from(screen: screen)
-        let sol = NotchGeometryEngine.solve(
-            screen: metrics,
-            request: makeLayoutRequest(expanded: false, pulsing: notchModel.capturePulseClip != nil)
-        )
-        guard !sol.isSuppressedForFullScreen else { return false }
+    private func isPoint(_ point: NSPoint, insideExpandedHaloOf rect: NSRect?, expandX: CGFloat, expandY: CGFloat) -> Bool {
+        guard let rect else { return false }
         let halo = NSRect(
-            x: sol.hotZoneRect.minX - expandX,
-            y: sol.hotZoneRect.minY - expandY,
-            width: sol.hotZoneRect.width + expandX * 2,
-            height: sol.hotZoneRect.height + expandY
+            x: rect.minX - expandX,
+            y: rect.minY - expandY,
+            width: rect.width + expandX * 2,
+            height: rect.height + expandY
         )
-        return halo.contains(mouseLoc)
+        return halo.contains(point)
     }
 
-    private func evaluateCursorHoverState() {
+    private func evaluateCursorHoverState(
+        mouseLoc: NSPoint = NSEvent.mouseLocation,
+        isDraggingNow: Bool = NSEvent.pressedMouseButtons != 0
+    ) {
         guard store.settings.notchShelfEnabled, panel != nil else { return }
-        let inside = isCursorInsideCurrentHotZone()
-        let isDraggingNow = NSEvent.pressedMouseButtons != 0
+        let zone = resolveCurrentHotZone(mouseLoc: mouseLoc)
+        let inside = zone.inside
+        let collapsedRect = zone.collapsedRect
 
         // Reset Drag-to-Wake flag smoothly once mouse button is released and no active drop target remains
         if notchModel.isDragWakeActive && !isDraggingNow && !notchModel.isDropTargeted {
             withAnimation(store.settings.notchAnimationStyle.selectionAnimation(
-                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                reduceMotion: KlipraMotion.systemReduceMotion
             )) {
                 notchModel.isDragWakeActive = false
             }
@@ -1270,24 +1419,24 @@ final class NotchShelfController: NSObject {
 
         // Magnetic Hover Pull: subtle 3pt expansion as cursor approaches the collapsed Notch halo
         if !notchModel.isExpanded {
-            let nearMagnetic = inside || isCursorInExpandedHalo(expandX: 28, expandY: 18)
-            let anim = store.settings.notchAnimationStyle.selectionAnimation(
-                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            )
-            if notchModel.isMagneticNear != nearMagnetic {
+            let nearMagnetic = inside || isPoint(mouseLoc, insideExpandedHaloOf: collapsedRect, expandX: 28, expandY: 18)
+            if notchModel.isMagneticNear != nearMagnetic || notchModel.isHoveringPill != inside {
+                let anim = store.settings.notchAnimationStyle.selectionAnimation(
+                    reduceMotion: KlipraMotion.systemReduceMotion
+                )
                 withAnimation(anim) {
-                    notchModel.isMagneticNear = nearMagnetic
-                }
-            }
-            if notchModel.isHoveringPill != inside {
-                withAnimation(anim) {
-                    notchModel.isHoveringPill = inside
+                    if notchModel.isMagneticNear != nearMagnetic {
+                        notchModel.isMagneticNear = nearMagnetic
+                    }
+                    if notchModel.isHoveringPill != inside {
+                        notchModel.isHoveringPill = inside
+                    }
                 }
             }
         }
 
         // Drag-to-Wake Fast-Path: dragging any file/image/text toward the top notch corridor opens Drop Drawer immediately!
-        if !notchModel.isExpanded && isDraggingNow && (inside || isCursorInExpandedHalo(expandX: 54, expandY: 22)) {
+        if !notchModel.isExpanded && isDraggingNow && (inside || isPoint(mouseLoc, insideExpandedHaloOf: collapsedRect, expandX: 54, expandY: 22)) {
             lastCursorInsideHotZone = true
             notchModel.isDragWakeActive = true
             expandAnimated()
@@ -1306,6 +1455,7 @@ final class NotchShelfController: NSObject {
                 hoverWorkItem?.cancel()
                 hoverWorkItem = nil
                 lastCursorInsideHotZone = true
+                awaitingFirstHoverAfterKeyboardOpen = false
                 return
             }
 
@@ -1333,6 +1483,12 @@ final class NotchShelfController: NSObject {
                     hoverWorkItem?.cancel()
                     hoverWorkItem = nil
                 }
+                lastCursorInsideHotZone = false
+                return
+            }
+
+            // Opened by hotkey and never hovered yet: the cursor "leaving" is just it being elsewhere.
+            if awaitingFirstHoverAfterKeyboardOpen {
                 lastCursorInsideHotZone = false
                 return
             }

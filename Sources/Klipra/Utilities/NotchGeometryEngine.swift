@@ -10,15 +10,24 @@ struct NotchScreenMetrics: Equatable {
     let safeAreaTop: CGFloat
     /// Measured physical camera notch width when available from macOS auxiliary top areas.
     let hardwareNotchWidth: CGFloat
+    /// Whether a normal app window covers the whole screen. A hidden menu bar alone is not enough: users with
+    /// "automatically hide the menu bar" and a hidden or side Dock have `visibleFrame == frame` all the time,
+    /// and would otherwise never see the collapsed pill. Defaults to true for pure-geometry callers and tests.
+    var hasScreenCoveringAppWindow: Bool = true
 
     var hasHardwareNotch: Bool { safeAreaTop > 0 }
 
-    /// Detects native macOS full-screen apps / video players where the menu bar is auto-hidden
-    /// on a non-notch display (or completely absent from `visibleFrame.maxY`).
-    var isLikelyFullScreen: Bool {
-        guard !hasHardwareNotch else { return false }
+    /// The menu bar is absent from this screen's visible area (auto-hidden or a full-screen Space).
+    var isMenuBarHidden: Bool {
         let topDelta = abs(frame.maxY - visibleFrame.maxY)
         return topDelta < 1.0 && visibleFrame.height >= frame.height - 2.0
+    }
+
+    /// Detects native macOS full-screen apps / video players on a non-notch display: the menu bar is hidden
+    /// AND an app window fills the screen.
+    var isLikelyFullScreen: Bool {
+        guard !hasHardwareNotch else { return false }
+        return isMenuBarHidden && hasScreenCoveringAppWindow
     }
 
     @MainActor
@@ -39,12 +48,52 @@ struct NotchScreenMetrics: Equatable {
             notchWidth = safeTop > 0 ? 186 : 0
         }
 
-        return NotchScreenMetrics(
+        var metrics = NotchScreenMetrics(
             frame: frame,
             visibleFrame: visibleFrame,
             safeAreaTop: safeTop,
             hardwareNotchWidth: notchWidth
         )
+        // Only pay for the window-list query when the cheap geometry test already suggests full screen.
+        if !metrics.hasHardwareNotch && metrics.isMenuBarHidden {
+            metrics.hasScreenCoveringAppWindow = screenHasCoveringAppWindow(screen)
+        }
+        return metrics
+    }
+
+    @MainActor private static var coveringWindowCache: [CGDirectDisplayID: (time: CFAbsoluteTime, value: Bool)] = [:]
+
+    /// Looks for an on-screen, normal-level (layer 0) window of another app whose bounds match the screen.
+    /// Window bounds and layers are readable without Screen Recording permission. Cached for 0.5 s because the
+    /// notch hot-zone logic evaluates screen metrics on mouse movement.
+    @MainActor
+    private static func screenHasCoveringAppWindow(_ screen: NSScreen) -> Bool {
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        let now = CFAbsoluteTimeGetCurrent()
+        if let cached = coveringWindowCache[displayID], now - cached.time < 0.5 {
+            return cached.value
+        }
+        // CG window bounds use a top-left origin relative to the primary display.
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let screenRectCG = CGRect(
+            x: screen.frame.minX,
+            y: primaryHeight - screen.frame.maxY,
+            width: screen.frame.width,
+            height: screen.frame.height
+        )
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]]) ?? []
+        let covered = windows.contains { info in
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowOwnerPID as String] as? pid_t) != ownPID,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict) else { return false }
+            return abs(bounds.minX - screenRectCG.minX) < 1 && abs(bounds.minY - screenRectCG.minY) < 1
+                && abs(bounds.width - screenRectCG.width) < 1 && abs(bounds.height - screenRectCG.height) < 1
+        }
+        coveringWindowCache[displayID] = (now, covered)
+        return covered
     }
 }
 

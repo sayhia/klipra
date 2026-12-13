@@ -40,11 +40,18 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @EnvironmentObject private var store: ClipboardStore
     @ObservedObject private var updater = UpdateService.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var sidebarNamespace
     @State private var selectedSection: SettingsSection
     @State private var hoveredSection: SettingsSection? = nil
     @State private var newIgnoredBundleID: String = ""
+    @State private var bundleIDShakeTrigger: CGFloat = 0
     @State private var activeRecorderID: String? = nil
+    @State private var conflictShakeCounts: [String: CGFloat] = [:]
+    @State private var confirmingClearUnpinned: Bool = false
+    @State private var clearUnpinnedConfirmToken: Int = 0
+    @State private var confirmingClearAll: Bool = false
+    @State private var clearAllConfirmToken: Int = 0
     @State private var accessibilityGranted: Bool = PasteService.hasAccessibilityPermission
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var diskUsageText: String = "—"
@@ -89,8 +96,13 @@ struct SettingsView: View {
             }
             .id(selectedSection)
             .transition(.opacity)
-            .animation(.easeOut(duration: 0.14), value: selectedSection)
+            .animation(KlipraMotion.contentSwitch, value: selectedSection)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: selectedSection) { _, _ in
+                activeRecorderID = nil
+                clearAllConfirmToken += 1
+                confirmingClearAll = false
+            }
         }
         .frame(width: 700, height: 520)
         .onAppear {
@@ -101,10 +113,14 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityGranted = PasteService.hasAccessibilityPermission
         }
+        .onReceive(NotificationCenter.default.publisher(for: AppCoordinator.settingsWindowWillCloseNotification)) { _ in
+            // Ends any active recording: the recorder pill stops its key monitors when `isRecording` turns false.
+            activeRecorderID = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: AppCoordinator.selectSettingsSectionNotification)) { note in
             if let raw = note.object as? String,
                let target = SettingsSection(rawValue: raw) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                     selectedSection = target
                 }
             }
@@ -118,7 +134,7 @@ struct SettingsView: View {
                 let isHovered = hoveredSection == section
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                         selectedSection = section
                     }
                 } label: {
@@ -136,9 +152,7 @@ struct SettingsView: View {
                         Spacer(minLength: 0)
 
                         if section == .about && updater.status.hasUpdateAvailable {
-                            Circle()
-                                .fill(Color(nsColor: .systemGreen))
-                                .frame(width: 6.5, height: 6.5)
+                            KlipraStatusDot(color: Color(nsColor: .systemGreen), size: 6.5, isPulsing: true)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -154,22 +168,27 @@ struct SettingsView: View {
                         }
                     }
                     .contentShape(Rectangle())
+                    .animation(KlipraMotion.hover, value: isHovered)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.975))
                 .onHover { hovering in
                     hoveredSection = hovering ? section : (hoveredSection == section ? nil : hoveredSection)
                 }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .padding(.horizontal, 8)
             }
 
             Spacer()
 
             HStack(spacing: 5) {
-                Circle()
-                    .fill(store.isPaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen))
-                    .frame(width: 6, height: 6)
+                KlipraStatusDot(
+                    color: store.isPaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen),
+                    size: 6,
+                    isPulsing: false
+                )
                 Text(store.tf(.clipsCountFormat, store.clips.count))
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
             }
@@ -177,6 +196,9 @@ struct SettingsView: View {
             .padding(.bottom, 12)
         }
         .padding(.top, 12)
+        .onDisappear {
+            hoveredSection = nil
+        }
     }
 
     private func refreshDiskUsage() {
@@ -239,6 +261,7 @@ struct SettingsView: View {
                 HStack {
                     Image(systemName: accessibilityGranted ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(accessibilityGranted ? .green : .orange)
+                        .contentTransition(.symbolEffect(.replace))
                     Text(store.t(accessibilityGranted ? .accessibilityGrantedText : .accessibilityMissingText))
                         .font(.callout)
                     Spacer()
@@ -305,26 +328,26 @@ struct SettingsView: View {
                         .padding(.horizontal, 12)
                         .frame(height: 22)
                         .background(Color.black.opacity(0.24))
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12, style: .continuous))
 
                         // Live miniature wireframe of the selected Notch Form Mode
                         notchLiveModePreview(mode: mode, style: style, enabled: enabled)
                             .padding(.top, displayMode == .belowMenuBar ? 26 : 0)
                             .shadow(color: .black.opacity(enabled ? 0.36 : 0.12), radius: 8, y: 4)
                     }
-                    .animation(.spring(response: 0.28, dampingFraction: 0.80), value: mode)
-                    .animation(.easeInOut(duration: 0.22), value: style)
-                    .animation(.spring(response: 0.26, dampingFraction: 0.82), value: displayMode)
-                    .animation(.easeOut(duration: 0.18), value: enabled)
+                    .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: mode)
+                    .animation(KlipraMotion.styleSwitch(reduceMotion: reduceMotion), value: style)
+                    .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: displayMode)
+                    .animation(KlipraMotion.contentSwitch, value: enabled)
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .onTapGesture {
                         guard enabled else { return }
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        let all = NotchShelfMode.allCases
-                        if let idx = all.firstIndex(of: store.settings.notchShelfMode) {
-                            store.settings.notchShelfMode = all[(idx + 1) % all.count]
+                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                            store.settings.notchShelfMode = store.settings.notchShelfMode.next
                         }
                     }
+                    .accessibilityAddTraits(enabled ? .isButton : [])
 
                     HStack {
                         Text(store.t(displayMode.descriptionL10nKey))
@@ -451,12 +474,12 @@ struct SettingsView: View {
             switch mode {
             case .carousel:
                 HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2]))
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2]))
                         .frame(width: 28, height: 34)
                     ForEach(0..<4, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 5)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(Color.white.opacity(i == 0 ? 0.22 : 0.10))
-                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(i == 0 ? Color.white.opacity(0.65) : Color.clear, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(i == 0 ? Color.white.opacity(0.65) : Color.clear, lineWidth: 1))
                             .frame(width: 42, height: 34)
                     }
                 }
@@ -467,24 +490,24 @@ struct SettingsView: View {
             case .commandList:
                 // Miniature Split Inspector (Left List + Divider + Right Live Preview)
                 VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 4)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(Color.white.opacity(0.11))
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
                         .frame(height: 11)
                     HStack(spacing: 6) {
                         VStack(spacing: 3.5) {
                             ForEach(0..<4, id: \.self) { i in
                                 HStack(spacing: 3) {
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                                         .fill(Color.white.opacity(i == 0 ? 0.68 : 0.24))
                                         .frame(width: 8, height: 8)
-                                    RoundedRectangle(cornerRadius: 1.5)
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                         .fill(Color.white.opacity(i == 0 ? 0.85 : 0.30))
                                         .frame(maxWidth: .infinity, maxHeight: 3.5)
                                 }
                                 .padding(.horizontal, 3)
                                 .padding(.vertical, 2)
-                                .background(i == 0 ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
+                                .background(i == 0 ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                             }
                         }
                         .frame(width: 74)
@@ -492,13 +515,13 @@ struct SettingsView: View {
                         Rectangle().fill(Color.white.opacity(0.14)).frame(width: 0.6)
 
                         VStack(alignment: .leading, spacing: 3.5) {
-                            RoundedRectangle(cornerRadius: 3.5)
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                 .fill(Color.white.opacity(0.14))
                                 .frame(height: 28)
-                            RoundedRectangle(cornerRadius: 1.5)
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                 .fill(Color.white.opacity(0.45))
                                 .frame(width: 72, height: 3)
-                            RoundedRectangle(cornerRadius: 1.5)
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                 .fill(Color.white.opacity(0.22))
                                 .frame(width: 52, height: 2.5)
                             Spacer(minLength: 0)
@@ -523,9 +546,9 @@ struct SettingsView: View {
                     }
                     HStack(spacing: 4) {
                         ForEach(0..<4, id: \.self) { i in
-                            RoundedRectangle(cornerRadius: 4)
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .fill(Color.white.opacity(i == 0 ? 0.22 : 0.09))
-                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(i == 0 ? Color.white.opacity(0.55) : Color.clear, lineWidth: 0.8))
+                                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(i == 0 ? Color.white.opacity(0.55) : Color.clear, lineWidth: 0.8))
                                 .frame(width: i == 0 ? 58 : 44, height: 17)
                         }
                     }
@@ -553,10 +576,10 @@ struct SettingsView: View {
             switch mode {
             case .carousel:
                 HStack(spacing: 2.5) {
-                    RoundedRectangle(cornerRadius: 2).strokeBorder(tint.opacity(0.55), style: StrokeStyle(lineWidth: 0.7, dash: [2, 1.5])).frame(width: 7, height: 14)
-                    RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 10, height: 14)
-                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.45)).frame(width: 10, height: 14)
-                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.28)).frame(width: 6, height: 14)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).strokeBorder(tint.opacity(0.55), style: StrokeStyle(lineWidth: 0.7, dash: [2, 1.5])).frame(width: 7, height: 14)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(tint).frame(width: 10, height: 14)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(tint.opacity(0.45)).frame(width: 10, height: 14)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(tint.opacity(0.28)).frame(width: 6, height: 14)
                 }
 
             case .commandList:
@@ -567,7 +590,7 @@ struct SettingsView: View {
                         Capsule().fill(tint.opacity(0.30)).frame(width: 12, height: 2.5)
                     }
                     Rectangle().fill(tint.opacity(0.28)).frame(width: 0.7, height: 14)
-                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.42)).frame(width: 16, height: 14)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(tint.opacity(0.42)).frame(width: 16, height: 14)
                 }
 
             case .wingTabs:
@@ -893,16 +916,20 @@ struct SettingsView: View {
             if combo.wrappedValue != defaultCombo {
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    combo.wrappedValue = defaultCombo
+                    withAnimation(KlipraMotion.micro) {
+                        combo.wrappedValue = defaultCombo
+                    }
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
+                        .klipraHoverEffect(idleOpacity: 0.82, hoverOpacity: 1.0, circleTint: Color.primary.opacity(0.08))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.88))
                 .help(store.t(.shortcutResetSingleTooltip))
+                .accessibilityLabel(store.t(.shortcutResetSingleTooltip))
             }
 
             ShortcutRecorderPill(
@@ -910,6 +937,7 @@ struct SettingsView: View {
                 isRecording: activeRecorderID == id,
                 allowUnmodifiedSpecialKey: !isGlobal,
                 recordingPlaceholder: store.t(.shortcutPressKeys),
+                conflictShakeTrigger: conflictShakeCounts[id, default: 0],
                 onToggleRecording: {
                     activeRecorderID = (activeRecorderID == id) ? nil : id
                 },
@@ -919,14 +947,18 @@ struct SettingsView: View {
                     }
                 },
                 onRecorded: { newCombo in
-                    if isGlobal {
-                        let others = otherGlobalCombos(excluding: id)
-                        if others.contains(newCombo) {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                            store.showToast(store.t(.shortcutConflictToast))
-                            activeRecorderID = nil
-                            return
+                    let others = isGlobal
+                        ? otherGlobalCombos(excluding: id)
+                        : otherAppCombos(excluding: id)
+                    if others.contains(newCombo) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                        store.showToast(store.t(.shortcutConflictToast))
+                        if !reduceMotion {
+                            withAnimation(.linear(duration: 0.30)) {
+                                conflictShakeCounts[id, default: 0] += 1
+                            }
                         }
+                        return
                     }
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     combo.wrappedValue = newCombo
@@ -944,6 +976,24 @@ struct SettingsView: View {
         if id != "global.toggleQueue" { list.append(s.togglePasteQueue) }
         if id != "global.pasteNextQueue" { list.append(s.pasteNextQueue) }
         return list
+    }
+
+    private func otherAppCombos(excluding id: String) -> [KeyCombo] {
+        let s = store.settings.shortcuts
+        let pairs: [(String, KeyCombo)] = [
+            ("app.quickPreview", s.quickPreview),
+            ("app.focusSearch", s.focusSearch),
+            ("app.pinClip", s.pinClip),
+            ("app.enqueueClip", s.enqueueClip),
+            ("app.deleteClip", s.deleteClip),
+            ("app.undoDelete", s.undoDelete),
+            ("app.newSnippet", s.newSnippet),
+            ("app.copyPlainText", s.copyPlainText),
+            ("app.toggleSort", s.toggleSort),
+            ("app.resetFilters", s.resetFilters),
+            ("notch.cycleMode", s.cycleNotchMode)
+        ]
+        return pairs.filter { $0.0 != id }.map(\.1)
     }
 
     private func shortcutRow(_ title: String, keys: String) -> some View {
@@ -1007,16 +1057,20 @@ struct SettingsView: View {
                             .font(.system(size: 12, design: .monospaced))
                         Spacer()
                         Button {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                            withAnimation(KlipraMotion.contentSwitch) {
                                 store.settings.ignoredBundleIDs.removeAll { $0 == bundleID }
                             }
                         } label: {
                             Image(systemName: "trash")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.red.opacity(0.85))
+                                .frame(width: 22, height: 22)
+                                .contentShape(Circle())
+                                .klipraHoverEffect(idleOpacity: 0.82, hoverOpacity: 1.0, circleTint: .red.opacity(0.12))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.88))
+                        .help(store.t(.delete))
                         .accessibilityLabel(store.t(.delete))
                     }
                 }
@@ -1024,6 +1078,7 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     TextField(store.t(.bundleIDPlaceholder), text: $newIgnoredBundleID)
                         .textFieldStyle(.roundedBorder)
+                        .modifier(KlipraShakeEffect(animatableData: reduceMotion ? 0 : bundleIDShakeTrigger))
                         .onSubmit {
                             addIgnoredBundleID()
                         }
@@ -1039,9 +1094,15 @@ struct SettingsView: View {
 
     private func addIgnoredBundleID() {
         let trimmed = newIgnoredBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !store.settings.ignoredBundleIDs.contains(trimmed) else { return }
+        guard !trimmed.isEmpty, !store.settings.ignoredBundleIDs.contains(trimmed) else {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                bundleIDShakeTrigger += 1
+            }
+            return
+        }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(KlipraMotion.contentSwitch) {
             store.settings.ignoredBundleIDs.append(trimmed)
         }
         newIgnoredBundleID = ""
@@ -1066,17 +1127,24 @@ struct SettingsView: View {
             Section(store.t(.sectionLocalStorage)) {
                 LabeledContent(store.t(.storedClipsLabel)) {
                     Text(store.tf(.clipsCountFormat, store.clips.count))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
                 LabeledContent(store.t(.collectionsCountLabel)) {
                     Text("\(store.collections.count)")
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
                 LabeledContent(store.t(.mediaClipsCountLabel)) {
-                    let mediaCount = store.clips.filter { $0.type == .image || $0.type == .screenshot }.count
+                    let mediaCount = store.count(for: .type(.image)) + store.count(for: .type(.screenshot))
                     Text("\(mediaCount)")
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
                 LabeledContent(store.t(.storageDiskUsageLabel)) {
                     Text(diskUsageText)
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -1104,21 +1172,72 @@ struct SettingsView: View {
                         }
                         Button(store.t(.removeDuplicateClips)) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            store.removeDuplicateClips()
+                            withAnimation(KlipraMotion.contentSwitch) {
+                                _ = store.removeDuplicateClips()
+                            }
                             refreshDiskUsage()
                         }
                         .disabled(store.clips.count < 2)
                         Spacer()
                     }
                     HStack(spacing: 8) {
-                        Button(store.t(.clearUnpinned)) {
-                            store.clearHistory(keepPinned: true)
-                            refreshDiskUsage()
+                        let hasUnpinned = store.count(for: .pinned) < store.clips.count
+                        Button(
+                            confirmingClearUnpinned ? "\(store.t(.clearUnpinned))?" : store.t(.clearUnpinned),
+                            role: confirmingClearUnpinned ? .destructive : nil
+                        ) {
+                            if confirmingClearUnpinned {
+                                clearUnpinnedConfirmToken += 1
+                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                                withAnimation(KlipraMotion.contentSwitch) {
+                                    confirmingClearUnpinned = false
+                                    store.clearHistory(keepPinned: true)
+                                }
+                                refreshDiskUsage()
+                            } else {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                clearUnpinnedConfirmToken += 1
+                                let expected = clearUnpinnedConfirmToken
+                                withAnimation(KlipraMotion.micro) {
+                                    confirmingClearUnpinned = true
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                    guard clearUnpinnedConfirmToken == expected else { return }
+                                    withAnimation(KlipraMotion.micro) {
+                                        confirmingClearUnpinned = false
+                                    }
+                                }
+                            }
                         }
-                        Button(store.t(.clearAll), role: .destructive) {
-                            store.clearHistory(keepPinned: false)
-                            refreshDiskUsage()
+                        .disabled(!hasUnpinned)
+                        Button(
+                            confirmingClearAll ? "\(store.t(.clearAll))?" : store.t(.clearAll),
+                            role: .destructive
+                        ) {
+                            if confirmingClearAll {
+                                clearAllConfirmToken += 1
+                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                                withAnimation(KlipraMotion.contentSwitch) {
+                                    confirmingClearAll = false
+                                    store.clearHistory(keepPinned: false)
+                                }
+                                refreshDiskUsage()
+                            } else {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                clearAllConfirmToken += 1
+                                let expected = clearAllConfirmToken
+                                withAnimation(KlipraMotion.micro) {
+                                    confirmingClearAll = true
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                    guard clearAllConfirmToken == expected else { return }
+                                    withAnimation(KlipraMotion.micro) {
+                                        confirmingClearAll = false
+                                    }
+                                }
+                            }
                         }
+                        .disabled(store.clips.isEmpty)
                         Spacer()
                     }
                 }
@@ -1126,6 +1245,12 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onDisappear {
+            clearUnpinnedConfirmToken += 1
+            clearAllConfirmToken += 1
+            confirmingClearUnpinned = false
+            confirmingClearAll = false
+        }
     }
 
     // MARK: - Insights Dashboard
@@ -1184,7 +1309,7 @@ struct SettingsView: View {
                                             Capsule()
                                                 .fill(type.accentColor.opacity(0.82))
                                                 .frame(width: max(6, geo.size.width * CGFloat(c) / CGFloat(total)))
-                                                .animation(.easeOut(duration: 0.28), value: c)
+                                                .animation(KlipraMotion.gentle(reduceMotion: reduceMotion), value: c)
                                         }
                                     }
                                     .frame(height: 6.5)
@@ -1250,20 +1375,11 @@ struct SettingsView: View {
                             Text(store.t(.appName))
                                 .font(.system(size: 19, weight: .bold, design: .rounded))
 
-                            Button {
+                            SettingsVersionCopyBadge(label: appVersionLabel, copyTooltip: store.t(.copy)) {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                                 store.copyRawValue("\(store.t(.appName)) \(appVersionLabel) (\(updater.architectureLabel))", label: appVersionLabel)
-                            } label: {
-                                Text(appVersionLabel)
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.primary.opacity(0.85))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.6))
                             }
-                            .buttonStyle(.plain)
-                            .help(store.t(.copy))
+                            .accessibilityLabel("\(store.t(.copy)) \(appVersionLabel)")
 
                             Text(updater.architectureLabel)
                                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
@@ -1314,6 +1430,8 @@ struct SettingsView: View {
                             HStack {
                                 Text(store.tf(.updateDownloadingFormat, Int(round(progress * 100))))
                                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Button(store.t(.cancel)) {
@@ -1341,23 +1459,25 @@ struct SettingsView: View {
                         store.copyRawValue("brew update && brew upgrade --cask sayhia/tap/klipra", label: "Homebrew")
                         copiedBrewToken += 1
                         let expected = copiedBrewToken
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(KlipraMotion.micro) {
                             copiedBrewCommand = true
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
                             guard copiedBrewToken == expected else { return }
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            withAnimation(KlipraMotion.contentSwitch) {
                                 copiedBrewCommand = false
                             }
                         }
                     } label: {
                         Image(systemName: copiedBrewCommand ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 10.5, weight: copiedBrewCommand ? .bold : .regular))
+                            .contentTransition(.symbolEffect(.replace))
                             .foregroundStyle(copiedBrewCommand ? Color(nsColor: .systemGreen) : .primary)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
                     .help(store.t(.copy))
+                    .accessibilityLabel(store.t(.copy))
                 }
             }
 
@@ -1391,13 +1511,18 @@ struct SettingsView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
+                    .klipraHoverEffect(idleOpacity: 0.80, hoverOpacity: 1.0)
                 }
                 .padding(.vertical, 2)
             }
         }
         .formStyle(.grouped)
-        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: updater.status)
+        .animation(KlipraMotion.gentle(reduceMotion: reduceMotion), value: updater.status)
+        .onDisappear {
+            copiedBrewToken += 1
+            copiedBrewCommand = false
+        }
     }
 
     @ViewBuilder
@@ -1446,6 +1571,7 @@ struct SettingsView: View {
                     .font(.system(size: 12, weight: .medium))
                 Text("· \(checkedAt.formatted(date: .omitted, time: .shortened))")
                     .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
         case .available(let release):
@@ -1454,6 +1580,7 @@ struct SettingsView: View {
                     .foregroundStyle(Color(nsColor: .systemGreen))
                 Text(store.tf(.updateAvailableFormat, release.version))
                     .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
             }
         case .downloading(let progress, _):
             HStack(spacing: 6) {
@@ -1461,6 +1588,8 @@ struct SettingsView: View {
                     .controlSize(.small)
                 Text(store.tf(.updateDownloadingFormat, Int(round(progress * 100))))
                     .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
             }
         case .installing:
             HStack(spacing: 6) {
@@ -1518,6 +1647,7 @@ private struct InsightsKPICard: View {
     let icon: String
     let tint: Color
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
@@ -1544,8 +1674,12 @@ private struct InsightsKPICard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.primary.opacity(isHovering ? 0.14 : 0.08), lineWidth: 0.8)
         )
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .offset(y: isHovering && !reduceMotion ? -1.5 : 0)
+        .animation(KlipraMotion.hover, value: isHovering)
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(value)")
     }
 }
 
@@ -1553,12 +1687,15 @@ private struct InsightsActivityBar: View {
     let point: ClipboardStore.DailyActivityPoint
     let maxCount: Int
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
         VStack(spacing: 4) {
             Text(point.count > 0 ? "\(point.count)" : "")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle((point.isToday || isHovering) ? Color.primary : .secondary)
                 .frame(height: 12)
 
@@ -1569,15 +1706,18 @@ private struct InsightsActivityBar: View {
                         : Color.primary.opacity(isHovering ? 0.36 : 0.20)
                 )
                 .frame(height: max(4, 58 * CGFloat(point.count) / CGFloat(maxCount)))
-                .animation(.easeOut(duration: 0.25), value: point.count)
+                .animation(KlipraMotion.gentle(reduceMotion: reduceMotion), value: point.count)
 
             Text(point.label)
                 .font(.system(size: 9.5, weight: (point.isToday || isHovering) ? .semibold : .regular, design: .monospaced))
                 .foregroundStyle((point.isToday || isHovering) ? .primary : .secondary)
         }
         .frame(maxWidth: .infinity)
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(KlipraMotion.hover, value: isHovering)
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(point.label): \(point.count)")
     }
 }
 
@@ -1594,6 +1734,7 @@ private struct InsightsSourceAppRow: View {
         HStack(spacing: 9) {
             Text("\(rank)")
                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(rank == 1 ? Color.accentColor : .secondary)
                 .frame(width: 16, height: 16)
                 .background(
@@ -1616,12 +1757,16 @@ private struct InsightsSourceAppRow: View {
             Spacer()
             Text("\(sharePercent)%")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(rank == 1 ? Color.accentColor : .secondary)
                 .padding(.horizontal, 5.5)
                 .padding(.vertical, 1.5)
                 .background((rank == 1 ? Color.accentColor : Color.primary).opacity(0.08), in: Capsule())
             Text(countText)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 52, alignment: .trailing)
         }
@@ -1631,8 +1776,9 @@ private struct InsightsSourceAppRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(isHovering ? Color.primary.opacity(0.055) : Color.clear)
         )
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(KlipraMotion.hover, value: isHovering)
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
     }
 }
 
@@ -1671,16 +1817,22 @@ private struct NotchModeOptionCard<Wireframe: View>: View {
                     .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovering ? 0.075 : 0.04))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
                         selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
                         lineWidth: selected ? 1.4 : 0.8
                     )
             )
-            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(KlipraMotion.hover, value: isHovering)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
+        .onHover { hovering in
+            if isHovering != hovering {
+                isHovering = hovering
+            }
+        }
+        .onDisappear { isHovering = false }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -1692,18 +1844,28 @@ private struct NotchMaterialOptionCard: View {
     let borderWidth: CGFloat
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(fill)
-                    .frame(height: 20)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(border, lineWidth: borderWidth)
-                    )
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(fill)
+                        .frame(height: 20)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(border, lineWidth: borderWidth)
+                        )
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white, Color.accentColor)
+                            .padding(2.5)
+                            .transition(KlipraMotion.scaleFade(scale: 0.72, reduceMotion: reduceMotion))
+                    }
+                }
                 Text(title)
                     .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Color.accentColor : .primary)
@@ -1722,22 +1884,29 @@ private struct NotchMaterialOptionCard: View {
                         lineWidth: selected ? 1.4 : 0.8
                     )
             )
-            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(KlipraMotion.hover, value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
         .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 // MARK: - Native macOS Keyboard Shortcut Recorder Pill
 
 private final class ShortcutMonitorBox: ObservableObject {
-    var monitor: Any?
+    var keyMonitor: Any?
+    var flagsMonitor: Any?
 
     func stop() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        if let flagsMonitor {
+            NSEvent.removeMonitor(flagsMonitor)
+            self.flagsMonitor = nil
         }
     }
 
@@ -1751,12 +1920,15 @@ private struct ShortcutRecorderPill: View {
     let isRecording: Bool
     let allowUnmodifiedSpecialKey: Bool
     let recordingPlaceholder: String
+    var conflictShakeTrigger: CGFloat = 0
     let onToggleRecording: () -> Void
     let onCancel: () -> Void
     let onRecorded: (KeyCombo) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var monitorBox = ShortcutMonitorBox()
     @State private var isHovering: Bool = false
+    @State private var liveModifierGlyphs: String = ""
 
     private var pillFill: Color {
         if isRecording { return Color.accentColor.opacity(0.14) }
@@ -1768,43 +1940,77 @@ private struct ShortcutRecorderPill: View {
         return Color.primary.opacity(isHovering ? 0.24 : 0.14)
     }
 
+    private var displayLabel: String {
+        if isRecording {
+            return liveModifierGlyphs.isEmpty ? recordingPlaceholder : "\(liveModifierGlyphs) …"
+        }
+        return combo.displayKeys
+    }
+
     var body: some View {
         Button {
             onToggleRecording()
         } label: {
-            Text(isRecording ? recordingPlaceholder : combo.displayKeys)
-                .font(.system(size: 11.5, weight: .semibold, design: isRecording ? .default : .monospaced))
-                .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 96, minHeight: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(pillFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(pillBorder, lineWidth: isRecording ? 1.2 : 0.75)
-                )
-                .animation(.easeOut(duration: 0.12), value: isRecording)
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+            HStack(spacing: 5.5) {
+                if isRecording {
+                    KlipraStatusDot(color: Color.accentColor, size: 5.5, isPulsing: true)
+                }
+                Text(displayLabel)
+                    .font(.system(size: 11.5, weight: .semibold, design: (isRecording && liveModifierGlyphs.isEmpty) ? .default : .monospaced))
+                    .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: 100, minHeight: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(pillFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(pillBorder, lineWidth: isRecording ? 1.2 : 0.75)
+            )
+            .shadow(color: Color.accentColor.opacity(isRecording ? 0.18 : 0), radius: 5, y: 0)
+            .animation(KlipraMotion.hover, value: isRecording)
+            .animation(KlipraMotion.hover, value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
+        .accessibilityValue(isRecording ? recordingPlaceholder : combo.displayKeys)
+        .accessibilityAddTraits(isRecording ? .isSelected : [])
+        .modifier(KlipraShakeEffect(animatableData: reduceMotion ? 0 : conflictShakeTrigger))
         .onHover { isHovering = $0 }
         .onChange(of: isRecording) { _, active in
             if active {
+                liveModifierGlyphs = formatModifiers(NSEvent.modifierFlags)
                 startMonitoring()
             } else {
+                liveModifierGlyphs = ""
                 monitorBox.stop()
             }
         }
         .onDisappear {
+            isHovering = false
+            liveModifierGlyphs = ""
             monitorBox.stop()
         }
     }
 
+    private func formatModifiers(_ flags: NSEvent.ModifierFlags) -> String {
+        let m = flags.intersection(.deviceIndependentFlagsMask)
+        var parts: [String] = []
+        if m.contains(.control) { parts.append("⌃") }
+        if m.contains(.option) { parts.append("⌥") }
+        if m.contains(.shift) { parts.append("⇧") }
+        if m.contains(.command) { parts.append("⌘") }
+        return parts.joined(separator: " ")
+    }
+
     private func startMonitoring() {
         monitorBox.stop()
-        monitorBox.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        monitorBox.flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            liveModifierGlyphs = formatModifiers(event.modifierFlags)
+            return event
+        }
+        monitorBox.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Escape cancels recording cleanly
             if event.keyCode == 53 {
                 onCancel()
@@ -1817,5 +2023,37 @@ private struct ShortcutRecorderPill: View {
             // Swallow invalid bare keys while recording so they don't beep or scroll settings
             return nil
         }
+    }
+}
+
+private struct SettingsVersionCopyBadge: View {
+    let label: String
+    let copyTooltip: String
+    let action: () -> Void
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.primary.opacity(isHovering ? 1.0 : 0.85))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(
+                    Color.primary.opacity(isHovering ? 0.12 : 0.07),
+                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isHovering ? 0.22 : 0.11), lineWidth: 0.6)
+                )
+                .animation(KlipraMotion.hover, value: isHovering)
+        }
+        .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
+        .onHover { isHovering = $0 }
+        .onDisappear { isHovering = false }
+        .help(copyTooltip)
+        .accessibilityLabel("\(copyTooltip) \(label)")
     }
 }
