@@ -1149,22 +1149,24 @@ struct ClipPreviewOverlay: View {
 
         case .link, .text:
             let rawText = item.textContent ?? ""
-            let cleanedURL = item.type == .link ? SmartDataDetector.stripTrackingParameters(from: rawText) : nil
-            let queryParams = item.type == .link ? SmartDataDetector.queryParameters(for: rawText) : []
-            let decodedTimestamp = item.type == .text ? SmartDataDetector.detectUnixTimestamp(rawText) : nil
-            let decodedJWT = item.type == .text ? SmartDataDetector.decodeJWT(rawText) : nil
-            let decodedBase64 = item.type == .text ? SmartDataDetector.decodeBase64Text(rawText) : nil
-            let decodedCron = item.type == .text ? SmartDataDetector.describeCronExpression(rawText, language: store.language) : nil
-            let detectedIP = item.type == .text ? SmartDataDetector.detectIPAddress(rawText) : nil
-            let detectedUUID = item.type == .text ? SmartDataDetector.detectUUID(rawText) : nil
-            let mathResult = item.type == .text ? SmartDataDetector.evaluateSimpleMath(rawText) : nil
-            let parsedCurl = item.type == .text ? SmartDataDetector.parseCurlCommand(rawText) : nil
-            let hasTemplate = item.type == .text && SnippetTemplateEngine.containsTemplate(rawText)
-            let isMarkdown = item.type == .text && SmartDataDetector.looksLikeMarkdown(rawText)
-            let byteSize = ByteCountFormatter.string(fromByteCount: Int64(rawText.utf8.count), countStyle: .file)
-            let extractedURLs = item.type == .text ? SmartDataDetector.extractURLs(from: rawText) : []
-            let extractedEmails = item.type == .text ? SmartDataDetector.extractEmails(from: rawText) : []
-            let extractedColors = item.type == .text ? SmartDataDetector.extractHexColors(from: rawText) : []
+            // All detectors run once per clip content, not on every render (title hover, typing in the editor).
+            let insights = PreviewTextInsights.cached(for: item, language: store.language)
+            let cleanedURL = insights.cleanedURL
+            let queryParams = insights.queryParams
+            let decodedTimestamp = insights.decodedTimestamp
+            let decodedJWT = insights.decodedJWT
+            let decodedBase64 = insights.decodedBase64
+            let decodedCron = insights.decodedCron
+            let detectedIP = insights.detectedIP
+            let detectedUUID = insights.detectedUUID
+            let mathResult = insights.mathResult
+            let parsedCurl = insights.parsedCurl
+            let hasTemplate = insights.hasTemplate
+            let isMarkdown = insights.isMarkdown
+            let byteSize = insights.byteSize
+            let extractedURLs = insights.extractedURLs
+            let extractedEmails = insights.extractedEmails
+            let extractedColors = insights.extractedColors
             let hasExtractableEntities = !extractedURLs.isEmpty || !extractedEmails.isEmpty || !extractedColors.isEmpty
 
             VStack(spacing: 8) {
@@ -1593,8 +1595,7 @@ struct ClipPreviewOverlay: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
                             }
 
-                            if hasTemplate {
-                                let expanded = SnippetTemplateEngine.expand(rawText)
+                            if hasTemplate, let expanded = insights.templateExpansion {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
                                         Label(store.t(.templatePreviewTitle), systemImage: "curlybraces")
@@ -1663,8 +1664,8 @@ struct ClipPreviewOverlay: View {
                     }
 
                     // Compact Text Stats Bar (with CJK-aware Reading Time & Secret Category Pill)
-                    let metrics = TextMetrics.analyze(rawText)
-                    let secretCat = SensitiveContentDetector.secretCategory(rawText)
+                    let metrics = insights.metrics
+                    let secretCat = insights.secretCategory
                     HStack(spacing: 8) {
                         Text(store.tf(.textStatsFormat, metrics.characterCount, metrics.wordCount, metrics.lineCount, byteSize))
                             .font(.system(size: 10, design: .monospaced))
@@ -2015,5 +2016,71 @@ private struct PreviewCollectionToggleChip: View {
         .onHover { isHovering = $0 }
         .onDisappear { isHovering = false }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Everything the Quick Preview derives from a text or link clip, computed once per clip content.
+/// Keyed by clip ID + content hash (updated on every edit) + language, so a body re-render is a cache lookup.
+private final class PreviewTextInsights {
+    let cleanedURL: String?
+    let queryParams: [URLQueryPair]
+    let decodedTimestamp: DecodedTimestamp?
+    let decodedJWT: DecodedJWT?
+    let decodedBase64: String?
+    let decodedCron: String?
+    let detectedIP: String?
+    let detectedUUID: String?
+    let mathResult: MathEvaluationResult?
+    let parsedCurl: ParsedCurlRequest?
+    let hasTemplate: Bool
+    /// Expanded once, so `{{uuid}}` / time tokens don't change on every re-render, and Copy copies what is shown.
+    let templateExpansion: String?
+    let isMarkdown: Bool
+    let byteSize: String
+    let extractedURLs: [String]
+    let extractedEmails: [String]
+    let extractedColors: [String]
+    let metrics: TextMetrics
+    let secretCategory: String?
+
+    private init(item: ClipItem, language: AppLanguage) {
+        let rawText = item.textContent ?? ""
+        let isLink = item.type == .link
+        let isText = item.type == .text
+        cleanedURL = isLink ? SmartDataDetector.stripTrackingParameters(from: rawText) : nil
+        queryParams = isLink ? SmartDataDetector.queryParameters(for: rawText) : []
+        decodedTimestamp = isText ? SmartDataDetector.detectUnixTimestamp(rawText) : nil
+        decodedJWT = isText ? SmartDataDetector.decodeJWT(rawText) : nil
+        decodedBase64 = isText ? SmartDataDetector.decodeBase64Text(rawText) : nil
+        decodedCron = isText ? SmartDataDetector.describeCronExpression(rawText, language: language) : nil
+        detectedIP = isText ? SmartDataDetector.detectIPAddress(rawText) : nil
+        detectedUUID = isText ? SmartDataDetector.detectUUID(rawText) : nil
+        mathResult = isText ? SmartDataDetector.evaluateSimpleMath(rawText) : nil
+        parsedCurl = isText ? SmartDataDetector.parseCurlCommand(rawText) : nil
+        hasTemplate = isText && SnippetTemplateEngine.containsTemplate(rawText)
+        templateExpansion = hasTemplate ? SnippetTemplateEngine.expand(rawText) : nil
+        isMarkdown = isText && SmartDataDetector.looksLikeMarkdown(rawText)
+        byteSize = ByteCountFormatter.string(fromByteCount: Int64(rawText.utf8.count), countStyle: .file)
+        extractedURLs = isText ? SmartDataDetector.extractURLs(from: rawText) : []
+        extractedEmails = isText ? SmartDataDetector.extractEmails(from: rawText) : []
+        extractedColors = isText ? SmartDataDetector.extractHexColors(from: rawText) : []
+        metrics = TextMetrics.analyze(rawText)
+        secretCategory = SensitiveContentDetector.secretCategory(rawText)
+    }
+
+    private static let cache: NSCache<NSString, PreviewTextInsights> = {
+        let cache = NSCache<NSString, PreviewTextInsights>()
+        cache.countLimit = 32
+        return cache
+    }()
+
+    static func cached(for item: ClipItem, language: AppLanguage) -> PreviewTextInsights {
+        let key = "\(item.id.uuidString)|\(item.contentHash)|\(item.type.rawValue)|\(language.rawValue)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        let computed = PreviewTextInsights(item: item, language: language)
+        cache.setObject(computed, forKey: key)
+        return computed
     }
 }

@@ -280,8 +280,28 @@ struct NotchTileMiniActionButton: View {
 
 // MARK: - Redesigned Interactive Notch Clip Tile
 
+/// Line counts for code tiles, computed once per clip content instead of on every tile render (code clips can
+/// hold up to 500K characters). Keyed by clip ID + content hash, which changes on every edit.
+@MainActor
+enum NotchTileLineCountCache {
+    private static var counts: [String: Int] = [:]
+    private static let maxEntries = 256
+
+    static func lineCount(for item: ClipItem) -> Int {
+        let key = "\(item.id.uuidString)|\(item.contentHash)"
+        if let cached = counts[key] { return cached }
+        // Count newlines without allocating every line as a substring.
+        let count = (item.textContent ?? "").utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
+        if counts.count >= maxEntries { counts.removeAll(keepingCapacity: true) }
+        counts[key] = count
+        return count
+    }
+}
+
 struct NotchClipTile: View {
     @EnvironmentObject private var store: ClipboardStore
+    /// Re-renders file tiles when their thumbnail finishes generating in the background.
+    @ObservedObject private var fileThumbnails = NotchFileThumbnailCache.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let tileWidth: CGFloat
@@ -448,8 +468,14 @@ struct NotchClipTile: View {
         }
     }
 
+    /// Leading slice of the clip text, enough for everything a tile shows. Clips can hold up to 500K characters,
+    /// and tiles re-render on every selection or store change, so full-text passes here add up quickly.
+    private var tilePreviewText: String {
+        String((item.textContent ?? "").prefix(2_048))
+    }
+
     private var tileCardBody: some View {
-        let rawText = (item.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawText = tilePreviewText.trimmingCharacters(in: .whitespacesAndNewlines)
         let isShortSingleLineText = item.type == .text && !isSensitiveSecret
             && (item.title == nil || item.title?.isEmpty == true)
             && !rawText.contains("\n") && rawText.count <= 22
@@ -646,7 +672,7 @@ struct NotchClipTile: View {
             }
 
         case .image, .screenshot:
-            if let thumb = store.storage.loadThumbnail(item: item) {
+            if let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
                 ZStack(alignment: .bottomLeading) {
                     Image(nsImage: thumb)
                         .resizable()
@@ -689,7 +715,7 @@ struct NotchClipTile: View {
             if let paths = item.filePaths, let path = paths.first {
                 let ext = URL(fileURLWithPath: path).pathExtension.uppercased()
                 let extraCount = max(0, paths.count - 1)
-                if let fileThumb = NotchFileThumbnailCache.shared.thumbnail(for: path) {
+                if let fileThumb = fileThumbnails.thumbnail(for: path) {
                     ZStack(alignment: .bottomLeading) {
                         Image(nsImage: fileThumb)
                             .resizable()
@@ -801,9 +827,9 @@ struct NotchClipTile: View {
             .background(badgeColor.opacity(0.10))
 
         case .code:
-            let codeRaw = item.textContent ?? ""
+            let codeRaw = tilePreviewText
             let langTag = SyntaxHighlighter.detectLanguage(codeRaw).uppercased()
-            let lineCount = max(1, codeRaw.split(separator: "\n", omittingEmptySubsequences: false).count)
+            let lineCount = NotchTileLineCountCache.lineCount(for: item)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 3.5) {
                     Circle().fill(Color(hex: "#FF5F56") ?? .red).frame(width: 5, height: 5)
@@ -839,7 +865,7 @@ struct NotchClipTile: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.white.opacity(0.03))
             } else {
-                let raw = (item.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let raw = tilePreviewText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let isShortSingleLine = !raw.contains("\n") && raw.count <= 24
                 let isSingleUnbrokenToken = !raw.contains(where: \.isWhitespace)
                 Group {

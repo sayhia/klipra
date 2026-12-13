@@ -14,6 +14,9 @@ struct QuickPasteTimelineView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var showNewCollectionPopover: Bool = false
     @State private var editingCollection: ClipCollection? = nil
+    /// Collection awaiting delete confirmation. Deleting strips membership from every clip, and membership is what
+    /// protects clips from the history limit and "Clear unpinned", so a misclick must not be a single step.
+    @State private var collectionPendingDeletion: ClipCollection? = nil
     @State private var dropTargetedCollectionID: UUID? = nil
     @State private var showNewSnippetPopover: Bool = false
     @State private var showPasteQueuePopover: Bool = false
@@ -265,10 +268,25 @@ struct QuickPasteTimelineView: View {
                                     editingCollection = col
                                 }
                                 Button(store.t(.deleteCollection), role: .destructive) {
+                                    collectionPendingDeletion = col
+                                }
+                            }
+                            .confirmationDialog(
+                                "\(store.t(.deleteCollection)) “\(col.name)”?",
+                                isPresented: Binding(
+                                    get: { collectionPendingDeletion?.id == col.id },
+                                    set: { if !$0 { collectionPendingDeletion = nil } }
+                                )
+                            ) {
+                                Button(store.t(.deleteCollection), role: .destructive) {
                                     NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                                     withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                         store.deleteCollection(col)
                                     }
+                                    collectionPendingDeletion = nil
+                                }
+                                Button(store.t(.cancel), role: .cancel) {
+                                    collectionPendingDeletion = nil
                                 }
                             }
                             .popover(

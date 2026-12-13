@@ -29,6 +29,8 @@ struct SVGPreviewView: NSViewRepresentable {
     func makeNSView(context: Context) -> NonInteractiveWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        // Clipboard SVG is untrusted: no cookies or cache shared with anything else.
+        config.websiteDataStore = .nonPersistent()
         let webView = NonInteractiveWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
         loadSVG(in: webView)
@@ -47,6 +49,7 @@ struct SVGPreviewView: NSViewRepresentable {
         <!doctype html>
         <html>
         <head>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <style>
           html, body {

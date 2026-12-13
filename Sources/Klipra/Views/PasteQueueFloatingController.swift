@@ -732,7 +732,7 @@ struct PasteQueueFloatingView: View {
                 .frame(width: size, height: size)
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
         } else if (item.type == .image || item.type == .screenshot),
-                  let thumb = store.storage.loadThumbnail(item: item) {
+                  let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
             Image(nsImage: thumb)
                 .resizable()
                 .scaledToFill()

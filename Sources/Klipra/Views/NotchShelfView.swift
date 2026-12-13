@@ -18,7 +18,9 @@ struct NotchShelfView: View {
     @FocusState var isSearchFocused: Bool
     @State var pulseBreath: Bool = false
     @State var isHoveringCarousel: Bool = false
-    @State var cursorSpotlight: CGPoint? = nil
+    /// Held in `@State` (not `@StateObject`) on purpose: this view does not observe it, so pointer moves only
+    /// re-render `NotchCursorSpotlightLayer`, not the whole shelf with every tile, footer and badge.
+    @State var spotlightTracker = NotchSpotlightTracker()
     @State var cardsRevealed: Bool = false
     @State var cardsRevealToken: Int = 0
     @State var searchFocusToken: Int = 0
@@ -288,8 +290,8 @@ struct NotchShelfView: View {
         .onChange(of: notchModel.quickTypeFilter) { _, _ in
             notchModel.ensureValidSelection(from: store)
         }
-        .onChange(of: store.clips) { _, _ in
-            notchModel.ensureValidSelection(from: store)
+        .onChange(of: store.clips) { oldClips, _ in
+            notchModel.ensureValidSelection(from: store, previousClips: oldClips)
         }
         .onChange(of: notchModel.searchFocusTick) { _, _ in
             searchFocusToken += 1
@@ -314,7 +316,7 @@ struct NotchShelfView: View {
             } else {
                 searchFocusToken += 1
                 cardsRevealed = false
-                cursorSpotlight = nil
+                spotlightTracker.point = nil
             }
         }
         .onChange(of: store.isQueueRecording) { _, recording in
@@ -328,7 +330,7 @@ struct NotchShelfView: View {
             searchFocusToken += 1
             pulseBreath = false
             isHoveringCarousel = false
-            cursorSpotlight = nil
+            spotlightTracker.point = nil
         }
     }
 
@@ -660,27 +662,19 @@ struct NotchShelfView: View {
             }
 
             // Live cursor-tracking spotlight aura across expanded Notch glass (off in Minimal / Reduce Motion)
-            if notchModel.isExpanded,
-               visualStyle != .minimal,
-               !reduceMotion,
-               store.settings.notchAnimationStyle != .minimal,
-               let spot = cursorSpotlight {
-                RadialGradient(
-                    colors: [
-                        ambientAccent.opacity(0.18),
-                        Color.white.opacity(0.05),
-                        Color.clear
-                    ],
-                    center: UnitPoint(
-                        x: max(0, min(1, spot.x / max(1, shellWidth))),
-                        y: max(0, min(1, spot.y / max(1, shellHeight)))
-                    ),
-                    startRadius: 6,
-                    endRadius: 155
+            if notchModel.isExpanded && isCursorSpotlightEnabled {
+                NotchCursorSpotlightLayer(
+                    tracker: spotlightTracker,
+                    accent: ambientAccent,
+                    shellSize: CGSize(width: shellWidth, height: shellHeight)
                 )
                 .allowsHitTesting(false)
             }
         }
+    }
+
+    var isCursorSpotlightEnabled: Bool {
+        visualStyle != .minimal && !reduceMotion && store.settings.notchAnimationStyle != .minimal
     }
 
     var notchEarHorizontalInset: CGFloat {
@@ -732,12 +726,13 @@ struct NotchShelfView: View {
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
         .onContinuousHover { phase in
-            guard notchModel.isExpanded else { return }
+            // Skip the writes entirely when the spotlight is not drawn (Minimal style, Reduce Motion).
+            guard notchModel.isExpanded, isCursorSpotlightEnabled else { return }
             switch phase {
             case .active(let location):
-                cursorSpotlight = location
+                spotlightTracker.update(location)
             case .ended:
-                cursorSpotlight = nil
+                spotlightTracker.point = nil
             }
         }
         .shadow(
@@ -780,12 +775,13 @@ struct NotchShelfView: View {
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
         .onContinuousHover { phase in
-            guard notchModel.isExpanded else { return }
+            // Skip the writes entirely when the spotlight is not drawn (Minimal style, Reduce Motion).
+            guard notchModel.isExpanded, isCursorSpotlightEnabled else { return }
             switch phase {
             case .active(let location):
-                cursorSpotlight = location
+                spotlightTracker.update(location)
             case .ended:
-                cursorSpotlight = nil
+                spotlightTracker.point = nil
             }
         }
         .shadow(
@@ -798,5 +794,42 @@ struct NotchShelfView: View {
             radius: 14,
             y: 2
         )
+    }
+}
+
+/// Pointer position for the expanded shell's spotlight. Only `NotchCursorSpotlightLayer` observes it.
+final class NotchSpotlightTracker: ObservableObject {
+    @Published var point: CGPoint?
+
+    /// Rounded to 2 pt so sub-pixel jitter does not publish a change.
+    func update(_ location: CGPoint) {
+        let rounded = CGPoint(x: (location.x / 2).rounded() * 2, y: (location.y / 2).rounded() * 2)
+        if point != rounded {
+            point = rounded
+        }
+    }
+}
+
+struct NotchCursorSpotlightLayer: View {
+    @ObservedObject var tracker: NotchSpotlightTracker
+    let accent: Color
+    let shellSize: CGSize
+
+    var body: some View {
+        if let spot = tracker.point {
+            RadialGradient(
+                colors: [
+                    accent.opacity(0.18),
+                    Color.white.opacity(0.05),
+                    Color.clear
+                ],
+                center: UnitPoint(
+                    x: max(0, min(1, spot.x / max(1, shellSize.width))),
+                    y: max(0, min(1, spot.y / max(1, shellSize.height)))
+                ),
+                startRadius: 6,
+                endRadius: 155
+            )
+        }
     }
 }

@@ -5,18 +5,30 @@ import UniformTypeIdentifiers
 
 // MARK: - Lightweight Local Image File Thumbnail Cache for Notch Shelf
 
+/// File-clip thumbnails for notch tiles. `thumbnail(for:)` only reads the cache; a miss schedules generation on a
+/// background queue and publishes when it lands, so tiles never decode image files inside `body`.
 @MainActor
-final class NotchFileThumbnailCache {
+final class NotchFileThumbnailCache: ObservableObject {
     static let shared = NotchFileThumbnailCache()
     private static let supportedExtensions: Set<String> = [
         "png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "tiff", "tif", "bmp"
     ]
 
-    private static let thumbnailOptions: CFDictionary = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
+    /// `IfAbsent` reuses an embedded thumbnail when the file has one instead of decoding the full image.
+    private nonisolated static let thumbnailOptions: CFDictionary = [
+        kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceThumbnailMaxPixelSize: 260
     ] as CFDictionary
+
+    private static let generationQueue = DispatchQueue(
+        label: "com.local.klipra.notch-file-thumbnails",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
+    /// Bumped whenever a thumbnail finishes, so tiles observing the cache re-render and pick it up.
+    @Published private(set) var revision: Int = 0
 
     private let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
@@ -25,6 +37,7 @@ final class NotchFileThumbnailCache {
         return c
     }()
     private var missingPaths: Set<String> = []
+    private var inFlightPaths: Set<String> = []
 
     private func recordMissing(_ path: String) {
         if missingPaths.count >= 256 {
@@ -49,25 +62,39 @@ final class NotchFileThumbnailCache {
         if let cached = cache.object(forKey: key) {
             return cached
         }
-        guard !missingPaths.contains(path) else { return nil }
+        guard !missingPaths.contains(path), !inFlightPaths.contains(path) else { return nil }
         guard let ext = Self.fileExtension(for: path), Self.supportedExtensions.contains(ext) else {
             return nil
         }
-        guard access(path, R_OK) == 0 else {
-            recordMissing(path)
-            return nil
+        inFlightPaths.insert(path)
+        Self.generationQueue.async {
+            let thumb = Self.makeThumbnail(path: path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.finish(path: path, thumb: thumb)
+                }
+            }
         }
+        return nil
+    }
 
-        let url = URL(fileURLWithPath: path)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, Self.thumbnailOptions) else {
+    private func finish(path: String, thumb: CGImage?) {
+        inFlightPaths.remove(path)
+        guard let thumb else {
             recordMissing(path)
-            return nil
+            return
         }
-        let image = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
-        let cost = max(1, cgThumb.bytesPerRow * cgThumb.height)
-        cache.setObject(image, forKey: key, cost: cost)
-        return image
+        let image = NSImage(cgImage: thumb, size: NSSize(width: thumb.width, height: thumb.height))
+        cache.setObject(image, forKey: path as NSString, cost: max(1, thumb.bytesPerRow * thumb.height))
+        revision &+= 1
+    }
+
+    /// Runs off the main thread: `access` can block on network volumes, and ImageIO may decode the full image.
+    private nonisolated static func makeThumbnail(path: String) -> CGImage? {
+        guard access(path, R_OK) == 0 else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions)
     }
 }
 
@@ -252,7 +279,7 @@ struct SplitInspectorListRow: View {
                     .fill(parsed.swiftUIColor)
                     .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.6))
             } else if (item.type == .image || item.type == .screenshot),
-                      let thumb = store.storage.loadThumbnail(item: item) {
+                      let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
                 Image(nsImage: thumb)
                     .resizable()
                     .scaledToFill()
@@ -462,7 +489,7 @@ struct WingTabDataChip: View {
                     .fill(parsed.swiftUIColor)
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.38), lineWidth: 0.6))
             } else if (item.type == .image || item.type == .screenshot),
-                      let thumb = store.storage.loadThumbnail(item: item) {
+                      let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
                 Image(nsImage: thumb)
                     .resizable()
                     .scaledToFill()

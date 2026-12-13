@@ -161,7 +161,10 @@ struct NewSnippetSheet: View {
                         .transition(.opacity)
                 }
                 Spacer()
-                Button(store.t(.cancel)) { dismiss() }
+                Button(store.t(.cancel)) {
+                    store.snippetDraft = ("", "")
+                    dismiss()
+                }
                     .keyboardShortcut(.cancelAction)
                 Button(store.t(.saveSnippet)) {
                     let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,6 +181,7 @@ struct NewSnippetSheet: View {
                     )
                     store.selectClipIfNeeded(created.id)
                     store.showToast(store.t(.toastSnippetCreated))
+                    store.snippetDraft = ("", "")
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
@@ -190,12 +194,22 @@ struct NewSnippetSheet: View {
         .frame(width: 390)
         .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: hasTemplate)
         .onAppear {
+            if title.isEmpty && content.isEmpty {
+                title = store.snippetDraft.title
+                content = store.snippetDraft.content
+            }
             focusToken += 1
             let expected = focusToken
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 guard focusToken == expected else { return }
                 isTitleFocused = true
             }
+        }
+        .onChange(of: title) { _, newValue in
+            store.snippetDraft.title = newValue
+        }
+        .onChange(of: content) { _, newValue in
+            store.snippetDraft.content = newValue
         }
         .onDisappear {
             focusToken += 1

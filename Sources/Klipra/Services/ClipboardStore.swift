@@ -41,9 +41,18 @@ final class ClipboardStore: ObservableObject {
         didSet {
             rebuildPasteQueuePositionMap()
             syncQueueCommandVMonitor()
+            if pasteQueueIDs.isEmpty && !oldValue.isEmpty { queueSessionEpoch &+= 1 }
         }
     }
-    @Published var isQueueRecording: Bool = false
+    @Published var isQueueRecording: Bool = false {
+        didSet {
+            if isQueueRecording && !oldValue { queueSessionEpoch &+= 1 }
+        }
+    }
+    /// Identifies the current Paste Queue session: bumped when recording starts and when the queue empties
+    /// (cleared, or fully pasted). A clip captured while recording but inserted later (image saves run in the
+    /// background) still joins the queue if the session it was captured in is the current one.
+    private var queueSessionEpoch: Int = 0
     @Published var isQueuePaused: Bool = false {
         didSet {
             syncQueueCommandVMonitor()
@@ -53,7 +62,14 @@ final class ClipboardStore: ObservableObject {
     @Published var queueSessionCompleted: Int = 0
     @Published var isQueueCommandVMonitorActive: Bool = false
     @Published var recentlyDeleted: [(item: ClipItem, originalIndex: Int)] = []
+    /// Clip ID → batch it was deleted in. Entries of one multi-delete share a batch, so one undo restores them all.
+    private var deletedBatchIDs: [UUID: UUID] = [:]
+    /// Undo keeps this many deleted clips, or the whole most recent batch if that is larger.
+    static let undoHistoryLimit = 20
     var draggingClipID: UUID?
+    /// Unsaved New Snippet title/content. The editor is a popover that closes on any outside click; keeping the
+    /// draft here (in memory, not @Published) restores it on reopen. Cleared on Save or Cancel.
+    var snippetDraft: (title: String, content: String) = ("", "")
 
     var language: AppLanguage {
         settings.language
@@ -642,17 +658,22 @@ final class ClipboardStore: ObservableObject {
         var updatedDeleted = recentlyDeleted
         var removedIDs = Set<UUID>()
         removedIDs.reserveCapacity(targets.count)
-        var droppedMedia: [ClipItem] = []
+        let droppedMedia: [ClipItem]
+        let batchID = UUID()
+        var batchCount = 0
         for item in targets {
             if let idx = updatedClips.firstIndex(where: { $0.id == item.id }) {
                 let removed = updatedClips.remove(at: idx)
                 removedIDs.insert(removed.id)
                 updatedDeleted.append((item: removed, originalIndex: idx))
-                if updatedDeleted.count > 20 {
-                    droppedMedia.append(updatedDeleted.removeFirst().item)
-                }
+                deletedBatchIDs[removed.id] = batchID
+                batchCount += 1
             }
         }
+        // Keep the whole batch undoable even past the usual limit; evict only older entries. Before, selecting
+        // 300 clips and deleting kept just the last 20 and deleted the media of the other 280 immediately.
+        // Nothing removed (targets already gone): leave the undo stack as it is.
+        droppedMedia = batchCount > 0 ? trimUndoHistory(&updatedDeleted, newestBatchCount: batchCount) : []
         for dropped in droppedMedia {
             storage.deleteMedia(for: dropped)
         }
@@ -688,8 +709,26 @@ final class ClipboardStore: ObservableObject {
         return nil
     }
 
-    func copyAsDataURI(_ item: ClipItem, format: DataURIFormat = .dataURI) {
-        guard let payload = dataURIPayload(for: item) else { return }
+    /// Same as `dataURIPayload(for:)`, but reads and Base64-encodes off the main thread: a Retina screenshot PNG is
+    /// 5–15 MB, which made opening the Data URI popover hitch.
+    func dataURIPayloadAsync(for item: ClipItem) async -> DataURIPayload? {
+        if (item.type == .image || item.type == .screenshot), let filename = item.imageFilename {
+            let url = storage.imageURL(for: filename)
+            return await Task.detached(priority: .userInitiated) {
+                MediaUtilities.pngDataURIPayload(from: url)
+            }.value
+        }
+        if item.type == .svg, let svg = item.textContent {
+            return await Task.detached(priority: .userInitiated) {
+                MediaUtilities.svgDataURIPayload(from: svg)
+            }.value
+        }
+        return nil
+    }
+
+    /// - Parameter precomputed: pass the payload the caller already built, to skip encoding it a second time.
+    func copyAsDataURI(_ item: ClipItem, format: DataURIFormat = .dataURI, precomputed: DataURIPayload? = nil) {
+        guard let payload = precomputed ?? dataURIPayload(for: item) else { return }
         let formatted = payload.formatted(as: format, title: item.displayTitle)
         monitor.suppressNextCapture()
         PasteService.copyRawString(formatted)
@@ -831,13 +870,72 @@ final class ClipboardStore: ObservableObject {
         return item
     }
 
+    /// Hands an `NSImage` to the image-save queue; it is not touched on the main thread afterwards.
+    /// `StorageManager.saveImage` only uses thread-safe state (NSCache, the lock-guarded missing-file sets, ImageIO).
+    private struct ImageHandoff: @unchecked Sendable {
+        let image: NSImage
+        let storage: StorageManager
+    }
+
+    /// Serial, so images copied in quick succession are inserted in the order they were captured.
+    private static let imageSaveQueue = DispatchQueue(label: "com.local.klipra.image-save", qos: .userInitiated)
+    /// Content hashes whose PNG/thumbnail are being written, with the callers waiting for the resulting clip.
+    private var pendingImageSaves: [String: PendingImageSave] = [:]
+
+    private struct PendingImageSave {
+        /// Copies of the same image made while it was being saved.
+        var extraCopies = 0
+        /// Latest queue session one of the copies was captured in while recording (nil: none was).
+        var queueEpoch: Int?
+        var completions: [(ClipItem) -> Void] = []
+    }
+
+    /// Adds an image clip, or promotes the existing one with the same content.
+    ///
+    /// PNG encoding, the thumbnail and the disk writes run on a background queue (~160 ms on the main thread for a
+    /// MacBook-size screenshot before), and the clip is inserted when they finish. `completion` receives the clip
+    /// that was inserted or promoted; use it instead of reading `clips.first` right after the call.
+    /// Unit-test stores (`startMonitors: false`) save synchronously, like `persistClips()`.
     func addImageClip(
         _ image: NSImage,
         dataHash: String,
         isScreenshot: Bool,
         sourceAppName: String? = nil,
         sourceAppBundleID: String? = nil,
-        title: String? = nil
+        title: String? = nil,
+        completion: ((ClipItem) -> Void)? = nil
+    ) {
+        addImageClip(
+            image, dataHash: dataHash, isScreenshot: isScreenshot,
+            sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID, title: title,
+            queueEpoch: currentRecordingQueueEpoch, completion: completion
+        )
+    }
+
+    /// The queue session a capture made now belongs to, or nil when not recording.
+    private var currentRecordingQueueEpoch: Int? {
+        isQueueRecording ? queueSessionEpoch : nil
+    }
+
+    /// Enqueues a clip captured while recording (`queueEpoch` non-nil) once it is inserted, even if recording
+    /// was switched off in between, as long as the queue session did not end. No-op if already queued.
+    private func enqueueIfCapturedWhileRecording(_ item: ClipItem, queueEpoch: Int?) {
+        guard let queueEpoch, queueEpoch == queueSessionEpoch, pasteQueuePositionMap[item.id] == nil else { return }
+        pasteQueueIDs.append(item.id)
+        primePasteboardWithQueueHead()
+        showToast(tf(.toastAddedToQueue, pasteQueueIDs.count))
+    }
+
+    /// - Parameter queueEpoch: `currentRecordingQueueEpoch` at the moment the image was captured.
+    private func addImageClip(
+        _ image: NSImage,
+        dataHash: String,
+        isScreenshot: Bool,
+        sourceAppName: String?,
+        sourceAppBundleID: String?,
+        title: String?,
+        queueEpoch: Int?,
+        completion: ((ClipItem) -> Void)?
     ) {
         let hash = "img::\(dataHash)"
         if let existingIdx = clips.firstIndex(where: { $0.contentHash == hash }) {
@@ -846,12 +944,64 @@ final class ClipboardStore: ObservableObject {
                 item.copyCount += 1
             }
             enqueueIfRecording(existing)
+            enqueueIfCapturedWhileRecording(existing, queueEpoch: queueEpoch)
             persistClips()
+            completion?(existing)
+            return
+        }
+        // Same image copied again while its first save is still running: wait for that clip instead of a duplicate.
+        if pendingImageSaves[hash] != nil {
+            pendingImageSaves[hash]?.extraCopies += 1
+            // A re-copy made while recording queues the clip, like re-copying an existing clip does.
+            if let queueEpoch { pendingImageSaves[hash]?.queueEpoch = queueEpoch }
+            if let completion { pendingImageSaves[hash]?.completions.append(completion) }
             return
         }
 
         let id = UUID()
-        guard let saved = storage.saveImage(image, id: id) else { return }
+        let finish: (StorageManager.SavedImageInfo?) -> Void = { [weak self] saved in
+            guard let self else { return }
+            let pending = self.pendingImageSaves.removeValue(forKey: hash) ?? PendingImageSave(queueEpoch: nil)
+            guard let saved else { return }
+            var item = self.insertSavedImageClip(
+                saved, id: id, hash: hash, isScreenshot: isScreenshot,
+                sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID, title: title
+            )
+            // Copies of the same image made while it was saving count like re-copies of an existing clip.
+            if pending.extraCopies > 0, let idx = self.clips.firstIndex(where: { $0.id == id }) {
+                self.clips[idx].copyCount += pending.extraCopies
+                self.clips[idx].lastUsedAt = Date()
+                item = self.clips[idx]
+                self.persistClips()
+            }
+            // `insertClip` queued it if recording is on now; this covers recording switched off while saving.
+            self.enqueueIfCapturedWhileRecording(item, queueEpoch: pending.queueEpoch)
+            pending.completions.forEach { $0(item) }
+        }
+
+        pendingImageSaves[hash] = PendingImageSave(queueEpoch: queueEpoch, completions: completion.map { [$0] } ?? [])
+        guard monitorsEnabled else {
+            finish(storage.saveImage(image, id: id))
+            return
+        }
+        let handoff = ImageHandoff(image: image, storage: storage)
+        Self.imageSaveQueue.async {
+            let saved = handoff.storage.saveImage(handoff.image, id: id)
+            DispatchQueue.main.async {
+                finish(saved)
+            }
+        }
+    }
+
+    private func insertSavedImageClip(
+        _ saved: StorageManager.SavedImageInfo,
+        id: UUID,
+        hash: String,
+        isScreenshot: Bool,
+        sourceAppName: String?,
+        sourceAppBundleID: String?,
+        title: String?
+    ) -> ClipItem {
 
         let item = ClipItem(
             id: id,
@@ -875,43 +1025,92 @@ final class ClipboardStore: ObservableObject {
                 }
             }
         }
+        return item
     }
 
+    /// Reads, hashes and wraps an image file. Runs on a background queue in the app (the file can be many MB,
+    /// SHA-256 over it is not free), inline for unit-test stores. `completion` always runs on the main thread.
+    private func loadImageFile(_ url: URL, completion: @escaping ((image: NSImage, hash: String)?) -> Void) {
+        let load: () -> ImageFileLoad? = {
+            guard let data = try? Data(contentsOf: url), !data.isEmpty, let image = NSImage(data: data) else { return nil }
+            return ImageFileLoad(image: image, hash: ContentClassifier.sha256Hex(data))
+        }
+        guard monitorsEnabled else {
+            completion(load().map { ($0.image, $0.hash) })
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let loaded = load()
+            DispatchQueue.main.async {
+                completion(loaded.map { ($0.image, $0.hash) })
+            }
+        }
+    }
+
+    private struct ImageFileLoad: @unchecked Sendable {
+        let image: NSImage
+        let hash: String
+    }
+
+    /// - Parameter completion: receives the clip that was inserted or promoted (an image clip for a single readable
+    ///   image file). The image path finishes asynchronously, so do not read `clips.first` right after the call.
     func addFilesClip(
         _ urls: [URL],
         sourceAppName: String? = nil,
-        sourceAppBundleID: String? = nil
+        sourceAppBundleID: String? = nil,
+        completion: ((ClipItem) -> Void)? = nil
     ) {
         // If single image file dropped/copied, treat as visual image if readable (including extensionless temp screenshots)
         if urls.count == 1, let first = urls.first {
             let ext = first.pathExtension.lowercased()
             let shouldTryImage = ClipboardMonitor.temporaryImageExtensions.contains(ext) || ClipboardMonitor.isTemporaryOrCacheImageFile(first)
-            if shouldTryImage,
-               let data = try? Data(contentsOf: first),
-               !data.isEmpty,
-               let img = NSImage(data: data) {
-                let isShot = ScreenshotWatcher.isLikelyScreenshotFilename(first.lastPathComponent)
-                    || ClipboardMonitor.isLikelyScreenshotSource(bundleID: sourceAppBundleID, appName: sourceAppName)
-                addImageClip(
-                    img,
-                    dataHash: ContentClassifier.sha256Hex(data),
-                    isScreenshot: isShot,
-                    sourceAppName: sourceAppName ?? (isShot ? "Screenshot" : "Finder"),
-                    sourceAppBundleID: sourceAppBundleID ?? (isShot ? "com.apple.screencaptureui" : "com.apple.finder"),
-                    title: first.lastPathComponent
-                )
+            if shouldTryImage {
+                let queueEpoch = currentRecordingQueueEpoch
+                loadImageFile(first) { [weak self] loaded in
+                    guard let self else { return }
+                    guard let loaded else {
+                        // Not a readable image after all: store it as a plain file clip.
+                        self.addFilesClipAsFiles(urls, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID) { added in
+                            self.enqueueIfCapturedWhileRecording(added, queueEpoch: queueEpoch)
+                            completion?(added)
+                        }
+                        return
+                    }
+                    let isShot = ScreenshotWatcher.isLikelyScreenshotFilename(first.lastPathComponent)
+                        || ClipboardMonitor.isLikelyScreenshotSource(bundleID: sourceAppBundleID, appName: sourceAppName)
+                    self.addImageClip(
+                        loaded.image,
+                        dataHash: loaded.hash,
+                        isScreenshot: isShot,
+                        sourceAppName: sourceAppName ?? (isShot ? "Screenshot" : "Finder"),
+                        sourceAppBundleID: sourceAppBundleID ?? (isShot ? "com.apple.screencaptureui" : "com.apple.finder"),
+                        title: first.lastPathComponent,
+                        queueEpoch: queueEpoch,
+                        completion: completion
+                    )
+                }
                 return
             }
             if ext == "svg", let svgText = try? String(contentsOf: first, encoding: .utf8) {
-                addTextClip(
+                let clip = addTextClip(
                     svgText,
                     sourceAppName: sourceAppName ?? "Finder",
                     sourceAppBundleID: sourceAppBundleID ?? "com.apple.finder",
                     title: first.lastPathComponent
                 )
+                completion?(clip)
                 return
             }
         }
+        addFilesClipAsFiles(urls, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID, completion: completion)
+    }
+
+    private func addFilesClipAsFiles(
+        _ urls: [URL],
+        sourceAppName: String?,
+        sourceAppBundleID: String?,
+        completion: ((ClipItem) -> Void)?
+    ) {
 
         let paths = urls.map(\.path)
         let hash = ContentClassifier.sha256Hex("files::" + paths.joined(separator: "|"))
@@ -922,6 +1121,7 @@ final class ClipboardStore: ObservableObject {
             }
             enqueueIfRecording(existing)
             persistClips()
+            completion?(existing)
             return
         }
 
@@ -933,19 +1133,24 @@ final class ClipboardStore: ObservableObject {
             contentHash: hash
         )
         insertClip(item)
+        completion?(item)
     }
 
     func ingestScreenshotFile(_ url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let image = NSImage(data: data) else { return }
-        addImageClip(
-            image,
-            dataHash: ContentClassifier.sha256Hex(data),
-            isScreenshot: true,
-            sourceAppName: "Screenshot",
-            sourceAppBundleID: "com.apple.screencaptureui",
-            title: url.lastPathComponent
-        )
+        let queueEpoch = currentRecordingQueueEpoch
+        loadImageFile(url) { [weak self] loaded in
+            guard let self, let loaded else { return }
+            self.addImageClip(
+                loaded.image,
+                dataHash: loaded.hash,
+                isScreenshot: true,
+                sourceAppName: "Screenshot",
+                sourceAppBundleID: "com.apple.screencaptureui",
+                title: url.lastPathComponent,
+                queueEpoch: queueEpoch,
+                completion: nil
+            )
+        }
     }
 
     private func insertClip(_ item: ClipItem) {
@@ -1508,8 +1713,10 @@ final class ClipboardStore: ObservableObject {
             // Imported clips may match deleted ones still in the undo stack. Drop those entries so undo cannot
             // re-insert a duplicate, and so the undo stack's eviction cannot delete media an imported clip uses.
             recentlyDeleted.removeAll { entry in
-                importedIDs.contains(entry.item.id)
+                let drop = importedIDs.contains(entry.item.id)
                     || entry.item.imageFilename.map(importedImageFiles.contains) == true
+                if drop { deletedBatchIDs.removeValue(forKey: entry.item.id) }
+                return drop
             }
             clips = updatedClips
             persistClips()
@@ -1674,10 +1881,13 @@ final class ClipboardStore: ObservableObject {
     func deleteClip(_ item: ClipItem) {
         if let idx = clips.firstIndex(where: { $0.id == item.id }) {
             let removed = clips.remove(at: idx)
-            recentlyDeleted.append((item: removed, originalIndex: idx))
-            if recentlyDeleted.count > 20 {
-                let dropped = recentlyDeleted.removeFirst()
-                storage.deleteMedia(for: dropped.item)
+            var updatedDeleted = recentlyDeleted
+            updatedDeleted.append((item: removed, originalIndex: idx))
+            deletedBatchIDs[removed.id] = UUID()
+            let dropped = trimUndoHistory(&updatedDeleted, newestBatchCount: 1)
+            recentlyDeleted = updatedDeleted
+            for item in dropped {
+                storage.deleteMedia(for: item)
             }
         }
         let wasQueueHead = pasteQueueIDs.first == item.id
@@ -1702,20 +1912,61 @@ final class ClipboardStore: ObservableObject {
         !recentlyDeleted.isEmpty
     }
 
+    /// Evicts the oldest undo entries until at most `max(undoHistoryLimit, newestBatchCount)` remain, always a
+    /// whole batch at a time: an undo restores a multi-delete completely or not at all, never a remainder of it.
+    /// Returns the evicted clips; the caller deletes their media.
+    private func trimUndoHistory(
+        _ entries: inout [(item: ClipItem, originalIndex: Int)],
+        newestBatchCount: Int
+    ) -> [ClipItem] {
+        let limit = max(Self.undoHistoryLimit, newestBatchCount)
+        var evicted: [ClipItem] = []
+        var dropCount = 0
+        while entries.count - dropCount > limit {
+            let batchID = deletedBatchIDs[entries[dropCount].item.id]
+            repeat {
+                let item = entries[dropCount].item
+                deletedBatchIDs.removeValue(forKey: item.id)
+                evicted.append(item)
+                dropCount += 1
+            } while dropCount < entries.count
+                && batchID != nil
+                && deletedBatchIDs[entries[dropCount].item.id] == batchID
+        }
+        entries.removeFirst(dropCount)
+        return evicted
+    }
+
+    /// Restores the most recent delete: one clip, or every clip of a multi-delete.
     @discardableResult
     func undoLastDelete() -> Bool {
-        guard var last = recentlyDeleted.popLast() else { return false }
-        // The clip may already be back (e.g. a backup import restored it); never insert a duplicate ID.
-        if clips.contains(where: { $0.id == last.item.id }) {
-            selectedClipID = last.item.id
+        guard let lastEntry = recentlyDeleted.last else { return false }
+        let batchID = deletedBatchIDs[lastEntry.item.id]
+        // Entries were appended in removal order with indices taken after earlier removals in the same batch, so
+        // re-inserting them newest-first reconstructs the original order.
+        var restoredAny = false
+        var updatedClips = clips
+        var existingIDs = Set(updatedClips.map(\.id))
+        let liveCollectionIDs = Set(collections.map(\.id))
+        repeat {
+            guard var entry = recentlyDeleted.popLast() else { break }
+            deletedBatchIDs.removeValue(forKey: entry.item.id)
+            // The clip may already be back (e.g. a backup import restored it); never insert a duplicate ID.
+            guard !existingIDs.contains(entry.item.id) else { continue }
+            // Drop collections deleted while the clip sat in the undo stack, or it would be stuck "in a collection".
+            entry.item.collectionIDs.removeAll { !liveCollectionIDs.contains($0) }
+            let safeIndex = max(0, min(entry.originalIndex, updatedClips.count))
+            updatedClips.insert(entry.item, at: safeIndex)
+            existingIDs.insert(entry.item.id)
+            restoredAny = true
+        } while batchID != nil && recentlyDeleted.last.map({ deletedBatchIDs[$0.item.id] == batchID }) == true
+
+        guard restoredAny else {
+            selectedClipID = lastEntry.item.id
             return false
         }
-        // Drop collections deleted while the clip sat in the undo stack, or it would be stuck as "in a collection".
-        let liveCollectionIDs = Set(collections.map(\.id))
-        last.item.collectionIDs.removeAll { !liveCollectionIDs.contains($0) }
-        let safeIndex = max(0, min(last.originalIndex, clips.count))
-        clips.insert(last.item, at: safeIndex)
-        selectedClipID = last.item.id
+        clips = updatedClips
+        selectedClipID = lastEntry.item.id
         persistClips()
         showToast(t(.toastUndoRestored))
         return true
@@ -2106,6 +2357,7 @@ final class ClipboardStore: ObservableObject {
                 storage.deleteMedia(for: entry.item)
             }
             recentlyDeleted.removeAll()
+            deletedBatchIDs.removeAll()
         }
         if clips.count != previousCount {
             if clips.isEmpty {

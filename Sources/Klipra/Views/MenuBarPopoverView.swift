@@ -1146,7 +1146,7 @@ private struct MenuBarClipRow: View {
                 .frame(width: 28, height: 28)
                 .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(thumbBorder, lineWidth: 0.7))
         } else if (item.type == .image || item.type == .screenshot),
-                  let thumb = store.storage.loadThumbnail(item: item) {
+                  let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
             Image(nsImage: thumb)
                 .resizable()
                 .scaledToFill()

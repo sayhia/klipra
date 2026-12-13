@@ -6,8 +6,9 @@ import UniformTypeIdentifiers
 extension NotchShelfView {
     // MARK: - Multi-Format Drop Handling (Stash, Queue, or Instant Vision OCR)
 
-    func applyPostDropAction(_ action: NotchDropAction) {
-        guard let added = store.clips.first else { return }
+    /// - Parameter added: the clip the drop produced. Pass it explicitly: image clips are inserted asynchronously,
+    ///   so `store.clips.first` may still be an older clip when this runs.
+    func applyPostDropAction(_ action: NotchDropAction, to added: ClipItem) {
         switch action {
         case .stash:
             break
@@ -36,9 +37,11 @@ extension NotchShelfView {
         if !fileProviders.isEmpty {
             let group = DispatchGroup()
             let lock = NSLock()
-            var collectedURLs: [URL] = []
+            // One slot per provider: callbacks finish in any order, but the clip must keep the dragged order
+            // (its content hash depends on it, so a shuffled repeat drop would not be recognised as the same).
+            var collectedURLs = [URL?](repeating: nil, count: fileProviders.count)
 
-            for provider in fileProviders {
+            for (index, provider) in fileProviders.enumerated() {
                 group.enter()
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                     defer { group.leave() }
@@ -52,16 +55,18 @@ extension NotchShelfView {
                     }
                     if let resolved {
                         lock.lock()
-                        collectedURLs.append(resolved)
+                        collectedURLs[index] = resolved
                         lock.unlock()
                     }
                 }
             }
 
             group.notify(queue: .main) {
-                guard !collectedURLs.isEmpty else { return }
-                store.addFilesClip(collectedURLs, sourceAppName: "Notch Drop")
-                applyPostDropAction(action)
+                let urls = collectedURLs.compactMap { $0 }
+                guard !urls.isEmpty else { return }
+                store.addFilesClip(urls, sourceAppName: "Notch Drop") { added in
+                    applyPostDropAction(action, to: added)
+                }
                 notchModel.triggerDropSuccess()
             }
             return true
@@ -75,8 +80,9 @@ extension NotchShelfView {
                     guard let data, let image = NSImage(data: data) else { return }
                     let hash = ContentClassifier.sha256Hex(data)
                     Task { @MainActor in
-                        store.addImageClip(image, dataHash: hash, isScreenshot: false, sourceAppName: "Notch Drop")
-                        applyPostDropAction(action)
+                        store.addImageClip(image, dataHash: hash, isScreenshot: false, sourceAppName: "Notch Drop") { added in
+                            applyPostDropAction(action, to: added)
+                        }
                         notchModel.triggerDropSuccess()
                     }
                 }
@@ -93,8 +99,8 @@ extension NotchShelfView {
                     }
                     if let urlString = resolvedURL?.absoluteString, !urlString.isEmpty {
                         Task { @MainActor in
-                            store.addTextClip(urlString, sourceAppName: "Notch Drop")
-                            applyPostDropAction(action)
+                            let added = store.addTextClip(urlString, sourceAppName: "Notch Drop")
+                            applyPostDropAction(action, to: added)
                             notchModel.triggerDropSuccess()
                         }
                     }
@@ -104,14 +110,14 @@ extension NotchShelfView {
                 provider.loadItem(forTypeIdentifier: UTType.utf8PlainText.identifier, options: nil) { item, _ in
                     if let text = item as? String {
                         Task { @MainActor in
-                            store.addTextClip(text, sourceAppName: "Notch Drop")
-                            applyPostDropAction(action)
+                            let added = store.addTextClip(text, sourceAppName: "Notch Drop")
+                            applyPostDropAction(action, to: added)
                             notchModel.triggerDropSuccess()
                         }
                     } else if let data = item as? Data, let text = String(data: data, encoding: .utf8) {
                         Task { @MainActor in
-                            store.addTextClip(text, sourceAppName: "Notch Drop")
-                            applyPostDropAction(action)
+                            let added = store.addTextClip(text, sourceAppName: "Notch Drop")
+                            applyPostDropAction(action, to: added)
                             notchModel.triggerDropSuccess()
                         }
                     }

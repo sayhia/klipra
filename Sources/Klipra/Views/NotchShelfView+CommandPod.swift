@@ -686,7 +686,7 @@ extension NotchShelfView {
                     .font(.system(size: size * 0.42, weight: .semibold))
                     .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
             } else if (item.type == .image || item.type == .screenshot),
-                      let thumb = store.storage.loadThumbnail(item: item) {
+                      let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
                 Image(nsImage: thumb)
                     .resizable()
                     .scaledToFill()
@@ -887,7 +887,7 @@ extension NotchShelfView {
                 Spacer(minLength: 0)
             }
         } else if (item.type == .image || item.type == .screenshot),
-                  let thumb = store.storage.loadThumbnail(item: item) {
+                  let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .bottomTrailing) {
                     Image(nsImage: thumb)

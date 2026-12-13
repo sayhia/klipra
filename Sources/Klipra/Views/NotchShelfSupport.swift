@@ -384,10 +384,24 @@ final class NotchShelfModel: ObservableObject {
         }
     }
 
-    func ensureValidSelection(from store: ClipboardStore) {
+    /// - Parameter previousClips: `store.clips` before the change. When the selected clip was deleted (or left
+    ///   the current tab, e.g. unpinned in Pinned), selection moves to its nearest still-visible neighbour and
+    ///   scrolls there, instead of jumping to the first clip, which may be off-screen and get deleted next.
+    func ensureValidSelection(from store: ClipboardStore, previousClips: [ClipItem]? = nil) {
         let list = items(from: store)
         if let id = selectedItemID, list.contains(where: { $0.id == id }) {
             return
+        }
+        if let id = selectedItemID,
+           let previousClips,
+           let oldIndex = previousClips.firstIndex(where: { $0.id == id }) {
+            let visibleIDs = Set(list.map(\.id))
+            let neighbour = previousClips[(oldIndex + 1)...].first(where: { visibleIDs.contains($0.id) })
+                ?? previousClips[..<oldIndex].last(where: { visibleIDs.contains($0.id) })
+            if let neighbour {
+                selectAndScroll(to: neighbour.id)
+                return
+            }
         }
         selectItemIfNeeded(list.first?.id)
     }

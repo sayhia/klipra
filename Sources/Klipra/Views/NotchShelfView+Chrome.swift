@@ -755,10 +755,15 @@ extension NotchShelfView {
                 }
             }
         case .code:
-            if let raw = item.textContent,
-               let pretty = TextTransformer.transform(raw, kind: .prettyJSON) {
+            // Cheap shape check here; the full parse + re-encode runs only when tapped. `body` re-renders on every
+            // selection change, so pretty-printing a large JSON clip here would stall the shelf.
+            if let raw = item.textContent, Self.looksLikeJSONContainer(raw) {
                 footerSmartButton(icon: "curlybraces", title: store.t(.notchSmartPrettyJSON)) {
-                    copyInspectorText(pretty)
+                    if let pretty = TextTransformer.transform(raw, kind: .prettyJSON) {
+                        copyInspectorText(pretty)
+                    } else {
+                        store.showToast(store.t(.toastInvalidJSON))
+                    }
                 }
             }
         case .text:
@@ -770,6 +775,13 @@ extension NotchShelfView {
         case .svg:
             EmptyView()
         }
+    }
+
+    /// First and last non-whitespace characters are a matching `{…}` or `[…]` pair. Looks only at the ends.
+    static func looksLikeJSONContainer(_ text: String) -> Bool {
+        guard let first = text.first(where: { !$0.isWhitespace }),
+              let last = text.last(where: { !$0.isWhitespace }) else { return false }
+        return (first == "{" && last == "}") || (first == "[" && last == "]")
     }
 
     func footerSmartButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
