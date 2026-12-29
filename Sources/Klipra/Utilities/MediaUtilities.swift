@@ -373,7 +373,11 @@ enum MediaUtilities {
                 pixels[i + 2] = 0
             } else {
                 // Luminance is linear, so weighted sum on premultiplied channels remains premultiplied.
-                let luma = UInt8(min(alpha, (77 * Int(pixels[i]) + 150 * Int(pixels[i + 1]) + 29 * Int(pixels[i + 2]) + 128) >> 8))
+                let r: Int = 77 * Int(pixels[i])
+                let g: Int = 150 * Int(pixels[i + 1])
+                let b: Int = 29 * Int(pixels[i + 2])
+                let weighted: Int = (r + g + b + 128) >> 8
+                let luma = UInt8(min(alpha, weighted))
                 pixels[i] = luma
                 pixels[i + 1] = luma
                 pixels[i + 2] = luma
