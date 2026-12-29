@@ -12,17 +12,13 @@ struct NotchShelfView: View {
     let onOpenTimeline: () -> Void
     let onExpandRequest: () -> Void
     let onCollapseRequest: () -> Void
+    let onPreviewRequest: (ClipItem) -> Void
     let onHoverChanged: (Bool) -> Void
 
     @Namespace var tabNamespace
     @FocusState var isSearchFocused: Bool
     @State var pulseBreath: Bool = false
     @State var isHoveringCarousel: Bool = false
-    /// Held in `@State` (not `@StateObject`) on purpose: this view does not observe it, so pointer moves only
-    /// re-render `NotchCursorSpotlightLayer`, not the whole shelf with every tile, footer and badge.
-    @State var spotlightTracker = NotchSpotlightTracker()
-    @State var cardsRevealed: Bool = false
-    @State var cardsRevealToken: Int = 0
     @State var searchFocusToken: Int = 0
 
     var shelfItems: [ClipItem] {
@@ -60,38 +56,42 @@ struct NotchShelfView: View {
         }
         let magneticExtraW: CGFloat = notchModel.isHoveringPill ? 16 : (notchModel.isMagneticNear ? 10 : 0)
         if notchModel.hasHardwareNotch {
-            let base = max(312, notchModel.hardwareNotchWidth + 136)
+            let base = max(324, notchModel.hardwareNotchWidth + 152)
             return base + magneticExtraW
         }
-        return 204 + magneticExtraW
+        return 212 + magneticExtraW
+    }
+
+    var expandedTargetHeight: CGFloat {
+        if (notchModel.isDragWakeActive || notchModel.isDropTargeted) && shelfMode == .wingTabs {
+            let baseH = notchModel.hasHardwareNotch ? (notchModel.notchBaseHeight + 58) : shelfMode.baseExpandedHeight
+            return max(baseH, notchModel.notchBaseHeight + 96)
+        }
+        let queueExtra: CGFloat = hasInlineQueueBar ? 32 : 0
+        let notchHeightDelta = NotchGeometryEngine.expandedNotchHeightDelta(
+            hasHardwareNotch: notchModel.hasHardwareNotch,
+            notchBaseHeight: notchModel.notchBaseHeight,
+            mode: shelfMode
+        )
+        switch shelfMode {
+        case .carousel:
+            let baseExpanded = shelfSize.expandedBaseHeight + notchHeightDelta
+            let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
+            let styleExtra: CGFloat = notchModel.showStyleDrawer ? 42 : 0
+            let inspectorExtra: CGFloat = notchModel.showInlineInspector ? 124 : 0
+            return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
+        case .commandList:
+            return shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
+        case .wingTabs:
+            let baseH = notchModel.hasHardwareNotch ? (notchModel.notchBaseHeight + 58) : shelfMode.baseExpandedHeight
+            let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
+            return baseH + searchExtra + queueExtra
+        }
     }
 
     var shellHeight: CGFloat {
         if notchModel.isExpanded {
-            if (notchModel.isDragWakeActive || notchModel.isDropTargeted) && shelfMode == .wingTabs {
-                let baseH = notchModel.hasHardwareNotch ? (notchModel.notchBaseHeight + 58) : shelfMode.baseExpandedHeight
-                return max(baseH, notchModel.notchBaseHeight + 96)
-            }
-            let queueExtra: CGFloat = hasInlineQueueBar ? 32 : 0
-            let notchHeightDelta = NotchGeometryEngine.expandedNotchHeightDelta(
-                hasHardwareNotch: notchModel.hasHardwareNotch,
-                notchBaseHeight: notchModel.notchBaseHeight,
-                mode: shelfMode
-            )
-            switch shelfMode {
-            case .carousel:
-                let baseExpanded = shelfSize.expandedBaseHeight + notchHeightDelta
-                let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
-                let styleExtra: CGFloat = notchModel.showStyleDrawer ? 42 : 0
-                let inspectorExtra: CGFloat = notchModel.showInlineInspector ? 124 : 0
-                return baseExpanded + searchExtra + styleExtra + inspectorExtra + queueExtra
-            case .commandList:
-                return shelfMode.baseExpandedHeight + notchHeightDelta + queueExtra
-            case .wingTabs:
-                let baseH = notchModel.hasHardwareNotch ? (notchModel.notchBaseHeight + 58) : shelfMode.baseExpandedHeight
-                let searchExtra: CGFloat = notchModel.showSearchField ? 38 : 0
-                return baseH + searchExtra + queueExtra
-            }
+            return expandedTargetHeight
         }
         if notchModel.capturePulseClip != nil {
             return max(38, notchModel.notchBaseHeight + 4)
@@ -109,13 +109,13 @@ struct NotchShelfView: View {
     }
 
     var topEarRadius: CGFloat {
-        if !notchModel.isExpanded { return 10 }
-        return shelfMode == .wingTabs && !notchModel.showSearchField && !notchModel.isDragWakeActive ? 12 : 15
+        if !notchModel.isExpanded { return 11 }
+        return shelfMode == .wingTabs && !notchModel.showSearchField && !notchModel.isDragWakeActive ? 13 : 16
     }
 
     var bottomCornerRadius: CGFloat {
         if !notchModel.isExpanded { return 15 }
-        return shelfMode == .wingTabs && !notchModel.showSearchField && !notchModel.isDragWakeActive ? 18 : 26
+        return shelfMode == .wingTabs && !notchModel.showSearchField && !notchModel.isDragWakeActive ? 18 : 24
     }
 
     var ambientAccent: Color {
@@ -184,52 +184,48 @@ struct NotchShelfView: View {
 
     func rimColors(phase: Double = 0) -> [Color] {
         if notchModel.isDropTargeted {
-            return [ambientAccent.opacity(0.95), Color.white.opacity(0.80), ambientAccent.opacity(0.95)]
+            return [ambientAccent.opacity(0.90), Color.white.opacity(0.55), ambientAccent.opacity(0.85)]
         }
         switch visualStyle {
         case .aurora:
             return [
-                (Color(hex: "#818CF8") ?? .indigo).opacity(0.88),
-                (Color(hex: "#C084FC") ?? .purple).opacity(0.78),
-                (Color(hex: "#F472B6") ?? .pink).opacity(0.88),
-                (Color(hex: "#818CF8") ?? .indigo).opacity(0.88)
+                Color.white.opacity(0.06),
+                Color(red: 0.56, green: 0.60, blue: 0.96).opacity(0.36),
+                Color(red: 0.72, green: 0.56, blue: 0.92).opacity(0.28)
             ]
         case .cyberNeon:
             return [
-                (Color(hex: "#22D3EE") ?? .cyan).opacity(0.95),
-                (Color(hex: "#6366F1") ?? .indigo).opacity(0.75),
-                (Color(hex: "#E879F9") ?? .pink).opacity(0.92),
-                (Color(hex: "#22D3EE") ?? .cyan).opacity(0.95)
+                Color.white.opacity(0.06),
+                Color(red: 0.24, green: 0.78, blue: 0.88).opacity(0.42),
+                Color(red: 0.48, green: 0.54, blue: 0.92).opacity(0.30)
             ]
         case .sunsetGlow:
             return [
-                (Color(hex: "#FBBF24") ?? .yellow).opacity(0.90),
-                (Color(hex: "#F97316") ?? .orange).opacity(0.84),
-                (Color(hex: "#EC4899") ?? .pink).opacity(0.88),
-                (Color(hex: "#FBBF24") ?? .yellow).opacity(0.90)
+                Color.white.opacity(0.06),
+                Color(red: 0.94, green: 0.62, blue: 0.36).opacity(0.40),
+                Color(red: 0.86, green: 0.42, blue: 0.54).opacity(0.28)
             ]
         case .emeraldGlass:
             return [
-                (Color(hex: "#34D399") ?? .green).opacity(0.84),
-                (Color(hex: "#14B8A6") ?? .teal).opacity(0.68),
-                Color.white.opacity(0.36),
-                (Color(hex: "#34D399") ?? .green).opacity(0.84)
+                Color.white.opacity(0.08),
+                Color(red: 0.28, green: 0.80, blue: 0.62).opacity(0.36),
+                Color.white.opacity(0.18)
             ]
         case .titanium:
             return [
-                Color.white.opacity(0.42),
-                Color(white: 0.72).opacity(0.24),
-                Color.white.opacity(0.32)
+                Color.white.opacity(0.08),
+                Color.white.opacity(0.26),
+                Color.white.opacity(0.18)
             ]
         case .frostedGlass:
-            return [Color.white.opacity(0.34), Color.white.opacity(0.18), Color.white.opacity(0.30)]
+            return [Color.white.opacity(0.08), Color.white.opacity(0.22), Color.white.opacity(0.14)]
         case .minimal:
-            return [Color.white.opacity(0.12), Color.white.opacity(0.14)]
+            return [Color.white.opacity(0.05), Color.white.opacity(0.11)]
         case .obsidian:
             return [
-                Color.white.opacity(0.03),
-                Color.white.opacity(notchModel.isExpanded ? 0.14 : (notchModel.isHoveringPill ? 0.24 : 0.14)),
-                Color.white.opacity(notchModel.isExpanded ? 0.20 : 0.18)
+                Color.white.opacity(0.02),
+                Color.white.opacity(notchModel.isExpanded ? 0.11 : (notchModel.isHoveringPill ? 0.18 : 0.10)),
+                Color.white.opacity(notchModel.isExpanded ? 0.16 : 0.13)
             ]
         }
     }
@@ -305,18 +301,8 @@ struct NotchShelfView: View {
             syncPulseBreath(recording: store.isQueueRecording, reduced: reduceMotion)
         }
         .onChange(of: notchModel.isExpanded) { _, expanded in
-            cardsRevealToken += 1
-            let expected = cardsRevealToken
-            if expanded {
-                cardsRevealed = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-                    guard cardsRevealToken == expected, notchModel.isExpanded else { return }
-                    cardsRevealed = true
-                }
-            } else {
+            if !expanded {
                 searchFocusToken += 1
-                cardsRevealed = false
-                spotlightTracker.point = nil
             }
         }
         .onChange(of: store.isQueueRecording) { _, recording in
@@ -326,15 +312,13 @@ struct NotchShelfView: View {
             syncPulseBreath(recording: store.isQueueRecording, reduced: reduced)
         }
         .onDisappear {
-            cardsRevealToken += 1
             searchFocusToken += 1
             pulseBreath = false
             isHoveringCarousel = false
-            spotlightTracker.point = nil
         }
     }
 
-    // MARK: - Unified Morphing Shell (6 Visual Styles + Whisper Edge + Floating Island)
+    // MARK: - Unified Morphing Shell (Zero-Conflict Fluid Spring Architecture)
 
     var morphingNotchShell: some View {
         Group {
@@ -349,13 +333,10 @@ struct NotchShelfView: View {
         .animation(motionAnim, value: notchModel.showSearchField)
         .animation(motionAnim, value: notchModel.showStyleDrawer)
         .animation(motionAnim, value: notchModel.showInlineInspector)
-        .animation(motionAnim, value: notchModel.isHoveringPill)
-        .animation(motionAnim, value: notchModel.isMagneticNear)
         .animation(motionAnim, value: notchModel.isDragWakeActive)
         .animation(motionAnim, value: notchModel.capturePulseClip?.id)
-        .animation(reduceMotion ? KlipraMotion.micro : KlipraMotion.contentSwitch, value: notchModel.isDropTargeted)
         .animation(KlipraMotion.styleSwitch(reduceMotion: reduceMotion), value: store.settings.notchVisualStyle)
-        .animation(reduceMotion ? KlipraMotion.micro : KlipraMotion.contentSwitch, value: store.settings.notchAccentTint)
+        .animation(reduceMotion ? KlipraMotion.micro : KlipraMotion.contentSwitch, value: notchModel.isDropTargeted)
         .animation(motionAnim, value: store.settings.notchShelfMode)
         .animation(motionAnim, value: store.settings.notchCardStyle)
         .animation(motionAnim, value: store.settings.notchShelfSize)
@@ -450,9 +431,11 @@ struct NotchShelfView: View {
                         Text(store.t(.appName))
                             .font(.system(size: 7.5, weight: .bold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.96))
-                        Text("\(store.clips.count)")
+                        Text(verbatim: Self.compactBadgeCount(store.clips.count))
                             .font(.system(size: 7.2, weight: .heavy, design: .monospaced))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .contentTransition(.numericText())
                             .foregroundStyle(.white.opacity(0.86))
                     }
@@ -490,11 +473,13 @@ struct NotchShelfView: View {
         case .frostedGlass:
             ZStack {
                 VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
-                Color.black.opacity(0.46)
                 LinearGradient(
-                    colors: [Color.white.opacity(0.10), Color.clear],
+                    colors: [
+                        notchModel.hasHardwareNotch ? Color.black.opacity(0.88) : Color.black.opacity(0.56),
+                        Color(red: 0.06, green: 0.065, blue: 0.08).opacity(0.62)
+                    ],
                     startPoint: .top,
-                    endPoint: .center
+                    endPoint: .bottom
                 )
             }
         case .emeraldGlass:
@@ -502,58 +487,60 @@ struct NotchShelfView: View {
                 VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
                 LinearGradient(
                     colors: [
-                        Color(red: 0.02, green: 0.14, blue: 0.11).opacity(0.76),
-                        Color(red: 0.03, green: 0.09, blue: 0.09).opacity(0.84)
+                        Color(red: 0.015, green: 0.06, blue: 0.05).opacity(0.90),
+                        Color(red: 0.03, green: 0.11, blue: 0.095).opacity(0.82)
                     ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
             }
         case .sunsetGlow:
             LinearGradient(
                 colors: [
-                    Color(red: 0.14, green: 0.055, blue: 0.08),
-                    Color(red: 0.095, green: 0.04, blue: 0.095),
-                    Color(red: 0.055, green: 0.03, blue: 0.075)
+                    Color(red: 0.04, green: 0.025, blue: 0.035),
+                    Color(red: 0.10, green: 0.048, blue: 0.062),
+                    Color(red: 0.065, green: 0.035, blue: 0.055)
                 ],
-                startPoint: .topLeading,
+                startPoint: .top,
                 endPoint: .bottomTrailing
             )
         case .minimal:
-            Color(red: 0.068, green: 0.072, blue: 0.084)
+            Color(red: 0.045, green: 0.047, blue: 0.055)
         case .titanium:
             LinearGradient(
                 colors: [
-                    Color(red: 0.16, green: 0.17, blue: 0.195),
-                    Color(red: 0.10, green: 0.11, blue: 0.13),
-                    Color(red: 0.135, green: 0.145, blue: 0.17)
+                    Color(red: 0.075, green: 0.080, blue: 0.092),
+                    Color(red: 0.125, green: 0.132, blue: 0.150),
+                    Color(red: 0.095, green: 0.102, blue: 0.118)
                 ],
-                startPoint: .topLeading,
+                startPoint: .top,
                 endPoint: .bottomTrailing
             )
         case .cyberNeon:
             LinearGradient(
                 colors: [
-                    Color(red: 0.025, green: 0.035, blue: 0.085),
-                    Color(red: 0.055, green: 0.045, blue: 0.13)
+                    Color(red: 0.02, green: 0.028, blue: 0.052),
+                    Color(red: 0.042, green: 0.062, blue: 0.105)
                 ],
-                startPoint: .topLeading,
+                startPoint: .top,
                 endPoint: .bottomTrailing
             )
         case .aurora:
             LinearGradient(
                 colors: [
-                    Color(red: 0.035, green: 0.03, blue: 0.075),
-                    Color(red: 0.075, green: 0.055, blue: 0.12)
+                    Color(red: 0.022, green: 0.024, blue: 0.045),
+                    Color(red: 0.058, green: 0.058, blue: 0.105)
                 ],
-                startPoint: .topLeading,
+                startPoint: .top,
                 endPoint: .bottomTrailing
             )
         case .obsidian:
+            // Pure OLED black at the physical camera seam gliding smoothly into deep matte carbon
             LinearGradient(
                 colors: [
-                    Color(red: 0.022, green: 0.022, blue: 0.036),
-                    Color(red: 0.052, green: 0.056, blue: 0.082)
+                    Color.black,
+                    Color(red: 0.035, green: 0.037, blue: 0.045),
+                    Color(red: 0.052, green: 0.055, blue: 0.066)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -566,121 +553,33 @@ struct NotchShelfView: View {
             if ambientGlowOpacity > 0 {
                 RadialGradient(
                     colors: [
-                        ambientAccent.opacity(ambientGlowOpacity),
-                        ambientAccent.opacity(0.03),
+                        ambientAccent.opacity(ambientGlowOpacity * 0.65),
                         Color.clear
                     ],
                     center: UnitPoint(x: 0.5, y: 0.0),
-                    startRadius: 14,
-                    endRadius: notchModel.isExpanded ? 340 : 132
+                    startRadius: 12,
+                    endRadius: notchModel.isExpanded ? 280 : 110
                 )
                 .animation(KlipraMotion.ambientGlow, value: ambientAccent)
             }
-            if visualStyle == .aurora {
-                RadialGradient(
-                    colors: [
-                        (Color(hex: "#EC4899") ?? .pink).opacity(notchModel.isExpanded ? 0.16 : 0.14),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.88, y: 0.9),
-                    startRadius: 10,
-                    endRadius: notchModel.isExpanded ? 240 : 110
-                )
-            } else if visualStyle == .cyberNeon {
-                RadialGradient(
-                    colors: [
-                        (Color(hex: "#22D3EE") ?? .cyan).opacity(notchModel.isExpanded ? 0.18 : 0.14),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.12, y: 0.18),
-                    startRadius: 8,
-                    endRadius: notchModel.isExpanded ? 240 : 100
-                )
-                RadialGradient(
-                    colors: [
-                        (Color(hex: "#E879F9") ?? .pink).opacity(notchModel.isExpanded ? 0.14 : 0.12),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.88, y: 0.88),
-                    startRadius: 8,
-                    endRadius: notchModel.isExpanded ? 220 : 100
-                )
-            } else if visualStyle == .sunsetGlow {
-                RadialGradient(
-                    colors: [
-                        (Color(hex: "#F97316") ?? .orange).opacity(notchModel.isExpanded ? 0.22 : 0.18),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.18, y: 0.14),
-                    startRadius: 8,
-                    endRadius: notchModel.isExpanded ? 260 : 110
-                )
-                RadialGradient(
-                    colors: [
-                        (Color(hex: "#EC4899") ?? .pink).opacity(notchModel.isExpanded ? 0.16 : 0.14),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.85, y: 0.88),
-                    startRadius: 8,
-                    endRadius: notchModel.isExpanded ? 240 : 100
-                )
-            } else if visualStyle == .emeraldGlass {
-                RadialGradient(
-                    colors: [
-                        (Color(hex: "#34D399") ?? .green).opacity(notchModel.isExpanded ? 0.18 : 0.14),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.22, y: 0.10),
-                    startRadius: 10,
-                    endRadius: notchModel.isExpanded ? 260 : 110
-                )
-            } else if visualStyle == .titanium {
+            if visualStyle == .titanium {
                 LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.12),
-                        Color.clear,
-                        Color.white.opacity(0.04)
-                    ],
+                    colors: [Color.white.opacity(0.08), Color.clear, Color.white.opacity(0.03)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             }
-
-            // Secondary subtle dynamic ambient orb tracking the selected clip's color
-            if notchModel.isExpanded && visualStyle != .minimal {
-                RadialGradient(
-                    colors: [
-                        ambientAccent.opacity(0.10),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.84, y: 0.92),
-                    startRadius: 10,
-                    endRadius: 230
-                )
-                .animation(KlipraMotion.ambientAura, value: ambientAccent)
-                .allowsHitTesting(false)
-            }
-
-            // Live cursor-tracking spotlight aura across expanded Notch glass (off in Minimal / Reduce Motion)
-            if notchModel.isExpanded && isCursorSpotlightEnabled {
-                NotchCursorSpotlightLayer(
-                    tracker: spotlightTracker,
-                    accent: ambientAccent,
-                    shellSize: CGSize(width: shellWidth, height: shellHeight)
-                )
-                .allowsHitTesting(false)
-            }
         }
-    }
-
-    var isCursorSpotlightEnabled: Bool {
-        visualStyle != .minimal && !reduceMotion && store.settings.notchAnimationStyle != .minimal
+        .allowsHitTesting(false)
     }
 
     var notchEarHorizontalInset: CGFloat {
         notchModel.isFloatingBelowMenuBar ? 0 : topEarRadius
     }
 
+    /// Anti-squish decoupled content layer: expanded content renders at its final target width/height
+    /// and is revealed smoothly through the single outer `NotchShape` mask, preventing mid-animation text
+    /// re-wrapping, control squishing, and layout thrash.
     var shellInnerContent: some View {
         let isLinear = store.settings.notchAnimationStyle.isCrispLinear
 
@@ -688,9 +587,11 @@ struct NotchShelfView: View {
             if notchModel.isExpanded {
                 expandedShelfContent
                     .padding(.horizontal, notchEarHorizontalInset)
+                    .frame(width: notchModel.expandedShellWidth, height: expandedTargetHeight, alignment: .top)
                     .transition(KlipraMotion.shellExpandedTransition(isLinear: isLinear, reduceMotion: reduceMotion))
             } else {
                 collapsedPillContent
+                    .frame(width: shellWidth, height: shellHeight, alignment: .top)
                     .transition(KlipraMotion.shellCollapsedTransition(reduceMotion: reduceMotion))
             }
         }
@@ -700,136 +601,44 @@ struct NotchShelfView: View {
     var topAttachedNotchShell: some View {
         ZStack(alignment: .top) {
             shellBackgroundFill
-                .clipShape(notchShape)
-
             shellAmbientAura
-                .clipShape(notchShape)
-
-            // Delicate hairline bottom glass bevel catching ambient light (Apple VisionOS craft)
-            notchOutlineShape
-                .stroke(
-                    LinearGradient(
-                        colors: [.clear, .clear, Color.white.opacity(notchModel.isExpanded ? 0.14 : 0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.7
-                )
-                .padding(0.8)
-                .clipShape(notchShape)
-
-            animatedRimOverlay(shape: notchOutlineShape, isClosed: false)
-                .clipShape(notchShape)
-
             shellInnerContent
-                .clipShape(notchShape)
         }
         .frame(width: shellWidth, height: shellHeight, alignment: .top)
-        .onContinuousHover { phase in
-            // Skip the writes entirely when the spotlight is not drawn (Minimal style, Reduce Motion).
-            guard notchModel.isExpanded, isCursorSpotlightEnabled else { return }
-            switch phase {
-            case .active(let location):
-                spotlightTracker.update(location)
-            case .ended:
-                spotlightTracker.point = nil
-            }
-        }
+        .clipShape(notchShape)
+        .overlay(animatedRimOverlay(shape: notchOutlineShape, isClosed: false))
         .shadow(
-            color: Color.black.opacity(notchModel.isExpanded ? 0.56 : 0.42),
-            radius: notchModel.isExpanded ? 20 : (notchModel.isHoveringPill ? 9 : 6),
-            y: notchModel.isExpanded ? 9 : 3
-        )
-        .shadow(
-            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.16 : (notchModel.capturePulseClip != nil ? 0.24 : 0)),
-            radius: notchModel.isExpanded ? 14 : 9,
-            y: 2
+            color: Color.black.opacity(notchModel.isExpanded ? 0.50 : 0.32),
+            radius: notchModel.isExpanded ? 22 : (notchModel.isHoveringPill ? 8 : 4),
+            y: notchModel.isExpanded ? 10 : 2
         )
     }
 
     var floatingIslandShell: some View {
-        let islandShape = RoundedRectangle(cornerRadius: notchModel.isExpanded ? 24 : 16, style: .continuous)
+        let islandShape = RoundedRectangle(cornerRadius: notchModel.isExpanded ? 22 : 16, style: .continuous)
         return ZStack(alignment: .top) {
             shellBackgroundFill
-                .clipShape(islandShape)
-
             shellAmbientAura
-                .clipShape(islandShape)
-
-            // Crisp top specular glass sheen for levitating island elevation
+            shellInnerContent
+        }
+        .frame(width: shellWidth, height: shellHeight, alignment: .top)
+        .clipShape(islandShape)
+        .overlay(
             islandShape
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(palette.specularTopOpacity), .clear, .clear],
+                        colors: [Color.white.opacity(palette.specularTopOpacity), Color.white.opacity(0.05), .clear],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.9
+                    lineWidth: 0.85
                 )
-
-            animatedRimOverlay(shape: islandShape, isClosed: true)
-                .clipShape(islandShape)
-
-            shellInnerContent
-                .clipShape(islandShape)
-        }
-        .frame(width: shellWidth, height: shellHeight, alignment: .top)
-        .onContinuousHover { phase in
-            // Skip the writes entirely when the spotlight is not drawn (Minimal style, Reduce Motion).
-            guard notchModel.isExpanded, isCursorSpotlightEnabled else { return }
-            switch phase {
-            case .active(let location):
-                spotlightTracker.update(location)
-            case .ended:
-                spotlightTracker.point = nil
-            }
-        }
-        .shadow(
-            color: Color.black.opacity(notchModel.isExpanded ? 0.54 : 0.38),
-            radius: notchModel.isExpanded ? 22 : 11,
-            y: notchModel.isExpanded ? 11 : 4
         )
+        .overlay(animatedRimOverlay(shape: islandShape, isClosed: true))
         .shadow(
-            color: visualStyle == .minimal ? .clear : ambientAccent.opacity(notchModel.isExpanded ? 0.16 : 0.10),
-            radius: 14,
-            y: 2
+            color: Color.black.opacity(notchModel.isExpanded ? 0.48 : 0.34),
+            radius: notchModel.isExpanded ? 22 : 10,
+            y: notchModel.isExpanded ? 10 : 4
         )
-    }
-}
-
-/// Pointer position for the expanded shell's spotlight. Only `NotchCursorSpotlightLayer` observes it.
-final class NotchSpotlightTracker: ObservableObject {
-    @Published var point: CGPoint?
-
-    /// Rounded to 2 pt so sub-pixel jitter does not publish a change.
-    func update(_ location: CGPoint) {
-        let rounded = CGPoint(x: (location.x / 2).rounded() * 2, y: (location.y / 2).rounded() * 2)
-        if point != rounded {
-            point = rounded
-        }
-    }
-}
-
-struct NotchCursorSpotlightLayer: View {
-    @ObservedObject var tracker: NotchSpotlightTracker
-    let accent: Color
-    let shellSize: CGSize
-
-    var body: some View {
-        if let spot = tracker.point {
-            RadialGradient(
-                colors: [
-                    accent.opacity(0.18),
-                    Color.white.opacity(0.05),
-                    Color.clear
-                ],
-                center: UnitPoint(
-                    x: max(0, min(1, spot.x / max(1, shellSize.width))),
-                    y: max(0, min(1, spot.y / max(1, shellSize.height)))
-                ),
-                startRadius: 6,
-                endRadius: 155
-            )
-        }
     }
 }

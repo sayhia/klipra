@@ -2376,4 +2376,379 @@ final class KlipraTests: XCTestCase {
         XCTAssertEqual(parts[2].count, 8)
         XCTAssertFalse(expanded.contains("AM") || expanded.contains("PM"))
     }
+
+    func testColorParserRejectsNonFiniteHSLAndOKLCH() {
+        XCTAssertNil(ParsedColor.parse("hsl(inf, 50%, 50%)"))
+        XCTAssertNil(ParsedColor.parse("hsl(nan, 50%, 50%)"))
+        XCTAssertNil(ParsedColor.parse("oklch(50% 0.2 nan)"))
+        XCTAssertNil(ParsedColor.parse("oklch(50% 0.2 inf)"))
+        XCTAssertEqual(ContentClassifier.classifyText("hsl(inf, 50%, 50%)").type, .text)
+    }
+
+    func testSensitiveContentDetectorEnvMultilineQuotedJSONAndLargePEM() {
+        XCTAssertEqual(
+            SensitiveContentDetector.secretCategory("export OPENAI_API_KEY=\"sk-proj-1234567890abcdefghij\";"),
+            "API Key"
+        )
+        XCTAssertEqual(
+            SensitiveContentDetector.secretCategory("\"api_key\": \"sk-proj-1234567890abcdefghij\","),
+            "API Key"
+        )
+        let envBlock = """
+        APP_ENV=production
+        OPENAI_API_KEY="sk-proj-1234567890abcdefghij"
+        PORT=8080
+        """
+        XCTAssertEqual(SensitiveContentDetector.secretCategory(envBlock), "API Key")
+
+        let crlfEnv = "FOO=bar\r\nDATABASE_URL=postgres://admin:secretpass@db.internal:5432/app\r\n"
+        XCTAssertEqual(SensitiveContentDetector.secretCategory(crlfEnv), "Connection URI")
+
+        // PEM block preceded by >256 bytes of pkcs12 Bag Attributes in a >8KB export
+        let bagHeader = String(repeating: "Bag Attributes: friendlyName=cert\n", count: 20)
+        let largePEM = bagHeader
+            + "-----BEGIN PRIVATE KEY-----\n"
+            + String(repeating: "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n", count: 180)
+            + "-----END PRIVATE KEY-----"
+        XCTAssertGreaterThan(largePEM.utf8.count, 8192)
+        XCTAssertEqual(SensitiveContentDetector.secretCategory(largePEM), "Private Key")
+    }
+
+    func testSmartDataDetectorMathCurlCronJWTAndURLDedup() throws {
+        let tiny = try XCTUnwrap(SmartDataDetector.evaluateSimpleMath("1 / 10000000000"))
+        XCTAssertNotEqual(tiny.formatted, "0")
+        XCTAssertTrue(tiny.formatted.contains("e-10"))
+
+        let huge = try XCTUnwrap(SmartDataDetector.evaluateSimpleMath("2^1000"))
+        XCTAssertLessThan(huge.formatted.count, 24)
+
+        let curlSnippet = """
+        curl -H 'Origin: https://origin.example.com' \
+          -H 'Referer: https://referer.example.com/page' \
+          -XPOST 'https://api.klipra.app/v1/items' \
+          -d '{"note": "-X DELETE https://ignored.example.com"}'
+        """
+        let parsedCurl = try XCTUnwrap(SmartDataDetector.parseCurlCommand(curlSnippet))
+        XCTAssertEqual(parsedCurl.url, "https://api.klipra.app/v1/items")
+        XCTAssertEqual(parsedCurl.method, "POST")
+        XCTAssertEqual(parsedCurl.headerCount, 2)
+        XCTAssertTrue(parsedCurl.hasBody)
+
+        // Traditional Chinese & Japanese cron localization + non-zero minute preservation
+        let zhHantCron = try XCTUnwrap(SmartDataDetector.describeCronExpression("30 */2 * * *", language: .zhHant))
+        XCTAssertTrue(zhHantCron.contains("小時") && zhHantCron.contains("30") && zhHantCron.contains("執行"))
+        let jaFallback = try XCTUnwrap(SmartDataDetector.describeCronExpression("15 9 1-15 * 1", language: .ja))
+        XCTAssertTrue(jaFallback.contains("時") && jaFallback.contains("曜"))
+
+        // Malformed consecutive dots and boolean exp in JWT
+        XCTAssertNil(SmartDataDetector.decodeJWT("eyJhbGciOiJIUzI1NiJ9..signature"))
+        let boolExpPayload = Data("{\"sub\":\"u1\",\"exp\":true}".utf8).base64EncodedString()
+            .replacingOccurrences(of: "=", with: "")
+        let boolExpJWT = try XCTUnwrap(SmartDataDetector.decodeJWT("eyJhbGciOiJIUzI1NiJ9.\(boolExpPayload).sig"))
+        XCTAssertNil(boolExpJWT.expiresAt)
+
+        // URL dedup after trailing punctuation trim
+        let urls = SmartDataDetector.extractURLs(from: "Visit https://example.com and https://example.com.")
+        XCTAssertEqual(urls, ["https://example.com"])
+
+        // CRLF Markdown detection
+        XCTAssertTrue(SmartDataDetector.looksLikeMarkdown("Intro\r\n# Heading\r\nBody"))
+    }
+
+    func testSearchQueryParserQuotedOperatorsLiteralFullwidthAndNegatedDates() {
+        let quotedLiteral = ParsedSearchQuery.parse("\"type：文本\"")
+        XCTAssertNil(quotedLiteral.requiredType)
+        XCTAssertEqual(quotedLiteral.freeTextTokens, ["type：文本"])
+
+        let emptyNegApp = ParsedSearchQuery.parse("-app:")
+        XCTAssertTrue(emptyNegApp.freeTextTokens.isEmpty)
+        XCTAssertEqual(emptyNegApp.excludedTextTokens, ["app:"])
+
+        let multiWordApp = ParsedSearchQuery.parse("app:\"Google Chrome\" -app:\"Visual Studio Code\"")
+        XCTAssertEqual(multiWordApp.requiredAppFragment, "google chrome")
+        XCTAssertEqual(multiWordApp.excludedAppFragments, ["visual studio code"])
+
+        let now = Date()
+        let todayClip = ClipItem(type: .text, textContent: "fresh", lastUsedAt: now, contentHash: "d1")
+        let oldClip = ClipItem(
+            type: .text,
+            textContent: "old",
+            lastUsedAt: now.addingTimeInterval(-10 * 24 * 3600),
+            contentHash: "d2"
+        )
+        let negToday = ParsedSearchQuery.parse("-is:today")
+        XCTAssertFalse(negToday.isEmpty)
+        XCTAssertFalse(negToday.matches(todayClip, now: now))
+        XCTAssertTrue(negToday.matches(oldClip, now: now))
+    }
+
+    func testMediaUtilitiesGrayscalePreservesAlphaRootSVGDimensionsDataURIEscapingAndQRGuard() throws {
+        // 4x4 image with transparent left half and opaque red right half
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.clear(CGRect(x: 0, y: 0, width: 4, height: 4))
+        ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 2, y: 0, width: 2, height: 4))
+        let srcCG = try XCTUnwrap(ctx.makeImage())
+        let srcImg = NSImage(cgImage: srcCG, size: NSSize(width: 4, height: 4))
+
+        let grayImg = try XCTUnwrap(MediaUtilities.grayscaleImage(srcImg))
+        let grayCG = try XCTUnwrap(grayImg.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var outPixels = [UInt8](repeating: 0, count: 4 * 4 * 4)
+        let readCtx = try XCTUnwrap(CGContext(
+            data: &outPixels, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        readCtx.setBlendMode(.copy)
+        readCtx.draw(grayCG, in: CGRect(x: 0, y: 0, width: 4, height: 4))
+        // Top-left transparent pixel must keep alpha == 0
+        XCTAssertEqual(outPixels[3], 0)
+        // Right-half opaque pixel must keep alpha == 255 and be neutral gray (R == G == B)
+        let opaqueOffset = 2 * 4
+        XCTAssertEqual(outPixels[opaqueOffset + 3], 255)
+        XCTAssertEqual(outPixels[opaqueOffset], outPixels[opaqueOffset + 1])
+        XCTAssertEqual(outPixels[opaqueOffset + 1], outPixels[opaqueOffset + 2])
+
+        // Root <svg> only (do not grab child <rect> width/height; reject zero dimensions)
+        let childOnlySVG = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"20\"/></svg>"
+        XCTAssertNil(MediaUtilities.extractSVGDimensions(from: childOnlySVG))
+        let zeroSVG = "<svg width=\"0\" height=\"0\"></svg>"
+        XCTAssertNil(MediaUtilities.extractSVGDimensions(from: zeroSVG))
+
+        // DataURIPayload HTML/Markdown escaping + O(1) length parity
+        let payload = DataURIPayload(mimeType: "image/png", rawBase64: "AAAA", originalByteCount: 3)
+        let trickyTitle = "A & <B> \"C\" [D]\r\nE"
+        let html = payload.formatted(as: .htmlImg, title: trickyTitle)
+        XCTAssertTrue(html.contains("A &amp; &lt;B&gt; &quot;C&quot; [D] E"))
+        XCTAssertEqual(html.count, payload.formattedCharacterCount(for: .htmlImg, title: trickyTitle))
+        let md = payload.formatted(as: .markdown, title: trickyTitle)
+        XCTAssertTrue(md.contains("\\[D\\]"))
+        XCTAssertEqual(md.count, payload.formattedCharacterCount(for: .markdown, title: trickyTitle))
+
+        // QR export pixelSize guard
+        XCTAssertNil(MediaUtilities.generateExportableQRCodePNG(from: "hello", pixelSize: 96))
+        XCTAssertNotNil(MediaUtilities.generateExportableQRCodePNG(from: "hello", pixelSize: 200))
+    }
+
+    @MainActor
+    func testStorageSanitizedMediaFilenameAndImportBackupPathTraversalDefense() throws {
+        XCTAssertNil(StorageManager.sanitizedMediaFilename("../escape.png"))
+        XCTAssertNil(StorageManager.sanitizedMediaFilename("sub/file.png"))
+        XCTAssertNil(StorageManager.sanitizedMediaFilename(".."))
+        XCTAssertNil(StorageManager.sanitizedMediaFilename("."))
+        XCTAssertNil(StorageManager.sanitizedMediaFilename(""))
+        XCTAssertEqual(StorageManager.sanitizedMediaFilename("abc-123.png"), "abc-123.png")
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraTraversalTest_\(UUID().uuidString)", isDirectory: true)
+        let storageDir = tempDir.appendingPathComponent("Store", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let victimFile = tempDir.appendingPathComponent("victim.txt")
+        try "keep me".write(to: victimFile, atomically: true, encoding: .utf8)
+
+        let maliciousClip = ClipItem(
+            type: .image,
+            imageFilename: "../../victim.txt",
+            thumbnailFilename: "../../victim.txt",
+            contentHash: "malicious-traversal-hash"
+        )
+        let backupURL = tempDir.appendingPathComponent("backup.json")
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        let data = try enc.encode(KlipraBackupPayload(collections: [], clips: [maliciousClip]))
+        try data.write(to: backupURL)
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: storageDir), startMonitors: false)
+        let imported = try store.importBackup(from: backupURL)
+        XCTAssertEqual(imported, 1)
+        let importedClip = try XCTUnwrap(store.clips.first)
+        XCTAssertNil(importedClip.imageFilename)
+        XCTAssertNil(importedClip.thumbnailFilename)
+
+        store.deleteClip(importedClip)
+        store.clearHistory(keepPinned: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: victimFile.path))
+    }
+
+    func testSyntaxHighlighterCRLFShebangRustAndMarkdownStripFixes() {
+        XCTAssertEqual(SyntaxHighlighter.detectLanguage("FROM alpine\r\nRUN apk add git"), "Dockerfile")
+        XCTAssertEqual(SyntaxHighlighter.detectLanguage("[package]\r\nname = \"klipra\""), "TOML")
+        XCTAssertEqual(SyntaxHighlighter.detectLanguage("items:\r\n  - one\r\n  - two"), "YAML")
+        XCTAssertEqual(SyntaxHighlighter.detectLanguage("#!/usr/bin/env python3\nprint('hi')"), "Python")
+        XCTAssertEqual(SyntaxHighlighter.detectLanguage("struct Config { port: u16 }\nfn main() {}"), "Rust")
+        XCTAssertEqual(ContentClassifier.classifyText("http://LOCALHOST:3000/api").type, .link)
+
+        let mdInput = """
+        # Title
+        ***bold italic*** and **bold _nested_** and ![](https://example.com/a.png)
+        ```c++
+        # keep comment
+        - keep bullet
+        ```
+        """
+        let stripped = TextTransformer.transform(mdInput, kind: .stripMarkdown)
+        XCTAssertEqual(
+            stripped,
+            "Title\nbold italic and bold nested and \n# keep comment\n- keep bullet"
+        )
+    }
+
+    func testNotchFullScreenDetectionOnHardwareNotch() {
+        let baseMBP = NotchScreenMetrics(
+            frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1728, height: 1080),
+            safeAreaTop: 37,
+            hardwareNotchWidth: 196,
+            hasNotchFullScreenWindow: false
+        )
+        XCTAssertFalse(baseMBP.isLikelyFullScreen)
+
+        var fullScreenMBP = baseMBP
+        fullScreenMBP.hasNotchFullScreenWindow = true
+        XCTAssertTrue(fullScreenMBP.isLikelyFullScreen)
+
+        let sol = NotchGeometryEngine.solve(
+            screen: fullScreenMBP,
+            request: NotchLayoutRequest(
+                isExpanded: false,
+                isPulsing: false,
+                showSearchField: false,
+                hasInlineQueueBar: false,
+                isHoveringPill: false,
+                externalDisplayMode: .autoHideEdge,
+                shelfSize: .standard,
+                hideInFullScreen: true,
+                forceShowInFullScreen: false
+            )
+        )
+        XCTAssertTrue(sol.isSuppressedForFullScreen)
+        XCTAssertEqual(NotchShelfView.compactBadgeCount(0), "0")
+        XCTAssertEqual(NotchShelfView.compactBadgeCount(1042), "1042")
+        XCTAssertEqual(NotchShelfView.compactBadgeCount(9999), "9999")
+        XCTAssertEqual(NotchShelfView.compactBadgeCount(12_345), "12k")
+        XCTAssertEqual(NotchShelfView.compactBadgeCount(1_200_000), "1M")
+    }
+
+    func testStorageRestrictsDirectoryAndFilePermissionsAndAsyncThumbnailLoad() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraSecPerm_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = StorageManager(baseDirectory: tempDir)
+        let fm = FileManager.default
+
+        func posixMode(_ url: URL) throws -> Int {
+            let attrs = try fm.attributesOfItem(atPath: url.path)
+            return (attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1
+        }
+
+        XCTAssertEqual(try posixMode(storage.baseDirectory), 0o700)
+        XCTAssertEqual(try posixMode(storage.mediaDirectory), 0o700)
+        XCTAssertEqual(try posixMode(storage.thumbnailsDirectory), 0o700)
+
+        let clip = ClipItem(type: .text, textContent: "secret-check", contentHash: "perm-hash-1")
+        storage.saveClips([clip])
+        storage.saveClips([clip]) // triggers .bak rotation
+        storage.saveSettings(AppSettings())
+        storage.saveCollectionsAsync(ClipCollection.defaults)
+        storage.waitForPendingWrites()
+
+        XCTAssertEqual(try posixMode(tempDir.appendingPathComponent("clips.json")), 0o600)
+        XCTAssertEqual(try posixMode(tempDir.appendingPathComponent("clips.json.bak")), 0o600)
+        XCTAssertEqual(try posixMode(tempDir.appendingPathComponent("settings.json")), 0o600)
+        XCTAssertEqual(try posixMode(tempDir.appendingPathComponent("collections.json")), 0o600)
+
+        // Verify saved image & thumbnail permissions and async thumbnail decoding path
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 32,
+            pixelsHigh: 32,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let testImage = NSImage(size: NSSize(width: 32, height: 32))
+        testImage.addRepresentation(rep)
+
+        let imgID = UUID()
+        let saved = try XCTUnwrap(storage.saveImage(testImage, id: imgID))
+        XCTAssertEqual(try posixMode(storage.imageURL(for: saved.imageFilename)), 0o600)
+        XCTAssertEqual(try posixMode(storage.thumbnailURL(for: saved.thumbnailFilename)), 0o600)
+
+        let imgClip = ClipItem(
+            id: imgID,
+            type: .image,
+            imageFilename: saved.imageFilename,
+            thumbnailFilename: saved.thumbnailFilename,
+            imageWidth: saved.width,
+            imageHeight: saved.height,
+            contentHash: "perm-img-1"
+        )
+        storage.clearImageCaches()
+        XCTAssertNil(storage.cachedThumbnail(item: imgClip))
+        let asyncThumb = await storage.loadThumbnailAsync(item: imgClip)
+        XCTAssertNotNil(asyncThumb)
+        XCTAssertNotNil(storage.cachedThumbnail(item: imgClip))
+    }
+
+    @MainActor
+    func testToastStateIsolationDoesNotBroadcastClipboardStoreObjectWillChange() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraToastIso_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        var storeChangeCount = 0
+        var toastChangeCount = 0
+        let storeSub = store.objectWillChange.sink { _ in storeChangeCount += 1 }
+        let toastSub = store.toastState.objectWillChange.sink { _ in toastChangeCount += 1 }
+        defer {
+            storeSub.cancel()
+            toastSub.cancel()
+        }
+
+        store.showToast("Copied")
+        XCTAssertEqual(store.toastMessage, "Copied")
+        XCTAssertEqual(storeChangeCount, 0, "Toast updates must stay isolated from ClipboardStore observers")
+        XCTAssertEqual(toastChangeCount, 1)
+    }
+
+    @MainActor
+    func testInputArbitratorKeyboardLockAnd3ptPointerUnlock() {
+        let arbitrator = KlipraInputArbitrator()
+        XCTAssertEqual(arbitrator.mode, .pointer)
+        XCTAssertTrue(arbitrator.shouldAcceptPointerHover(currentMouseLocation: NSPoint(x: 100, y: 100)))
+
+        // Keyboard navigation locks out hover events while the cursor stays stationary or jitters <= 3 pt.
+        arbitrator.registerKeyboardNavigation(currentMouseLocation: NSPoint(x: 200, y: 200))
+        XCTAssertEqual(arbitrator.mode, .keyboard)
+        XCTAssertFalse(arbitrator.shouldAcceptPointerHover(currentMouseLocation: NSPoint(x: 200, y: 200)))
+        XCTAssertFalse(arbitrator.shouldAcceptPointerHover(currentMouseLocation: NSPoint(x: 202, y: 202))) // hypot = 2.83 <= 3.0
+        XCTAssertFalse(arbitrator.shouldAcceptPointerHover(currentMouseLocation: NSPoint(x: 203, y: 200))) // hypot = 3.00 <= 3.0
+        XCTAssertEqual(arbitrator.mode, .keyboard)
+
+        // Real pointer translation > 3 pt unlocks back to `.pointer` mode.
+        XCTAssertTrue(arbitrator.shouldAcceptPointerHover(currentMouseLocation: NSPoint(x: 203.5, y: 200)))
+        XCTAssertEqual(arbitrator.mode, .pointer)
+        XCTAssertTrue(arbitrator.shouldAcceptPointerHover(currentMouseLocation: NSPoint(x: 203.5, y: 200)))
+
+        // Motion tokens match clipboard utility latency budgets & Reduce Motion contracts
+        XCTAssertEqual(KlipraMotion.panelSummonDuration, 0.20, accuracy: 0.001)
+        XCTAssertEqual(KlipraMotion.panelCancelDismissDuration, 0.13, accuracy: 0.001)
+        XCTAssertLessThan(KlipraMotion.panelCancelDismissDuration, KlipraMotion.panelSummonDuration)
+        XCTAssertEqual(KlipraMotion.panelReduceMotionDuration, 0.09, accuracy: 0.001)
+        XCTAssertNil(KlipraMotion.selectionSnap(reduceMotion: true))
+        XCTAssertNotNil(KlipraMotion.selectionSnap(reduceMotion: false))
+        XCTAssertNotEqual(KlipraMotion.structural(reduceMotion: true), KlipraMotion.structural(reduceMotion: false))
+        XCTAssertNotEqual(KlipraMotion.tabSlider(reduceMotion: true), KlipraMotion.tabSlider(reduceMotion: false))
+    }
 }

@@ -18,7 +18,9 @@ final class GlobalPasteKeyMonitor {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var tapRunLoop: CFRunLoop?
-    var onCommandVDetected: (() -> Void)?
+    private var tapThread: Thread?
+    private var stoppedSemaphore: DispatchSemaphore?
+    var onCommandVDetected: ((Bool) -> Void)?
 
     var isRunning: Bool {
         currentTap() != nil
@@ -67,7 +69,9 @@ final class GlobalPasteKeyMonitor {
 
         var threadRunLoop: CFRunLoop?
         let ready = DispatchSemaphore(value: 0)
+        let stopped = DispatchSemaphore(value: 0)
         let thread = Thread {
+            defer { stopped.signal() }
             let runLoop = CFRunLoopGetCurrent()
             CFRunLoopAddSource(runLoop, source, .commonModes)
             threadRunLoop = runLoop
@@ -77,6 +81,8 @@ final class GlobalPasteKeyMonitor {
         }
         thread.name = "com.local.klipra.paste-key-tap"
         thread.qualityOfService = .userInteractive
+        stoppedSemaphore = stopped
+        tapThread = thread
         thread.start()
         ready.wait()
         tapRunLoop = threadRunLoop
@@ -104,6 +110,15 @@ final class GlobalPasteKeyMonitor {
         runLoopSource = nil
         if let tap {
             CFMachPortInvalidate(tap)
+        }
+        let thread = tapThread
+        let stopped = stoppedSemaphore
+        tapThread = nil
+        stoppedSemaphore = nil
+        // Wait for the tap thread to leave CFRunLoopRun() so `eventTapCallback` can never dereference
+        // `self` while or after `deinit` runs.
+        if let stopped, Thread.current !== thread {
+            _ = stopped.wait(timeout: .now() + 1.0)
         }
     }
 
@@ -150,10 +165,11 @@ final class GlobalPasteKeyMonitor {
         guard relevantFlags == .maskCommand else {
             return Unmanaged.passUnretained(event)
         }
+        let hasShift = event.flags.contains(.maskShift)
 
         DispatchQueue.main.async { [weak monitor] in
             guard let monitor, monitor.isRunning else { return }
-            monitor.onCommandVDetected?()
+            monitor.onCommandVDetected?(hasShift)
         }
 
         return Unmanaged.passUnretained(event)

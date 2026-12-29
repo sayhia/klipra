@@ -1171,13 +1171,13 @@ enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
 
     func expandAnimation(reduceMotion: Bool) -> Animation {
         if reduceMotion || self == .minimal {
-            return .easeOut(duration: 0.14)
+            return .easeOut(duration: 0.15)
         }
         switch self {
-        case .silky: return .spring(response: 0.26, dampingFraction: 0.88)
-        case .snappy: return .spring(response: 0.20, dampingFraction: 0.90)
-        case .bouncy: return .interpolatingSpring(mass: 0.80, stiffness: 290, damping: 18)
-        case .minimal: return .easeOut(duration: 0.14)
+        case .silky: return .spring(duration: 0.34, bounce: 0.12)
+        case .snappy: return .spring(duration: 0.25, bounce: 0.06)
+        case .bouncy: return .spring(duration: 0.40, bounce: 0.24)
+        case .minimal: return .easeOut(duration: 0.15)
         }
     }
 
@@ -1186,9 +1186,9 @@ enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
             return .easeInOut(duration: 0.12)
         }
         switch self {
-        case .silky: return .spring(response: 0.24, dampingFraction: 0.90)
-        case .snappy: return .spring(response: 0.18, dampingFraction: 0.94)
-        case .bouncy: return .spring(response: 0.28, dampingFraction: 0.80)
+        case .silky: return .spring(duration: 0.24, bounce: 0.0)
+        case .snappy: return .spring(duration: 0.20, bounce: 0.0)
+        case .bouncy: return .spring(duration: 0.28, bounce: 0.08)
         case .minimal: return .easeInOut(duration: 0.12)
         }
     }
@@ -1198,9 +1198,9 @@ enum NotchAnimationStyle: String, Codable, CaseIterable, Identifiable {
             return .easeOut(duration: 0.12)
         }
         switch self {
-        case .silky: return .spring(response: 0.20, dampingFraction: 0.88)
-        case .snappy: return .spring(response: 0.16, dampingFraction: 0.90)
-        case .bouncy: return .spring(response: 0.24, dampingFraction: 0.74)
+        case .silky: return .spring(duration: 0.24, bounce: 0.06)
+        case .snappy: return .spring(duration: 0.18, bounce: 0.04)
+        case .bouncy: return .spring(duration: 0.26, bounce: 0.16)
         case .minimal: return .easeOut(duration: 0.12)
         }
     }

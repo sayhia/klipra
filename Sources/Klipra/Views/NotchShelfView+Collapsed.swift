@@ -6,9 +6,20 @@ import UniformTypeIdentifiers
 extension NotchShelfView {
     // MARK: - Collapsed Notch Pill (Symmetrical Ears Around Real Hardware Notch Width)
 
+    /// Formats clip counts compactly without locale thousands separators so Notch pills stay single-line.
+    static func compactBadgeCount(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return "\(count / 1_000_000)M"
+        }
+        if count >= 10_000 {
+            return "\(count / 1_000)k"
+        }
+        return "\(count)"
+    }
+
     var collapsedPillContent: some View {
         let notchGap: CGFloat = notchModel.hasHardwareNotch
-            ? max(128, notchModel.hardwareNotchWidth - 18)
+            ? max(128, notchModel.hardwareNotchWidth - 10)
             : 20
 
         return HStack(spacing: 6) {
@@ -22,6 +33,8 @@ extension NotchShelfView {
                             .font(.system(size: 9, weight: .bold))
                         Text(store.t(.notchPastedBadge))
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(Color(hex: "#34D399") ?? .green)
                     .transition(KlipraMotion.scaleFade(scale: 0.86, reduceMotion: reduceMotion))
@@ -29,9 +42,11 @@ extension NotchShelfView {
                     HStack(spacing: 2.5) {
                         Image(systemName: "list.number")
                             .font(.system(size: 8, weight: .bold))
-                        Text("\(store.pasteQueueIDs.count)")
+                        Text(verbatim: Self.compactBadgeCount(store.pasteQueueIDs.count))
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .contentTransition(.numericText())
                     }
                     .foregroundStyle(store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green))
@@ -44,11 +59,13 @@ extension NotchShelfView {
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Text(store.t(.appName))
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(notchModel.isHoveringPill ? 0.98 : 0.86))
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
@@ -126,25 +143,27 @@ extension NotchShelfView {
                             .transition(KlipraMotion.scaleFade(scale: 0.82, reduceMotion: reduceMotion))
                     }
 
-                    Text("\(store.clips.count)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    Text(verbatim: Self.compactBadgeCount(store.clips.count))
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .contentTransition(.numericText())
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.white.opacity(notchModel.isHoveringPill ? 0.96 : 0.84))
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
                         .background(
                             Capsule()
-                                .fill(Color.white.opacity(notchModel.isHoveringPill ? 0.22 : 0.14))
+                                .fill(Color.white.opacity(notchModel.isHoveringPill ? 0.18 : 0.11))
                         )
                         .overlay(
                             Capsule()
-                                .strokeBorder(Color.white.opacity(notchModel.isHoveringPill ? 0.24 : 0.10), lineWidth: 0.6)
+                                .strokeBorder(Color.white.opacity(notchModel.isHoveringPill ? 0.22 : 0.08), lineWidth: 0.6)
                         )
                 }
             }
         }
-        .padding(.horizontal, notchModel.hasHardwareNotch ? 22 : 18)
+        .padding(.horizontal, notchModel.hasHardwareNotch ? 16 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .modifier(NotchCollapsedTapModifier(
@@ -237,41 +256,39 @@ extension NotchShelfView {
             } else {
                 if notchModel.isHoveringPill {
                     Circle()
-                        .fill(ambientAccent.opacity(0.38))
-                        .frame(width: 11, height: 11)
+                        .fill((store.isPaused ? Color(nsColor: .systemOrange) : ambientAccent).opacity(0.28))
+                        .frame(width: 10, height: 10)
                 }
                 Circle()
                     .fill(
                         store.isPaused
-                            ? AnyShapeStyle(Color.orange)
-                            : AnyShapeStyle(
-                                LinearGradient(
-                                    colors: [ambientAccent, (Color(hex: "#EC4899") ?? .pink)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
+                            ? Color(nsColor: .systemOrange)
+                            : (notchModel.isHoveringPill ? Color.white : Color.white.opacity(0.86))
                     )
-                    .frame(width: 6.5, height: 6.5)
-                    .shadow(color: ambientAccent.opacity(0.55), radius: 3)
+                    .frame(width: 5.5, height: 5.5)
             }
         }
-        .frame(width: 12, height: 12)
+        .frame(width: 11, height: 11)
     }
 
     @ViewBuilder
     func miniPulseMediaBadge(for clip: ClipItem) -> some View {
-        if (clip.type == .image || clip.type == .screenshot),
-           let thumb = store.storage.loadThumbnail(item: clip, allowFullImageFallback: false) {
-            Image(nsImage: thumb)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 17, height: 17)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(.white.opacity(0.42), lineWidth: 0.6)
-                )
+        if clip.type == .image || clip.type == .screenshot {
+            ClipThumbnailImage(item: clip, storage: store.storage) { thumb in
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 17, height: 17)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(.white.opacity(0.42), lineWidth: 0.6)
+                    )
+            } placeholder: {
+                Image(systemName: clip.type.systemImage)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(clip.type.accentColor)
+            }
         } else if clip.type == .color,
                   let parsed = ParsedColor.parse(clip.colorHex ?? clip.textContent ?? "") {
             Circle()

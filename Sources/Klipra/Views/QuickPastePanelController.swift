@@ -4,7 +4,12 @@ import SwiftUI
 
 final class QuickPastePanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class QuickPasteVisibilityState: ObservableObject {
+    @Published var isVisible: Bool = false
 }
 
 @MainActor
@@ -12,14 +17,18 @@ final class QuickPastePanelController: NSObject {
     private let store: ClipboardStore
     private let onToggleNotch: () -> Void
     private let onOpenSettings: () -> Void
+    private let visibilityState = QuickPasteVisibilityState()
     private var panel: QuickPastePanel?
     nonisolated(unsafe) private var keyMonitor: Any?
     nonisolated(unsafe) private var scrollMonitor: Any?
     nonisolated(unsafe) private var globalClickMonitor: Any?
+    nonisolated(unsafe) private var dragTrackingTimer: Timer?
+    private var isDragFadedOut: Bool = false
     private var lastShownAt: Date = .distantPast
     private var scrollAccumulator: CGFloat = 0
     private var lastDiscreteScrollAt: Date = .distantPast
     private var visibilityToken: Int = 0
+    private var isDismissing: Bool = false
     private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
     private static let quickSlotKeyCodeMap: [UInt16: Int] = [
@@ -60,6 +69,10 @@ final class QuickPastePanelController: NSObject {
                 self.positionOnActiveScreen(panel, animated: true)
             }
             .store(in: &cancellables)
+
+        store.onDragSessionStarted = { [weak self] in
+            self?.beginDragAutoFadeTracking()
+        }
     }
 
     deinit {
@@ -69,6 +82,7 @@ final class QuickPastePanelController: NSObject {
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
         if let monitor = scrollMonitor { NSEvent.removeMonitor(monitor) }
         if let monitor = globalClickMonitor { NSEvent.removeMonitor(monitor) }
+        dragTrackingTimer?.invalidate()
     }
 
     func toggle() {
@@ -81,6 +95,9 @@ final class QuickPastePanelController: NSObject {
 
     func show() {
         visibilityToken += 1
+        let wasDismissing = isDismissing
+        isDismissing = false
+        visibilityState.isVisible = true
         scrollAccumulator = 0
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
@@ -97,16 +114,17 @@ final class QuickPastePanelController: NSObject {
         if !panel.isVisible {
             var startFrame = finalFrame
             if !reduceMotion {
-                startFrame.origin.y -= 16
+                startFrame.origin.y -= 24
             }
             panel.setFrame(startFrame, display: false)
             panel.alphaValue = 0.01
             panel.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
+            // Non-activating key panel: accepts keyboard & TextField input immediately without stealing
+            // activation from the user's underlying editor or switching Full-Screen Spaces.
             panel.makeKeyAndOrderFront(nil)
 
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = reduceMotion ? 0.11 : 0.21
+                ctx.duration = reduceMotion ? KlipraMotion.panelReduceMotionDuration : KlipraMotion.panelSummonDuration
                 ctx.timingFunction = KlipraMotion.panelTimingFunction()
                 panel.animator().alphaValue = 1.0
                 if !reduceMotion {
@@ -116,15 +134,15 @@ final class QuickPastePanelController: NSObject {
         } else {
             let activeScreen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
             let switchedScreen = activeScreen != nil && panel.screen != activeScreen
-            let wasDismissing = panel.alphaValue < 0.99
+            let needsRestoreAlpha = wasDismissing || panel.alphaValue < 0.99
             let needsMove = switchedScreen || !NSEqualRects(panel.frame, finalFrame)
-            if needsMove || wasDismissing {
+            if needsMove || needsRestoreAlpha {
                 if needsMove && reduceMotion {
                     panel.setFrame(finalFrame, display: true)
                 }
-                if (needsMove && !reduceMotion) || wasDismissing {
+                if (needsMove && !reduceMotion) || needsRestoreAlpha {
                     NSAnimationContext.runAnimationGroup { ctx in
-                        ctx.duration = reduceMotion ? 0.10 : 0.18
+                        ctx.duration = reduceMotion ? KlipraMotion.panelReduceMotionDuration : 0.16
                         ctx.timingFunction = KlipraMotion.panelTimingFunction()
                         if needsMove && !reduceMotion {
                             panel.animator().setFrame(finalFrame, display: true)
@@ -133,34 +151,46 @@ final class QuickPastePanelController: NSObject {
                     }
                 }
             }
-            NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
         }
 
         installMonitors()
     }
 
-    /// - Parameter restoreFocus: pass `true` when the user closes the timeline without pasting (Esc, ⌘W, the
-    ///   hotkey, the close button), so keystrokes go back to the app they were typing in. Not for the paste path
-    ///   (which re-activates the target app itself), click-outside (the clicked app is already active), or ⌘,.
-    func hide(restoreFocus: Bool = false) {
+    /// - Parameters:
+    ///   - restoreFocus: pass `true` when closing without pasting (Esc, ⌘W, hotkey, close button).
+    ///   - instantForPaste: pass `true` on Enter / double-click paste so the panel vanishes at 0 ms and
+    ///     delivers pasted content into the target app with zero animation drag.
+    func hide(restoreFocus: Bool = false, instantForPaste: Bool = false) {
         if restoreFocus {
             restorePreviousAppFocus()
         }
         visibilityToken += 1
+        visibilityState.isVisible = false
         scrollAccumulator = 0
         let expectedToken = visibilityToken
         removeMonitors()
+        store.draggingClipID = nil
         store.previewClipID = nil
         store.clearMultiSelection()
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible else {
+            isDismissing = false
+            return
+        }
+        if instantForPaste {
+            isDismissing = false
+            panel.alphaValue = 0
+            panel.orderOut(nil)
+            return
+        }
+        isDismissing = true
         let reduceMotion = KlipraMotion.systemReduceMotion
         var endFrame = panel.frame
         if !reduceMotion {
-            endFrame.origin.y -= 8
+            endFrame.origin.y -= 12
         }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduceMotion ? 0.09 : 0.13
+            ctx.duration = reduceMotion ? KlipraMotion.panelReduceMotionDuration : KlipraMotion.panelCancelDismissDuration
             ctx.timingFunction = KlipraMotion.panelDismissTimingFunction()
             panel.animator().alphaValue = 0
             if !reduceMotion {
@@ -169,6 +199,7 @@ final class QuickPastePanelController: NSObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.visibilityToken == expectedToken, let panel = self.panel else { return }
+                self.isDismissing = false
                 panel.orderOut(nil)
             }
         })
@@ -192,6 +223,7 @@ final class QuickPastePanelController: NSObject {
         if let panel { return panel }
 
         let rootView = QuickPasteTimelineView(
+            visibilityState: visibilityState,
             onToggleNotch: onToggleNotch,
             onOpenSettings: { [weak self] in
                 self?.hide()
@@ -206,7 +238,7 @@ final class QuickPastePanelController: NSObject {
         let initialRect = NSRect(x: 0, y: 0, width: 1180, height: 360)
         let newPanel = QuickPastePanel(
             contentRect: initialRect,
-            styleMask: [.borderless, .fullSizeContentView],
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -300,7 +332,54 @@ final class QuickPastePanelController: NSObject {
             NSEvent.removeMonitor(clickMonitor)
             globalClickMonitor = nil
         }
+        stopDragAutoFadeTracking(restoreAlpha: false)
         scrollAccumulator = 0
+    }
+
+    /// Drag-to-Paste auto-fade: while dragging a card out of the bottom timeline into another app,
+    /// gently dim the panel so it clears the target drop zone, then restore opacity when the drag ends.
+    private func beginDragAutoFadeTracking() {
+        guard let panel, panel.isVisible else { return }
+        dragTrackingTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let panel = self.panel, panel.isVisible, !self.isDismissing else {
+                    self.stopDragAutoFadeTracking(restoreAlpha: false)
+                    return
+                }
+                let dragStillActive = (NSEvent.pressedMouseButtons & 1) != 0 && self.store.draggingClipID != nil
+                if !dragStillActive {
+                    self.store.draggingClipID = nil
+                    self.stopDragAutoFadeTracking(restoreAlpha: true)
+                    return
+                }
+                let outside = !panel.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation)
+                if outside != self.isDragFadedOut {
+                    self.isDragFadedOut = outside
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = KlipraMotion.systemReduceMotion ? 0.08 : 0.13
+                        ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                        panel.animator().alphaValue = outside ? 0.16 : 1.0
+                    }
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dragTrackingTimer = timer
+    }
+
+    private func stopDragAutoFadeTracking(restoreAlpha: Bool) {
+        dragTrackingTimer?.invalidate()
+        dragTrackingTimer = nil
+        if restoreAlpha, isDragFadedOut, let panel, panel.isVisible, !isDismissing {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = KlipraMotion.systemReduceMotion ? 0.08 : 0.13
+                ctx.timingFunction = KlipraMotion.panelTimingFunction()
+                panel.animator().alphaValue = 1.0
+            }
+        }
+        isDragFadedOut = false
     }
 
     private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
@@ -316,6 +395,12 @@ final class QuickPastePanelController: NSObject {
 
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
+
+        // Preserve native 120Hz two-finger horizontal trackpad inertia & rubber-band scrolling!
+        if event.hasPreciseScrollingDeltas && abs(dx) >= abs(dy) {
+            return event
+        }
+
         let dominantDelta = abs(dx) > abs(dy) ? dx : dy
 
         if event.phase == .ended || event.phase == .cancelled {
@@ -364,6 +449,9 @@ final class QuickPastePanelController: NSObject {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        if let textView = panel?.firstResponder as? NSTextView, textView.hasMarkedText() {
+            return event
+        }
         let isEditingTextField = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let shortcuts = store.settings.shortcuts
@@ -511,7 +599,7 @@ final class QuickPastePanelController: NSObject {
             if !isEditingTextField {
                 let isReverse = modifiers.contains(.shift)
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(KlipraMotion.snappy(reduceMotion: KlipraMotion.systemReduceMotion)) {
+                withAnimation(KlipraMotion.tabSlider(reduceMotion: KlipraMotion.systemReduceMotion)) {
                     store.cycleFilter(forward: !isReverse)
                 }
                 return nil
@@ -519,6 +607,7 @@ final class QuickPastePanelController: NSObject {
 
         case 123: // Left arrow (Cmd+Left jumps to first)
             if !isEditingTextField || store.searchQuery.isEmpty {
+                KlipraInputArbitrator.shared.registerKeyboardNavigation()
                 let prev = store.selectedClipID
                 if modifiers == .command {
                     store.jumpToEdge(first: true)
@@ -533,6 +622,7 @@ final class QuickPastePanelController: NSObject {
 
         case 124: // Right arrow (Cmd+Right jumps to last)
             if !isEditingTextField || store.searchQuery.isEmpty {
+                KlipraInputArbitrator.shared.registerKeyboardNavigation()
                 let prev = store.selectedClipID
                 if modifiers == .command {
                     store.jumpToEdge(first: false)
@@ -547,6 +637,7 @@ final class QuickPastePanelController: NSObject {
 
         case 115: // Home -> first card
             if !isEditingTextField {
+                KlipraInputArbitrator.shared.registerKeyboardNavigation()
                 let prev = store.selectedClipID
                 store.jumpToEdge(first: true)
                 if store.selectedClipID != prev {
@@ -557,6 +648,7 @@ final class QuickPastePanelController: NSObject {
 
         case 119: // End -> last card
             if !isEditingTextField {
+                KlipraInputArbitrator.shared.registerKeyboardNavigation()
                 let prev = store.selectedClipID
                 store.jumpToEdge(first: false)
                 if store.selectedClipID != prev {
@@ -567,6 +659,7 @@ final class QuickPastePanelController: NSObject {
 
         case 116: // PageUp -> Jump 4 cards left
             if !isEditingTextField {
+                KlipraInputArbitrator.shared.registerKeyboardNavigation()
                 let prev = store.selectedClipID
                 store.moveSelection(by: -4)
                 if store.selectedClipID != prev {
@@ -577,6 +670,7 @@ final class QuickPastePanelController: NSObject {
 
         case 121: // PageDown -> Jump 4 cards right
             if !isEditingTextField {
+                KlipraInputArbitrator.shared.registerKeyboardNavigation()
                 let prev = store.selectedClipID
                 store.moveSelection(by: 4)
                 if store.selectedClipID != prev {
@@ -595,7 +689,7 @@ final class QuickPastePanelController: NSObject {
         case 2: // Cmd+D -> Duplicate selected clip
             if modifiers == .command && !isEditingTextField, let selected = store.selectedClip {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(KlipraMotion.snappy(reduceMotion: KlipraMotion.systemReduceMotion)) {
+                withAnimation(KlipraMotion.structural(reduceMotion: KlipraMotion.systemReduceMotion)) {
                     store.duplicateClip(selected)
                 }
                 return nil

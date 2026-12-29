@@ -100,48 +100,60 @@ enum SyntaxHighlighter {
                 return "JSON"
             }
         }
-        let upper = trimmed.prefix(24).uppercased()
+        // Normalize CRLF -> LF on a bounded prefix so newline-anchored heuristics work identically on Windows line endings.
+        let sample = trimmed.utf8.count > 8192
+            ? String(trimmed.prefix(8192)).replacingOccurrences(of: "\r\n", with: "\n")
+            : trimmed.replacingOccurrences(of: "\r\n", with: "\n")
+
+        let upper = sample.prefix(24).uppercased()
         if upper.hasPrefix("SELECT ") || upper.hasPrefix("INSERT ") || upper.hasPrefix("UPDATE ") || upper.hasPrefix("DELETE ") || upper.hasPrefix("CREATE TABLE") || upper.hasPrefix("ALTER TABLE") || upper.hasPrefix("WITH ") {
             return "SQL"
         }
-        if trimmed.hasPrefix("FROM ") && (trimmed.contains("\nRUN ") || trimmed.contains("\nCOPY ") || trimmed.contains("\nWORKDIR ") || trimmed.contains("\nENV ")) {
+        if sample.hasPrefix("FROM ") && (sample.contains("\nRUN ") || sample.contains("\nCOPY ") || sample.contains("\nWORKDIR ") || sample.contains("\nENV ")) {
             return "Dockerfile"
         }
-        if (trimmed.hasPrefix("query ") || trimmed.hasPrefix("mutation ") || trimmed.hasPrefix("subscription ") || trimmed.hasPrefix("fragment ")) && trimmed.contains("{") && trimmed.contains("}") {
+        if (sample.hasPrefix("query ") || sample.hasPrefix("mutation ") || sample.hasPrefix("subscription ") || sample.hasPrefix("fragment ")) && sample.contains("{") && sample.contains("}") {
             return "GraphQL"
         }
-        if trimmed.hasPrefix("[") && trimmed.contains("]\n") && trimmed.contains(" = ") && !trimmed.contains("{") {
+        if sample.hasPrefix("[") && sample.contains("]\n") && sample.contains(" = ") && !sample.contains("{") {
             return "TOML"
         }
-        if trimmed.hasPrefix("#!/") || trimmed.hasPrefix("curl ") || trimmed.hasPrefix("git ") || trimmed.hasPrefix("docker ") || trimmed.hasPrefix("kubectl ") || trimmed.hasPrefix("terraform ") || trimmed.hasPrefix("brew ") || trimmed.hasPrefix("npm ") || trimmed.hasPrefix("pnpm ") || trimmed.hasPrefix("yarn ") || trimmed.hasPrefix("bun ") || trimmed.hasPrefix("swift ") || trimmed.hasPrefix("cargo ") || trimmed.hasPrefix("ssh ") {
+        if sample.hasPrefix("#!/") {
+            let firstLine = sample.prefix(while: { !$0.isNewline }).lowercased()
+            if firstLine.contains("python") { return "Python" }
+            if firstLine.contains("node") || firstLine.contains("deno") || firstLine.contains("bun") { return "JavaScript" }
+            if firstLine.contains("ruby") { return "Ruby" }
+            return "Shell"
+        }
+        if sample.hasPrefix("curl ") || sample.hasPrefix("git ") || sample.hasPrefix("docker ") || sample.hasPrefix("kubectl ") || sample.hasPrefix("terraform ") || sample.hasPrefix("brew ") || sample.hasPrefix("npm ") || sample.hasPrefix("pnpm ") || sample.hasPrefix("yarn ") || sample.hasPrefix("bun ") || sample.hasPrefix("swift ") || sample.hasPrefix("cargo ") || sample.hasPrefix("ssh ") {
             return "Shell"
         }
         // Go and Rust first: their markers (`func `, `struct `) would otherwise match the broader Swift check.
-        if trimmed.contains("package ") && trimmed.contains("func ") {
+        if sample.contains("package ") && sample.contains("func ") {
             return "Go"
         }
-        if trimmed.contains("fn ") && (trimmed.contains("let mut ") || trimmed.contains("impl ") || trimmed.contains("-> Result<")) {
+        if sample.contains("fn ") && (sample.contains("let mut ") || sample.contains("impl ") || sample.contains("-> Result<") || sample.contains("pub fn ") || sample.contains("fn main(") || sample.contains("println!(")) {
             return "Rust"
         }
-        if trimmed.contains("struct ") || trimmed.contains("guard let ") || trimmed.contains("some View") || trimmed.contains("@State") || trimmed.contains("func ") {
+        if sample.contains("struct ") || sample.contains("guard let ") || sample.contains("some View") || sample.contains("@State") || sample.contains("func ") {
             return "Swift"
         }
-        if trimmed.contains("def ") && (trimmed.contains(":") || trimmed.contains("import ")) {
+        if sample.contains("def ") && (sample.contains(":") || sample.contains("import ")) {
             return "Python"
         }
-        if trimmed.contains("interface ") || trimmed.contains(": string") || trimmed.contains(": number") {
+        if sample.contains("interface ") || sample.contains(": string") || sample.contains(": number") {
             return "TypeScript"
         }
-        if trimmed.contains("const ") || trimmed.contains("=>") || trimmed.contains("console.log") || trimmed.contains("function ") {
+        if sample.contains("const ") || sample.contains("=>") || sample.contains("console.log") || sample.contains("function ") {
             return "JavaScript"
         }
-        if trimmed.contains("<html") || trimmed.contains("<div") || trimmed.contains("</") {
+        if sample.contains("<html") || sample.contains("<div") || sample.contains("</") {
             return "HTML / XML"
         }
-        if (trimmed.contains("{") && trimmed.contains("}")) && (trimmed.contains("display:") || trimmed.contains("background:") || trimmed.contains("color:") || trimmed.contains("@media")) {
+        if (sample.contains("{") && sample.contains("}")) && (sample.contains("display:") || sample.contains("background:") || sample.contains("color:") || sample.contains("@media")) {
             return "CSS"
         }
-        if trimmed.hasPrefix("---") || (trimmed.contains(":\n") && trimmed.contains("- ") && !trimmed.contains("{")) {
+        if sample.hasPrefix("---") || (sample.contains(":\n") && sample.contains("- ") && !sample.contains("{")) {
             return "YAML"
         }
         return "Code"
@@ -193,7 +205,7 @@ enum SyntaxHighlighter {
             .sorted { $0.count > $1.count }
             .map(NSRegularExpression.escapedPattern(for:))
             .joined(separator: "|")
-        let pattern = #"("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(//[^\n]*|#[^\n]*|--[^\n]*)|(\b(?:"#
+        let pattern = #"("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(//[^\n]*|#[^\n]*|(?:^|(?<=\s))--(?:[ \t][^\n]*)?(?=\n|$))|(\b(?:"#
             + escapedKeywords
             + #")\b)|(\b\d+(?:\.\d+)?\b)"#
         return try? NSRegularExpression(pattern: pattern, options: [])

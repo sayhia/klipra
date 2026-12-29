@@ -9,16 +9,17 @@ final class ToastHUDPanel: NSPanel {
 
 @MainActor
 final class ToastHUDController: NSObject {
-    private let store: ClipboardStore
+    private let toastState: KlipraToastState
     private var panel: ToastHUDPanel?
     private var cancellables: Set<AnyCancellable> = []
     private var visibilityToken: Int = 0
+    private var isDismissing: Bool = false
 
     init(store: ClipboardStore) {
-        self.store = store
+        self.toastState = store.toastState
         super.init()
 
-        store.$toastMessage
+        toastState.$message
             .receive(on: RunLoop.main)
             .sink { [weak self] message in
                 if let message, !message.isEmpty {
@@ -32,6 +33,8 @@ final class ToastHUDController: NSObject {
 
     private func show(message: String) {
         visibilityToken += 1
+        let wasDismissing = isDismissing
+        isDismissing = false
         let panel = ensurePanel()
         let finalFrame = computeTargetFrame()
         let reduceMotion = KlipraMotion.systemReduceMotion
@@ -52,7 +55,7 @@ final class ToastHUDController: NSObject {
             }
         } else {
             let needsMove = !NSEqualRects(panel.frame, finalFrame)
-            let needsFade = panel.alphaValue < 0.99
+            let needsFade = wasDismissing || panel.alphaValue < 0.99
             guard needsMove || needsFade else { return }
             if needsMove && reduceMotion {
                 panel.setFrame(finalFrame, display: true)
@@ -74,7 +77,11 @@ final class ToastHUDController: NSObject {
     private func hide() {
         visibilityToken += 1
         let expectedToken = visibilityToken
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible else {
+            isDismissing = false
+            return
+        }
+        isDismissing = true
         let reduceMotion = KlipraMotion.systemReduceMotion
         var endFrame = panel.frame
         if !reduceMotion { endFrame.origin.y -= 6 }
@@ -87,7 +94,8 @@ final class ToastHUDController: NSObject {
             }
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.visibilityToken == expectedToken, self.store.toastMessage == nil else { return }
+                guard let self, self.visibilityToken == expectedToken, self.toastState.message == nil else { return }
+                self.isDismissing = false
                 self.panel?.orderOut(nil)
             }
         })
@@ -112,7 +120,7 @@ final class ToastHUDController: NSObject {
         newPanel.ignoresMouseEvents = true
         newPanel.hidesOnDeactivate = false
         newPanel.contentView = makeIsolatedHostingContainer(
-            rootView: ToastHUDView().environmentObject(store),
+            rootView: ToastHUDView(toastState: toastState),
             frame: initialRect
         )
 
@@ -148,11 +156,16 @@ final class ToastHUDController: NSObject {
 }
 
 private struct ToastHUDView: View {
-    @EnvironmentObject private var store: ClipboardStore
+    @ObservedObject var toastState: KlipraToastState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private func t(_ key: L10nKey) -> String {
+        L10n.string(key, language: toastState.language)
+    }
 
     private func matchesFormatted(_ message: String, key: L10nKey) -> Bool {
-        let template = store.t(key)
+        let template = t(key)
         let token = template.contains("%lld") ? "%lld" : (template.contains("%d") ? "%d" : nil)
         guard let token, let range = template.range(of: token) else { return false }
         let prefix = template[..<range.lowerBound]
@@ -166,49 +179,50 @@ private struct ToastHUDView: View {
     }
 
     private func toastStyle(for message: String) -> (icon: String, tint: Color) {
-        if message == store.t(.toastPaused) {
+        if message == t(.toastPaused) {
             return ("pause.circle.fill", Color(nsColor: .systemOrange))
         }
-        if message == store.t(.toastQueueRecordingOn) {
+        if message == t(.toastQueueRecordingOn) {
             return ("record.circle.fill", Color(nsColor: .systemRed))
         }
-        if message == store.t(.shortcutConflictToast) {
+        if message == t(.shortcutConflictToast) {
             return ("exclamationmark.triangle.fill", Color(nsColor: .systemOrange))
         }
-        if message == store.t(.toastTransformFailed) || message == store.t(.toastBackupFailed) || message == store.t(.toastInvalidJSON) {
+        if message == t(.toastTransformFailed) || message == t(.toastBackupFailed) || message == t(.toastInvalidJSON) {
             return ("exclamationmark.triangle.fill", Color(nsColor: .systemRed))
         }
-        if message == store.t(.toastQueueRecordingOff) {
+        if message == t(.toastQueueRecordingOff) {
             return ("stop.circle.fill", Color(nsColor: .systemOrange))
         }
-        if message == store.t(.toastQueueEmpty) {
+        if message == t(.toastQueueEmpty) {
             return ("tray.circle.fill", Color(nsColor: .systemOrange))
         }
-        if message == store.t(.toastQueueCleared) || message == store.t(.toastRemovedFromQueue) || message == store.t(.toastOCRNoText) {
+        if message == t(.toastQueueCleared) || message == t(.toastRemovedFromQueue) || message == t(.toastOCRNoText) {
             return ("minus.circle.fill", Color(nsColor: .systemOrange))
         }
-        if message == store.t(.toastClipDeletedUndoHint) || message == store.t(.toastClearedUnpinned) || message == store.t(.toastClearedAll) || matchesFormatted(message, key: .toastBatchDeleted) {
+        if message == t(.toastClipDeletedUndoHint) || message == t(.toastClearedUnpinned) || message == t(.toastClearedAll) || matchesFormatted(message, key: .toastBatchDeleted) {
             return ("trash.circle.fill", Color(nsColor: .systemRed))
         }
-        if message == store.t(.toastUndoRestored) {
+        if message == t(.toastUndoRestored) {
             return ("arrow.uturn.backward.circle.fill", Color(nsColor: .systemBlue))
         }
-        if message == store.t(.toastFiltersReset) || message == store.t(.toastShortcutsReset) {
+        if message == t(.toastFiltersReset) || message == t(.toastShortcutsReset) {
             return ("arrow.counterclockwise.circle.fill", Color(nsColor: .systemBlue))
         }
-        if ClipSortOrder.allCases.contains(where: { message == store.t($0.l10nKey) }) {
+        if ClipSortOrder.allCases.contains(where: { message == t($0.l10nKey) }) {
             return ("arrow.up.arrow.down.circle.fill", Color(nsColor: .systemBlue))
         }
-        if message == store.t(.toastNoDuplicatesFound) || message == store.t(.toastCacheAlreadyClean) {
+        if message == t(.toastNoDuplicatesFound) || message == t(.toastCacheAlreadyClean) {
             return ("info.circle.fill", Color(nsColor: .systemBlue))
         }
         return ("checkmark.circle.fill", Color(nsColor: .systemGreen))
     }
 
     var body: some View {
+        let highContrast = colorSchemeContrast == .increased
         HStack {
             Spacer(minLength: 0)
-            if let message = store.toastMessage {
+            if let message = toastState.message {
                 let style = toastStyle(for: message)
                 HStack(spacing: 8) {
                     ZStack {
@@ -230,24 +244,26 @@ private struct ToastHUDView: View {
                         .truncationMode(.tail)
                 }
                 .padding(.leading, 9)
-                .padding(.trailing, 14)
-                .padding(.vertical, 7)
+                .padding(.trailing, 15)
+                .padding(.vertical, 7.5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color(white: 0.11).opacity(0.94))
+                        .fill(Color(red: 0.075, green: 0.078, blue: 0.092).opacity(highContrast ? 1.0 : 0.94))
                 )
                 .overlay(
                     Capsule(style: .continuous)
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.22), Color.white.opacity(0.08)],
+                                colors: highContrast
+                                    ? [Color.white.opacity(0.45), Color.white.opacity(0.28)]
+                                    : [Color.white.opacity(0.20), Color.white.opacity(0.06)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: 0.8
+                            lineWidth: highContrast ? 1.1 : 0.75
                         )
                 )
-                .shadow(color: Color.black.opacity(0.32), radius: 12, y: 4)
+                .shadow(color: Color.black.opacity(0.36), radius: 14, y: 5)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isStaticText)
                 .accessibilityLabel(message)
@@ -257,6 +273,6 @@ private struct ToastHUDView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: store.toastMessage)
+        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: toastState.message)
     }
 }

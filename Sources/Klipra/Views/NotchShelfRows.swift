@@ -102,6 +102,7 @@ final class NotchFileThumbnailCache: ObservableObject {
 
 struct SplitInspectorListRow: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let index: Int
     let isSelected: Bool
@@ -224,14 +225,15 @@ struct SplitInspectorListRow: View {
         )
         .contentShape(Rectangle())
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .animation(KlipraMotion.hover, value: isHovered)
-        .animation(KlipraMotion.hover, value: isSelected)
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
+        .animation(KlipraMotion.selectionSnap(reduceMotion: reduceMotion), value: isSelected)
         .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
             if hovering {
+                guard KlipraInputArbitrator.shared.shouldAcceptPointerHover() else { return }
+                if !isHovered { isHovered = true }
                 onSelect()
+            } else if isHovered {
+                isHovered = false
             }
         }
         .onDisappear { isHovered = false }
@@ -278,14 +280,21 @@ struct SplitInspectorListRow: View {
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                     .fill(parsed.swiftUIColor)
                     .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.6))
-            } else if (item.type == .image || item.type == .screenshot),
-                      let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 24, height: 24)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+            } else if item.type == .image || item.type == .screenshot {
+                ClipThumbnailImage(item: item, storage: store.storage) { thumb in
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 24, height: 24)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                } placeholder: {
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(Color.white.opacity(isSelected ? 0.12 : 0.07))
+                    Image(systemName: item.type.systemImage)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(isSelected ? .white.opacity(0.92) : .white.opacity(0.62))
+                }
             } else {
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                     .fill(Color.white.opacity(isSelected ? 0.12 : 0.07))
@@ -429,17 +438,18 @@ struct WingTabDataChip: View {
         )
         .offset(y: (isHovered && !isPasted && !reduceMotion) ? -1.2 : 0)
         .scaleEffect((isPasted && !reduceMotion) ? 0.965 : 1.0)
-        .animation(KlipraMotion.hover, value: isHovered)
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
+        .animation(KlipraMotion.selectionSnap(reduceMotion: reduceMotion), value: isSelected)
         .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: isPasted)
         .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
             if hovering {
+                guard KlipraInputArbitrator.shared.shouldAcceptPointerHover() else { return }
+                if !isHovered { isHovered = true }
                 onSelect()
+            } else if isHovered {
+                isHovered = false
             }
         }
         .onDisappear { isHovered = false }
@@ -488,15 +498,22 @@ struct WingTabDataChip: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(parsed.swiftUIColor)
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.38), lineWidth: 0.6))
-            } else if (item.type == .image || item.type == .screenshot),
-                      let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.6))
+            } else if item.type == .image || item.type == .screenshot {
+                ClipThumbnailImage(item: item, storage: store.storage) { thumb in
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 28, height: 28)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.6))
+                } placeholder: {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(isSelected ? 0.13 : 0.08))
+                    Image(systemName: item.type.systemImage)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isSelected ? .white.opacity(0.92) : .white.opacity(0.64))
+                }
             } else if item.type == .file, let path = item.filePaths?.first {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.white.opacity(0.08))

@@ -133,7 +133,7 @@ extension NotchShelfView {
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                 }
 
-                // Group 1: Quick Capture & Search Tools
+                // Unified minimalist utility pill: Search, Mode, Style/Pin, and More Tools menu
                 HStack(spacing: 0) {
                     notchUnifiedGlassSegmentButton(
                         systemName: "magnifyingglass",
@@ -154,37 +154,6 @@ extension NotchShelfView {
                     }
                     Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
                     notchUnifiedGlassSegmentButton(
-                        systemName: store.isQueueRecording ? "record.circle.fill" : (!store.pasteQueueIDs.isEmpty && store.isQueuePaused ? "pause.circle.fill" : "list.number"),
-                        tint: store.isQueueRecording ? .red : (store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green)),
-                        isHighlighted: store.isQueueRecording || !store.pasteQueueIDs.isEmpty,
-                        tooltip: store.t(.queueRecordTooltip)
-                    ) {
-                        store.toggleQueueRecording()
-                    }
-                    Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                    notchUnifiedGlassSegmentButton(
-                        systemName: "eyedropper",
-                        tint: ambientAccent,
-                        tooltip: store.t(.eyedropperTooltip)
-                    ) {
-                        store.pickColorFromScreen()
-                    }
-                    Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                    notchUnifiedGlassSegmentButton(
-                        systemName: "camera.viewfinder",
-                        tint: ambientAccent,
-                        tooltip: store.t(.takeScreenshotTooltip)
-                    ) {
-                        store.captureInteractiveScreenshot()
-                    }
-                }
-                .padding(.horizontal, 2)
-                .background(Color.white.opacity(0.075), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
-
-                // Group 2: Layout Mode, Material Style & Pin Lock
-                HStack(spacing: 0) {
-                    notchUnifiedGlassSegmentButton(
                         systemName: shelfMode.systemImage,
                         tint: ambientAccent,
                         isHighlighted: true,
@@ -194,20 +163,8 @@ extension NotchShelfView {
                     }
                     Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
                     notchUnifiedGlassSegmentButton(
-                        systemName: notchModel.showStyleDrawer ? "paintpalette.fill" : visualStyle.systemImage,
-                        tint: ambientAccent,
-                        isHighlighted: notchModel.showStyleDrawer || visualStyle != .obsidian,
-                        tooltip: store.t(.notchStyleDrawerTooltip)
-                    ) {
-                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(motionAnim) {
-                            notchModel.showStyleDrawer.toggle()
-                        }
-                    }
-                    Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
-                    notchUnifiedGlassSegmentButton(
                         systemName: notchModel.isPinnedOpen ? "pin.fill" : "pin",
-                        tint: Color(hex: "#FBBF24") ?? .orange,
+                        tint: Color(nsColor: .systemOrange),
                         isHighlighted: notchModel.isPinnedOpen,
                         tooltip: "\(store.t(.notchKeepOpenTooltip)) (L)"
                     ) {
@@ -216,10 +173,51 @@ extension NotchShelfView {
                             notchModel.isPinnedOpen.toggle()
                         }
                     }
+                    Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)
+                    Menu {
+                        Button {
+                            store.toggleQueueRecording()
+                        } label: {
+                            Label(
+                                store.t(store.isQueueRecording ? .queueStopRecording : .queueStartRecording),
+                                systemImage: store.isQueueRecording ? "record.circle.fill" : "list.number"
+                            )
+                        }
+                        Button {
+                            store.pickColorFromScreen()
+                        } label: {
+                            Label(store.t(.eyedropperTooltip), systemImage: "eyedropper")
+                        }
+                        Button {
+                            store.captureInteractiveScreenshot()
+                        } label: {
+                            Label(store.t(.takeScreenshotTooltip), systemImage: "camera.viewfinder")
+                        }
+                        Divider()
+                        Button {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(motionAnim) {
+                                notchModel.showStyleDrawer.toggle()
+                            }
+                        } label: {
+                            Label(store.t(.notchStyleDrawerTooltip), systemImage: "paintpalette")
+                        }
+                    } label: {
+                        Image(systemName: store.isQueueRecording ? "record.circle.fill" : "ellipsis")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(store.isQueueRecording ? Color(nsColor: .systemRed) : (notchModel.showStyleDrawer ? ambientAccent : .white.opacity(0.78)))
+                            .frame(width: 24, height: 22)
+                            .contentShape(Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(store.t(.notchStyleDrawerTooltip))
+                    .accessibilityLabel(store.t(.notchStyleDrawerTooltip))
                 }
                 .padding(.horizontal, 2)
-                .background(Color.white.opacity(0.075), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
 
                 NotchTimelineActionButton(title: store.t(.notchTimelineButton), accent: ambientAccent) {
                     onOpenTimeline()
@@ -410,7 +408,6 @@ extension NotchShelfView {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 10) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                let shouldStagger = !reduceMotion && store.settings.notchAnimationStyle != .minimal && index < 7
                                 NotchClipTile(
                                     item: item,
                                     tileWidth: effectiveTileWidth,
@@ -478,15 +475,6 @@ extension NotchShelfView {
                                             store.toggleInPasteQueue(item)
                                         }
                                     }
-                                )
-                                .opacity(shouldStagger ? (cardsRevealed ? 1.0 : 0.0) : 1.0)
-                                .offset(y: shouldStagger ? (cardsRevealed ? 0 : 8) : 0)
-                                .scaleEffect(shouldStagger ? (cardsRevealed ? 1.0 : 0.94) : 1.0)
-                                .animation(
-                                    shouldStagger
-                                        ? motionAnim.delay(Double(index) * 0.018)
-                                        : .none,
-                                    value: cardsRevealed
                                 )
                                 .id(item.id)
                             }
@@ -706,9 +694,7 @@ extension NotchShelfView {
                         shortcutHintBadge(key: store.settings.shortcuts.quickPreview.compactKeys, label: store.t(.quickPreview)) {
                             if let item = selectedItem {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                onCollapseRequest()
-                                store.selectClipIfNeeded(item.id)
-                                store.previewClipID = item.id
+                                onPreviewRequest(item)
                             }
                         }
                     }

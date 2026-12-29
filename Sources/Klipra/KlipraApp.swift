@@ -1,12 +1,64 @@
 import AppKit
+import Carbon
 import Combine
 import SwiftUI
+
+/// Narrow status snapshot observed by the system MenuBarExtra icon so search typing, selection changes,
+/// and clip edits never trigger redundant macOS status bar item redraws.
+@MainActor
+final class MenuBarStatusModel: ObservableObject {
+    struct Snapshot: Equatable {
+        let isQueueRecording: Bool
+        let pasteQueueCount: Int
+        let isQueuePaused: Bool
+        let isPaused: Bool
+        let language: AppLanguage
+    }
+
+    @Published private(set) var snapshot: Snapshot
+
+    init(store: ClipboardStore, cancellables: inout Set<AnyCancellable>) {
+        self.snapshot = Snapshot(
+            isQueueRecording: store.isQueueRecording,
+            pasteQueueCount: store.pasteQueueIDs.count,
+            isQueuePaused: store.isQueuePaused,
+            isPaused: store.isPaused,
+            language: store.settings.language
+        )
+
+        Publishers.CombineLatest(
+            Publishers.CombineLatest4(
+                store.$isQueueRecording,
+                store.$pasteQueueIDs.map(\.count),
+                store.$isQueuePaused,
+                store.$isPaused
+            ),
+            store.$settings.map(\.language)
+        )
+        .map { primary, lang in
+            Snapshot(
+                isQueueRecording: primary.0,
+                pasteQueueCount: primary.1,
+                isQueuePaused: primary.2,
+                isPaused: primary.3,
+                language: lang
+            )
+        }
+        .removeDuplicates()
+        .receive(on: RunLoop.main)
+        .sink { [weak self] next in
+            self?.snapshot = next
+        }
+        .store(in: &cancellables)
+    }
+}
 
 @MainActor
 final class AppCoordinator: ObservableObject {
     static let shared = AppCoordinator()
 
     let store: ClipboardStore
+    let menuBarStatus: MenuBarStatusModel
     private let hotkeys = GlobalHotkeyManager()
     private var quickPasteController: QuickPastePanelController?
     private var quickPreviewController: QuickPreviewPanelController?
@@ -18,13 +70,29 @@ final class AppCoordinator: ObservableObject {
     private var hasStarted = false
 
     private init() {
-        self.store = ClipboardStore()
+        let store = ClipboardStore()
+        self.store = store
+        self.menuBarStatus = MenuBarStatusModel(store: store, cancellables: &cancellables)
+    }
+
+    /// Detects whether macOS launched Klipra silently at login (`keyAELaunchedAsLogInItem`)
+    /// so Login Item startup stays quietly resident in the Menu Bar & Notch without stealing focus.
+    static func wasLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else {
+            return false
+        }
+        guard event.eventID == kAEOpenApplication else {
+            return false
+        }
+        let prop = event.paramDescriptor(forKeyword: keyAEPropData)
+        return prop?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
     /// Called once AppKit finishes launching (`applicationDidFinishLaunching`).
-    func start() {
+    func start(launchedAsLoginItem: Bool? = nil) {
         guard !hasStarted else { return }
         hasStarted = true
+        let isLoginItem = launchedAsLoginItem ?? Self.wasLaunchedAsLoginItem()
 
         applyActivationPolicy(showInDock: store.settings.showInDock)
         NSApp.appearance = store.settings.appearance.nsAppearance
@@ -64,9 +132,9 @@ final class AppCoordinator: ObservableObject {
 
         store.onRequestHideOverlays = { [weak self] in
             self?.store.previewClipID = nil
-            self?.quickPreviewController?.hide()
-            self?.quickPasteController?.hide()
-            self?.notchShelfController?.collapse()
+            self?.quickPreviewController?.hide(instantForPaste: true)
+            self?.quickPasteController?.hide(instantForPaste: true)
+            self?.notchShelfController?.collapse(force: false, instantForPaste: true)
         }
 
         store.onSettingsNotchChanged = { [weak self] enabled in
@@ -93,6 +161,7 @@ final class AppCoordinator: ObservableObject {
         }
 
         // `store.previouslyActiveApp` is kept current by ClipboardStore's own workspace observer.
+        installMainMenu()
         setupHotkeys()
         observeLanguageForSettingsTitle()
         UpdateService.shared.startBackgroundScheduler { [weak self] in
@@ -103,9 +172,11 @@ final class AppCoordinator: ObservableObject {
             notchShelf.show()
         }
 
-        // Immediately show the visual timeline on launch
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.showQuickPaste()
+        // Show visual timeline on manual launch, but stay quietly resident when auto-launched at macOS login.
+        if !isLoginItem {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.showQuickPaste()
+            }
         }
     }
 
@@ -114,10 +185,117 @@ final class AppCoordinator: ObservableObject {
             .map(\.language)
             .removeDuplicates()
             .sink { [weak self] _ in
-                guard let self, let win = self.settingsWindow else { return }
-                win.title = "\(self.store.t(.appName)) — \(self.store.t(.settings))"
+                guard let self else { return }
+                self.installMainMenu()
+                if let win = self.settingsWindow {
+                    win.title = "\(self.store.t(.appName)) — \(self.store.t(.settings))"
+                }
             }
             .store(in: &cancellables)
+    }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+        let appName = store.t(.appName)
+
+        // 1. Application Menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: appName)
+        let aboutItem = NSMenuItem(title: "\(store.t(.tabAbout)) \(appName)", action: #selector(menuOpenAbout), keyEquivalent: "")
+        aboutItem.target = self
+        appMenu.addItem(aboutItem)
+        appMenu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(title: store.t(.settingsEllipsis), action: #selector(menuOpenSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+
+        appMenu.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: store.t(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // 2. File Menu
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        let newSnippetItem = NSMenuItem(title: store.t(.newSnippet), action: #selector(menuNewSnippet), keyEquivalent: "n")
+        newSnippetItem.target = self
+        fileMenu.addItem(newSnippetItem)
+
+        let timelineItem = NSMenuItem(title: store.t(.visualTimeline), action: #selector(menuShowTimeline), keyEquivalent: "")
+        timelineItem.target = self
+        fileMenu.addItem(timelineItem)
+
+        let notchItem = NSMenuItem(title: store.t(.tabNotchShelf), action: #selector(menuToggleNotch), keyEquivalent: "")
+        notchItem.target = self
+        fileMenu.addItem(notchItem)
+        fileMenu.addItem(.separator())
+
+        fileMenu.addItem(withTitle: store.t(.close), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // 3. Edit Menu (standard responder chain for TextFields & Editors)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        let findItem = NSMenuItem(title: store.t(.searchPlaceholder), action: #selector(menuFocusSearch), keyEquivalent: "f")
+        findItem.target = self
+        editMenu.addItem(findItem)
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // 4. Window Menu
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func menuOpenSettings() {
+        openSettingsWindow()
+    }
+
+    @objc private func menuOpenAbout() {
+        openSettingsWindow(selecting: "about")
+    }
+
+    @objc private func menuShowTimeline() {
+        showQuickPaste()
+    }
+
+    @objc private func menuToggleNotch() {
+        toggleNotchShelf()
+    }
+
+    @objc private func menuNewSnippet() {
+        showQuickPaste()
+        store.newSnippetTrigger = UUID()
+    }
+
+    @objc private func menuFocusSearch() {
+        showQuickPaste()
+        store.searchFocusTrigger = UUID()
     }
 
     private func applyActivationPolicy(showInDock: Bool) {
@@ -169,8 +347,10 @@ final class AppCoordinator: ObservableObject {
     }
 
     nonisolated static let selectSettingsSectionNotification = Notification.Name("klipra.selectSettingsSection")
-    /// Posted when the Settings window closes, so an active shortcut recorder stops capturing keys.
+    /// Posted when the Settings window closes or loses key focus, so an active shortcut recorder stops capturing keys.
     nonisolated static let settingsWindowWillCloseNotification = Notification.Name("klipra.settingsWindowWillClose")
+    /// Posted when the Settings window becomes key again so stale disk usage / login item state refreshes.
+    nonisolated static let settingsWindowDidBecomeKeyNotification = Notification.Name("klipra.settingsWindowDidBecomeKey")
 
     func openSettingsWindow(selecting sectionRawValue: String? = nil) {
         if let existing = settingsWindow {
@@ -195,31 +375,37 @@ final class AppCoordinator: ObservableObject {
         let initialRect = NSRect(x: 0, y: 0, width: 700, height: 520)
         let window = NSWindow(
             contentRect: initialRect,
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        window.minSize = NSSize(width: 680, height: 480)
+        window.maxSize = NSSize(width: 960, height: 760)
         window.title = "\(store.t(.appName)) — \(store.t(.settings))"
-        centerWindowOnActiveScreen(window)
+        if !window.setFrameAutosaveName("KlipraSettingsWindow") {
+            centerWindowOnActiveScreen(window)
+        }
         window.isReleasedWhenClosed = false
         window.contentView = makeIsolatedHostingContainer(
             rootView: SettingsView(initialSectionRawValue: sectionRawValue).environmentObject(store),
             frame: initialRect
         )
         self.settingsWindow = window
-        // SwiftUI `onDisappear` is not reliable for a hosted view in a window that is closed but kept alive
-        // (`isReleasedWhenClosed = false`). Without this, closing Settings mid-recording would leave every global
-        // hotkey unregistered and the recorder's key monitor swallowing keys app-wide.
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: window,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+        // Track window lifecycle via Combine cancellables so observer tokens are deterministically managed.
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: window))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
                 NotificationCenter.default.post(name: Self.settingsWindowWillCloseNotification, object: nil)
                 self?.hotkeys.setSuspendedForRecording(false)
             }
-        }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: window)
+            .receive(on: RunLoop.main)
+            .sink { _ in
+                NotificationCenter.default.post(name: Self.settingsWindowDidBecomeKeyNotification, object: nil)
+            }
+            .store(in: &cancellables)
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -243,8 +429,10 @@ final class AppCoordinator: ObservableObject {
 
 final class KlipraAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { @MainActor in
-            AppCoordinator.shared.start()
+        // Read `currentAppleEvent` synchronously inside the launch callback before AppKit clears it.
+        MainActor.assumeIsolated {
+            let isLoginItem = AppCoordinator.wasLaunchedAsLoginItem()
+            AppCoordinator.shared.start(launchedAsLoginItem: isLoginItem)
         }
     }
 
@@ -280,48 +468,57 @@ struct KlipraApp: App {
             )
             .environmentObject(coordinator.store)
         } label: {
-            MenuBarStatusLabel(store: coordinator.store)
+            MenuBarStatusLabel(model: coordinator.menuBarStatus)
         }
         .menuBarExtraStyle(.window)
     }
 }
 
 private struct MenuBarStatusLabel: View {
-    @ObservedObject var store: ClipboardStore
+    @ObservedObject var model: MenuBarStatusModel
+
+    private func t(_ key: L10nKey) -> String {
+        L10n.string(key, language: model.snapshot.language)
+    }
+
+    private func tf(_ key: L10nKey, _ args: CVarArg...) -> String {
+        String(format: L10n.string(key, language: model.snapshot.language), arguments: args)
+    }
 
     var body: some View {
+        let state = model.snapshot
         Group {
-            if store.isQueueRecording {
+            if state.isQueueRecording {
                 HStack(spacing: 3) {
                     Image(systemName: "record.circle.fill")
-                    if !store.pasteQueueIDs.isEmpty {
-                        Text("\(store.pasteQueueIDs.count)")
+                    if state.pasteQueueCount > 0 {
+                        Text(verbatim: "\(state.pasteQueueCount)")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
                             .contentTransition(.numericText())
                     }
                 }
-                .accessibilityLabel("\(store.t(.appName)) — \(store.t(.queueRecordingBadge)) (\(store.pasteQueueIDs.count))")
-            } else if !store.pasteQueueIDs.isEmpty {
+                .accessibilityLabel("\(t(.appName)) — \(t(.queueRecordingBadge)) (\(state.pasteQueueCount))")
+            } else if state.pasteQueueCount > 0 {
                 HStack(spacing: 3) {
-                    Image(systemName: store.isQueuePaused ? "pause.circle.fill" : "list.number")
+                    Image(systemName: state.isQueuePaused ? "pause.circle.fill" : "list.number")
                         .contentTransition(.symbolEffect(.replace))
-                    Text("\(store.pasteQueueIDs.count)")
+                    Text(verbatim: "\(state.pasteQueueCount)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
                 .accessibilityLabel(
-                    store.isQueuePaused
-                        ? "\(store.t(.appName)) — \(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count)) (\(store.t(.queuePausedBadge)))"
-                        : "\(store.t(.appName)) — \(store.tf(.pasteQueueLabel, store.pasteQueueIDs.count))"
+                    state.isQueuePaused
+                        ? "\(t(.appName)) — \(tf(.pasteQueueLabel, state.pasteQueueCount)) (\(t(.queuePausedBadge)))"
+                        : "\(t(.appName)) — \(tf(.pasteQueueLabel, state.pasteQueueCount))"
                 )
-            } else if store.isPaused {
+            } else if state.isPaused {
                 Image(systemName: "pause.circle")
-                    .accessibilityLabel("\(store.t(.appName)) — \(store.t(.paused))")
+                    .accessibilityLabel("\(t(.appName)) — \(t(.paused))")
             } else {
                 Image(systemName: "doc.on.clipboard.fill")
-                    .accessibilityLabel(store.t(.appName))
+                    .accessibilityLabel(t(.appName))
             }
         }
     }

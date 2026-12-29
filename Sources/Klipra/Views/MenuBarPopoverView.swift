@@ -31,6 +31,8 @@ struct MenuBarPopoverView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let onOpenTimeline: () -> Void
     let onToggleNotch: () -> Void
     let onOpenSettings: (String?) -> Void
@@ -39,6 +41,8 @@ struct MenuBarPopoverView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var quickSearch: String = ""
     @State private var activeTab: MenuBarTab = .recent
+    @State private var cachedRecentItems: [ClipItem] = []
+    @State private var hasLoadedRecentItems: Bool = false
     @State private var hoveredTab: MenuBarTab? = nil
     @State private var highlightedClipID: UUID? = nil
     @State private var confirmingClearUnpinned: Bool = false
@@ -64,29 +68,27 @@ struct MenuBarPopoverView: View {
     }
 
     private var backdropTint: Color {
-        isDark
-            ? Color(red: 0.115, green: 0.12, blue: 0.135).opacity(0.88)
-            : Color(white: 0.985).opacity(0.92)
+        KlipraTheme.popoverBackdropTint(isDark: isDark, reduceTransparency: reduceTransparency)
     }
 
     private var surfaceFill: Color {
-        isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.045)
+        KlipraTheme.subtleFill(isDark: isDark)
     }
 
     private var surfaceHoverFill: Color {
-        isDark ? Color.white.opacity(0.125) : Color.black.opacity(0.08)
+        KlipraTheme.hoverFill(isDark: isDark)
     }
 
     private var hairlineColor: Color {
-        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        KlipraTheme.hairline(isDark: isDark, increasedContrast: colorSchemeContrast == .increased)
     }
 
     private var activeSegmentFill: Color {
-        isDark ? Color.white.opacity(0.17) : Color.white
+        isDark ? Color.white.opacity(0.15) : Color.white
     }
 
     private var activeSegmentBorder: Color {
-        isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.08)
+        isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07)
     }
 
     private func tabCount(for tab: MenuBarTab) -> Int {
@@ -104,9 +106,13 @@ struct MenuBarPopoverView: View {
     private static let undoKeyCharacters = CharacterSet(charactersIn: "zZ")
 
     private var recentItems: [ClipItem] {
+        hasLoadedRecentItems ? cachedRecentItems : computeRecentItems()
+    }
+
+    private func computeRecentItems() -> [ClipItem] {
         let parsed = ParsedSearchQuery.parse(quickSearch)
         let hasQuery = !parsed.isEmpty
-        let matchContext = parsed.dateWindow != nil ? ParsedSearchQuery.MatchContext() : nil
+        let matchContext = parsed.hasDateFilter ? ParsedSearchQuery.MatchContext() : nil
         var matches: [ClipItem] = []
         matches.reserveCapacity(18)
         for item in store.clips {
@@ -126,6 +132,12 @@ struct MenuBarPopoverView: View {
             if matches.count == 18 { break }
         }
         return matches
+    }
+
+    private func refreshRecentItems(resetHighlight: Bool = false) {
+        cachedRecentItems = computeRecentItems()
+        hasLoadedRecentItems = true
+        syncHighlightedClip(resetToFirst: resetHighlight)
     }
 
     /// Constant list height across all tabs & empty states so `MenuBarExtra(.window)` never shrinks or shows black bars.
@@ -154,7 +166,7 @@ struct MenuBarPopoverView: View {
         }
         .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: !store.pasteQueueIDs.isEmpty || store.isQueueRecording)
         .onAppear {
-            syncHighlightedClip()
+            refreshRecentItems()
         }
         .onDisappear {
             clearConfirmToken += 1
@@ -167,13 +179,13 @@ struct MenuBarPopoverView: View {
             isHoveringClearSearch = false
         }
         .onChange(of: activeTab) { _, _ in
-            syncHighlightedClip(resetToFirst: true)
+            refreshRecentItems(resetHighlight: true)
         }
         .onChange(of: quickSearch) { _, _ in
-            syncHighlightedClip(resetToFirst: true)
+            refreshRecentItems(resetHighlight: true)
         }
         .onChange(of: store.clipsVersion) { _, _ in
-            syncHighlightedClip()
+            refreshRecentItems()
         }
         .onKeyPress(.downArrow) {
             stepHighlight(by: 1)
@@ -236,6 +248,7 @@ struct MenuBarPopoverView: View {
     }
 
     private func stepHighlight(by delta: Int) {
+        KlipraInputArbitrator.shared.registerKeyboardNavigation()
         let items = recentItems
         guard !items.isEmpty else {
             highlightedClipID = nil
@@ -438,20 +451,19 @@ struct MenuBarPopoverView: View {
                     .transition(KlipraMotion.scaleFade(scale: 0.8, reduceMotion: reduceMotion))
                 }
             }
-            .padding(.horizontal, 9)
-            .frame(height: 30)
+            .padding(.horizontal, 11)
+            .frame(height: 31)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                Capsule(style: .continuous)
                     .fill(isSearchFocused ? surfaceHoverFill : surfaceFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                Capsule(style: .continuous)
                     .strokeBorder(
-                        isSearchFocused ? Color.accentColor.opacity(0.65) : hairlineColor,
+                        isSearchFocused ? Color.accentColor.opacity(0.60) : hairlineColor,
                         lineWidth: isSearchFocused ? 1.0 : 0.65
                     )
             )
-            .shadow(color: Color.accentColor.opacity(isSearchFocused ? 0.12 : 0), radius: 4, y: 0)
             .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isSearchFocused)
             .animation(KlipraMotion.micro(reduceMotion: reduceMotion), value: quickSearch.isEmpty)
 
@@ -461,9 +473,9 @@ struct MenuBarPopoverView: View {
                 }
             }
             .padding(2.5)
-            .background(surfaceFill, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            .background(surfaceFill, in: Capsule(style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                Capsule(style: .continuous)
                     .strokeBorder(hairlineColor, lineWidth: 0.5)
             )
         }
@@ -503,17 +515,17 @@ struct MenuBarPopoverView: View {
             .foregroundStyle(labelColor)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    Capsule(style: .continuous)
                         .fill(activeSegmentFill)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            Capsule(style: .continuous)
                                 .strokeBorder(activeSegmentBorder, lineWidth: 0.6)
                         )
-                        .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.08), radius: 2, y: 1)
+                        .shadow(color: Color.black.opacity(isDark ? 0.24 : 0.06), radius: 2, y: 1)
                         .matchedGeometryEffect(id: "menuBarActiveTab", in: tabNamespace)
                 } else if hovered {
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                        .fill(isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.035))
+                    Capsule(style: .continuous)
+                        .fill(isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))
                 }
             }
             .contentShape(Rectangle())
@@ -950,13 +962,14 @@ private struct MenuBarClipRow: View {
         )
         .contentShape(Rectangle())
         .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
-        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHighlighted)
+        .animation(KlipraMotion.selectionSnap(reduceMotion: reduceMotion), value: isHighlighted)
         .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
             if hovering {
+                guard KlipraInputArbitrator.shared.shouldAcceptPointerHover() else { return }
+                if !isHovered { isHovered = true }
                 onHoverSelect()
+            } else if isHovered {
+                isHovered = false
             }
         }
         .onDisappear { isHovered = false }
@@ -988,14 +1001,14 @@ private struct MenuBarClipRow: View {
             }
             Button(store.t(item.isPinned ? .unpin : .pin)) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                withAnimation(KlipraMotion.structural(reduceMotion: reduceMotion)) {
                     store.togglePin(item)
                 }
             }
             Divider()
             Button(store.t(.delete), role: .destructive) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                withAnimation(KlipraMotion.structural(reduceMotion: reduceMotion)) {
                     store.deleteClip(item)
                 }
             }
@@ -1013,12 +1026,12 @@ private struct MenuBarClipRow: View {
         store.copyClipWithoutClosing(item)
         copyFlashToken += 1
         let expected = copyFlashToken
-        withAnimation(KlipraMotion.hover(reduceMotion: reduceMotion)) {
+        withAnimation(KlipraMotion.iconMorph(reduceMotion: reduceMotion)) {
             didCopyFlash = true
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) {
             guard copyFlashToken == expected else { return }
-            withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+            withAnimation(KlipraMotion.iconMorph(reduceMotion: reduceMotion)) {
                 didCopyFlash = false
             }
         }
@@ -1145,15 +1158,26 @@ private struct MenuBarClipRow: View {
                 .fill(c)
                 .frame(width: 28, height: 28)
                 .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(thumbBorder, lineWidth: 0.7))
-        } else if (item.type == .image || item.type == .screenshot),
-                  let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-            Image(nsImage: thumb)
-                .resizable()
-                .scaledToFill()
+        } else if item.type == .image || item.type == .screenshot {
+            ClipThumbnailImage(item: item, storage: store.storage) { thumb in
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 28, height: 28)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(thumbBorder, lineWidth: 0.6))
+            } placeholder: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .fill(thumbBg)
+                        .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(thumbBorder, lineWidth: 0.5))
+                    Image(systemName: item.type.systemImage)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(secondaryInk)
+                }
                 .frame(width: 28, height: 28)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(thumbBorder, lineWidth: 0.6))
+            }
         } else if item.type == .file, let path = item.filePaths?.first {
             ZStack {
                 RoundedRectangle(cornerRadius: 6.5, style: .continuous)

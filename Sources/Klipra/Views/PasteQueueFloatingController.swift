@@ -251,9 +251,15 @@ final class PasteQueueFloatingController: NSObject {
 
 struct PasteQueueFloatingView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @ObservedObject var widgetState: PasteQueueWidgetState
     let onOpenTimeline: () -> Void
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var increasedContrast: Bool { colorSchemeContrast == .increased }
 
     private var queued: [ClipItem] {
         store.queuedClips
@@ -268,6 +274,7 @@ struct PasteQueueFloatingView: View {
     var body: some View {
         ZStack {
             VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
+            KlipraTheme.panelBackdropTint(isDark: isDark, reduceTransparency: reduceTransparency)
 
             if widgetState.isCompact {
                 compactPillView
@@ -279,18 +286,21 @@ struct PasteQueueFloatingView: View {
         }
         .overlay(alignment: .top) {
             LinearGradient(
-                colors: [borderTint.opacity(0.0), borderTint.opacity(0.65), borderTint.opacity(0.0)],
+                colors: [borderTint.opacity(0.0), borderTint.opacity(0.55), borderTint.opacity(0.0)],
                 startPoint: .leading,
                 endPoint: .trailing
             )
             .frame(height: 1.5)
             .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(KlipraGlassRimOverlay(cornerRadius: 13, lineWidth: 0.85))
+        .clipShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous))
+        .overlay(KlipraGlassRimOverlay(cornerRadius: KlipraTheme.Radius.card, lineWidth: 0.85))
         .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+            RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous)
+                .strokeBorder(
+                    Color.primary.opacity(increasedContrast ? 0.30 : (isDark ? 0.11 : 0.08)),
+                    lineWidth: increasedContrast ? 1.1 : 0.75
+                )
         )
         .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: store.pasteQueueIDs)
         .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: widgetState.isCompact)
@@ -731,13 +741,23 @@ struct PasteQueueFloatingView: View {
                 .fill(c)
                 .frame(width: size, height: size)
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
-        } else if (item.type == .image || item.type == .screenshot),
-                  let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-            Image(nsImage: thumb)
-                .resizable()
-                .scaledToFill()
+        } else if item.type == .image || item.type == .screenshot {
+            ClipThumbnailImage(item: item, storage: store.storage) { thumb in
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } placeholder: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(item.type.accentColor.opacity(0.16))
+                    Image(systemName: item.type.systemImage)
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(item.type.accentColor)
+                }
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)

@@ -57,9 +57,13 @@ enum ContentClassifier {
     }
 
     private static func isSVG(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return (lower.hasPrefix("<svg") || (lower.hasPrefix("<?xml") && lower.contains("<svg")))
-            && lower.contains("</svg>")
+        guard text.first == "<" else { return false }
+        let startsWithSVG = text.range(of: "<svg", options: [.caseInsensitive, .anchored]) != nil
+        let startsWithXMLSVG = !startsWithSVG
+            && text.range(of: "<?xml", options: [.caseInsensitive, .anchored]) != nil
+            && text.range(of: "<svg", options: [.caseInsensitive]) != nil
+        guard startsWithSVG || startsWithXMLSVG else { return false }
+        return text.range(of: "</svg>", options: [.caseInsensitive, .backwards]) != nil
     }
 
     private static func isSingleURL(_ text: String) -> Bool {
@@ -71,7 +75,7 @@ enum ContentClassifier {
         }
         if scheme == "mailto" { return text.contains("@") }
         guard let host = url.host, !host.isEmpty else { return false }
-        return host.contains(".") || host == "localhost" || host.contains(":")
+        return host.contains(".") || host.caseInsensitiveCompare("localhost") == .orderedSame || host.contains(":")
     }
 
     private static let strongCodePrefixes: [String] = [
@@ -124,12 +128,7 @@ enum ContentClassifier {
             if lineEnd == sampleEnd {
                 break
             }
-            let next = sample.index(after: lineEnd)
-            if sample[lineEnd] == "\r" && next < sampleEnd && sample[next] == "\n" {
-                lineStart = sample.index(after: next)
-            } else {
-                lineStart = next
-            }
+            lineStart = sample.index(after: lineEnd)
         }
 
         // Strong single-line code signals

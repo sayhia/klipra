@@ -179,7 +179,7 @@ enum SmartDataDetector {
             return cached.value
         }
         let detectedTimestamp = byteCount <= 32 ? detectUnixTimestamp(rawText) : nil
-        let hasTemplate = detectedTimestamp == nil && SnippetTemplateEngine.containsTemplate(rawText)
+        let hasTemplate = detectedTimestamp == nil && byteCount <= 16_384 && SnippetTemplateEngine.containsTemplate(rawText)
         let hasBase64 = detectedTimestamp == nil && !hasTemplate && byteCount <= 4160 && decodeBase64Text(rawText) != nil
         let detectedCron = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && byteCount <= 128)
             ? describeCronExpression(rawText, language: language)
@@ -189,7 +189,7 @@ enum SmartDataDetector {
         let detectedMath = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && byteCount <= 160)
             ? evaluateSimpleMath(rawText)
             : nil
-        let detectedCurl = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && detectedMath == nil)
+        let detectedCurl = (detectedTimestamp == nil && !hasTemplate && !hasBase64 && detectedCron == nil && !hasJWT && detectedMath == nil && byteCount <= 32_768)
             ? parseCurlCommand(rawText)
             : nil
         let summary = CardSmartSummary(
@@ -293,8 +293,8 @@ enum SmartDataDetector {
         guard candidate.hasPrefix("eyJ"), !candidate.contains(where: \.isWhitespace) else {
             return nil
         }
-        let segments = candidate.split(separator: ".")
-        guard segments.count == 3 else { return nil }
+        let segments = candidate.split(separator: ".", omittingEmptySubsequences: false)
+        guard segments.count == 3, !segments[0].isEmpty, !segments[1].isEmpty else { return nil }
 
         guard let headerData = decodeBase64URL(String(segments[0])),
               let payloadData = decodeBase64URL(String(segments[1])),
@@ -310,11 +310,12 @@ enum SmartDataDetector {
         let alg = headerObj["alg"] as? String
         let sub = payloadObj["sub"] as? String
         let expDate: Date? = {
-            if let exp = payloadObj["exp"] as? Double {
-                return Date(timeIntervalSince1970: exp)
-            }
-            if let expInt = payloadObj["exp"] as? Int {
-                return Date(timeIntervalSince1970: Double(expInt))
+            if let expNum = payloadObj["exp"] as? NSNumber,
+               CFGetTypeID(expNum) != CFBooleanGetTypeID() {
+                let value = expNum.doubleValue
+                if value.isFinite {
+                    return Date(timeIntervalSince1970: value)
+                }
             }
             return nil
         }()
@@ -361,15 +362,18 @@ enum SmartDataDetector {
     static func looksLikeMarkdown(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 10 else { return false }
+        let sample = trimmed.utf8.count > 8192
+            ? String(trimmed.prefix(8192)).replacingOccurrences(of: "\r\n", with: "\n")
+            : trimmed.replacingOccurrences(of: "\r\n", with: "\n")
         var signals = 0
-        if trimmed.contains("\n# ") || trimmed.hasPrefix("# ") || trimmed.contains("\n## ") || trimmed.hasPrefix("## ") { return true }
-        if trimmed.contains("```") { return true }
-        if trimmed.contains("**") { signals += 1 }
-        if trimmed.contains("\n- ") || trimmed.hasPrefix("- ") || trimmed.contains("\n* ") { signals += 1 }
+        if sample.contains("\n# ") || sample.hasPrefix("# ") || sample.contains("\n## ") || sample.hasPrefix("## ") { return true }
+        if sample.contains("```") { return true }
+        if sample.contains("**") { signals += 1 }
+        if sample.contains("\n- ") || sample.hasPrefix("- ") || sample.contains("\n* ") || sample.hasPrefix("* ") { signals += 1 }
         if signals >= 2 { return true }
-        if trimmed.contains("]("), let regex = markdownLinkRegex {
-            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-            if regex.firstMatch(in: trimmed, options: [], range: range) != nil {
+        if sample.contains("]("), let regex = markdownLinkRegex {
+            let range = NSRange(sample.startIndex..<sample.endIndex, in: sample)
+            if regex.firstMatch(in: sample, options: [], range: range) != nil {
                 return true
             }
         }
@@ -395,9 +399,14 @@ enum SmartDataDetector {
     )
 
     static func extractURLs(from text: String) -> [String] {
-        extractMatches(using: urlExtractRegex, from: text)
-            .map { $0.trimmingCharacters(in: urlTrailingTrimCharacters) }
-            .filter { URL(string: $0)?.host != nil }
+        var seen = Set<String>()
+        var results: [String] = []
+        for raw in extractMatches(using: urlExtractRegex, from: text) {
+            let cleaned = raw.trimmingCharacters(in: urlTrailingTrimCharacters)
+            guard URL(string: cleaned)?.host != nil, seen.insert(cleaned).inserted else { continue }
+            results.append(cleaned)
+        }
+        return results
     }
 
     static func extractEmails(from text: String) -> [String] {
@@ -485,51 +494,109 @@ enum SmartDataDetector {
         }
 
         let (minF, hourF, domF, monF, dowF) = (parts[0], parts[1], parts[2], parts[3], parts[4])
-        let isZH = language.resolved == .zhHans || language.resolved == .zhHant
-        let isJA = language.resolved == .ja
+        let resolvedLang = language.resolved
 
         if minF == "*" && hourF == "*" && domF == "*" && monF == "*" && dowF == "*" {
-            return isZH ? "每分钟执行" : (isJA ? "毎分実行" : "Every minute")
+            switch resolvedLang {
+            case .zhHans: return "每分钟执行"
+            case .zhHant: return "每分鐘執行"
+            case .ja: return "毎分実行"
+            default: return "Every minute"
+            }
         }
         if minF.hasPrefix("*/"), let step = Int(minF.dropFirst(2)), step > 0,
            hourF == "*", domF == "*", monF == "*", dowF == "*" {
-            return isZH ? "每 \(step) 分钟执行" : (isJA ? "\(step)分ごとに実行" : "Every \(step) minutes")
+            switch resolvedLang {
+            case .zhHans: return "每 \(step) 分钟执行"
+            case .zhHant: return "每 \(step) 分鐘執行"
+            case .ja: return "\(step)分ごとに実行"
+            default: return "Every \(step) minutes"
+            }
         }
         if let m = Int(minF), (0...59).contains(m), hourF == "*", domF == "*", monF == "*", dowF == "*" {
             let mm = String(format: "%02d", m)
-            return isZH ? "每小时第 \(mm) 分执行" : (isJA ? "毎時 \(mm)分に実行" : "Every hour at :\(mm)")
+            switch resolvedLang {
+            case .zhHans: return "每小时第 \(mm) 分执行"
+            case .zhHant: return "每小時第 \(mm) 分執行"
+            case .ja: return "毎時 \(mm)分に実行"
+            default: return "Every hour at :\(mm)"
+            }
         }
         if let m = Int(minF), (0...59).contains(m),
            hourF.hasPrefix("*/"), let hStep = Int(hourF.dropFirst(2)), hStep > 0,
            domF == "*", monF == "*", dowF == "*" {
-            return isZH ? "每 \(hStep) 小时执行" : (isJA ? "\(hStep)時間ごとに実行" : "Every \(hStep) hours")
+            let mm = String(format: "%02d", m)
+            if m == 0 {
+                switch resolvedLang {
+                case .zhHans: return "每 \(hStep) 小时执行"
+                case .zhHant: return "每 \(hStep) 小時執行"
+                case .ja: return "\(hStep)時間ごとに実行"
+                default: return "Every \(hStep) hours"
+                }
+            } else {
+                switch resolvedLang {
+                case .zhHans: return "每 \(hStep) 小时第 \(mm) 分执行"
+                case .zhHant: return "每 \(hStep) 小時第 \(mm) 分執行"
+                case .ja: return "\(hStep)時間ごと :\(mm) に実行"
+                default: return "Every \(hStep) hours at :\(mm)"
+                }
+            }
         }
         if let m = Int(minF), (0...59).contains(m),
            let h = Int(hourF), (0...23).contains(h),
            domF == "*", monF == "*" {
             let hm = String(format: "%02d:%02d", h, m)
             if dowF == "*" {
-                return isZH ? "每天 \(hm) 执行" : (isJA ? "毎日 \(hm) に実行" : "Daily at \(hm)")
+                switch resolvedLang {
+                case .zhHans: return "每天 \(hm) 执行"
+                case .zhHant: return "每天 \(hm) 執行"
+                case .ja: return "毎日 \(hm) に実行"
+                default: return "Daily at \(hm)"
+                }
             }
             if dowF == "1-5" {
-                return isZH ? "每个工作日 \(hm) 执行" : (isJA ? "平日 \(hm) に実行" : "Weekdays at \(hm)")
+                switch resolvedLang {
+                case .zhHans: return "每个工作日 \(hm) 执行"
+                case .zhHant: return "每個工作日 \(hm) 執行"
+                case .ja: return "平日 \(hm) に実行"
+                default: return "Weekdays at \(hm)"
+                }
             }
             if dowF == "0,6" || dowF == "6,0" {
-                return isZH ? "每周末 \(hm) 执行" : (isJA ? "週末 \(hm) に実行" : "Weekends at \(hm)")
+                switch resolvedLang {
+                case .zhHans: return "每周末 \(hm) 执行"
+                case .zhHant: return "每週末 \(hm) 執行"
+                case .ja: return "週末 \(hm) に実行"
+                default: return "Weekends at \(hm)"
+                }
             }
-            return isZH ? "每周(\(dowF)) \(hm) 执行" : (isJA ? "毎週(\(dowF)) \(hm) に実行" : "Weekly (\(dowF)) at \(hm)")
+            switch resolvedLang {
+            case .zhHans: return "每周(\(dowF)) \(hm) 执行"
+            case .zhHant: return "每週(\(dowF)) \(hm) 執行"
+            case .ja: return "毎週(\(dowF)) \(hm) に実行"
+            default: return "Weekly (\(dowF)) at \(hm)"
+            }
         }
         if let m = Int(minF), (0...59).contains(m),
            let h = Int(hourF), (0...23).contains(h),
            let d = Int(domF), (1...31).contains(d),
            monF == "*", dowF == "*" {
             let hm = String(format: "%02d:%02d", h, m)
-            return isZH ? "每月 \(d) 日 \(hm) 执行" : (isJA ? "毎月\(d)日 \(hm) に実行" : "Monthly on day \(d) at \(hm)")
+            switch resolvedLang {
+            case .zhHans: return "每月 \(d) 日 \(hm) 执行"
+            case .zhHant: return "每月 \(d) 日 \(hm) 執行"
+            case .ja: return "毎月\(d)日 \(hm) に実行"
+            default: return "Monthly on day \(d) at \(hm)"
+            }
         }
         let hasOperator = parts.contains { $0.contains("*") || $0.contains("/") || $0.contains("-") || $0.contains(",") }
         guard hasOperator else { return nil }
-        return isZH ? "Cron: 分[\(minF)] 时[\(hourF)] 日[\(domF)] 月[\(monF)] 周[\(dowF)]"
-            : "Cron: min[\(minF)] hr[\(hourF)] day[\(domF)] mon[\(monF)] dow[\(dowF)]"
+        switch resolvedLang {
+        case .zhHans: return "Cron: 分[\(minF)] 时[\(hourF)] 日[\(domF)] 月[\(monF)] 周[\(dowF)]"
+        case .zhHant: return "Cron: 分[\(minF)] 時[\(hourF)] 日[\(domF)] 月[\(monF)] 週[\(dowF)]"
+        case .ja: return "Cron: 分[\(minF)] 時[\(hourF)] 日[\(domF)] 月[\(monF)] 曜[\(dowF)]"
+        default: return "Cron: min[\(minF)] hr[\(hourF)] day[\(domF)] mon[\(monF)] dow[\(dowF)]"
+        }
     }
 
     private static func isValidCronField(_ field: String, range: ClosedRange<Int>) -> Bool {
@@ -571,18 +638,76 @@ enum SmartDataDetector {
 
     // MARK: - cURL Request Parser & Safe Math Evaluator
 
-    private static let curlMethodRegex = try? NSRegularExpression(
-        pattern: #"(?:-X|--request)\s+['"]?([A-Za-z]+)['"]?"#,
-        options: []
-    )
-    private static let curlHeaderRegex = try? NSRegularExpression(
-        pattern: #"(?:^|\s)(?:-H|--header)\s+"#,
-        options: []
-    )
-    private static let curlBodyRegex = try? NSRegularExpression(
-        pattern: #"(?:^|\s)(?:-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form)\s+"#,
-        options: []
-    )
+    private static let curlBodyFlags: Set<String> = [
+        "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--json", "-F", "--form"
+    ]
+    private static let curlValueSkippingFlags: Set<String> = [
+        "-u", "--user", "-A", "--user-agent", "-e", "--referer", "-b", "--cookie", "-c", "--cookie-jar",
+        "-o", "--output", "-m", "--max-time", "--connect-timeout", "-x", "--proxy", "--resolve", "--cert", "--key"
+    ]
+
+    /// Tokenizes a shell command respecting single/double quotes and backslash escapes so flags inside JSON bodies
+    /// or URLs inside `-H 'Origin: ...'` / `-H 'Referer: ...'` are never misparsed as top-level options/targets.
+    private static func tokenizeShellCommand(_ input: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var inToken = false
+        var quote: Character? = nil
+        let chars = Array(input)
+        var i = 0
+
+        while i < chars.count {
+            let ch = chars[i]
+            if let activeQuote = quote {
+                if activeQuote == "'", ch == "'" {
+                    quote = nil
+                } else if activeQuote == "\"" {
+                    if ch == "\\", i + 1 < chars.count {
+                        i += 1
+                        current.append(chars[i])
+                    } else if ch == "\"" {
+                        quote = nil
+                    } else {
+                        current.append(ch)
+                    }
+                } else {
+                    current.append(ch)
+                }
+            } else {
+                if ch.isWhitespace {
+                    if inToken {
+                        tokens.append(current)
+                        current.removeAll(keepingCapacity: true)
+                        inToken = false
+                    }
+                } else if ch == "'" || ch == "\"" {
+                    quote = ch
+                    inToken = true
+                } else if ch == "\\", i + 1 < chars.count {
+                    i += 1
+                    current.append(chars[i])
+                    inToken = true
+                } else {
+                    current.append(ch)
+                    inToken = true
+                }
+            }
+            i += 1
+        }
+        if inToken {
+            tokens.append(current)
+        }
+        return tokens
+    }
+
+    private static func isValidHTTPURL(_ candidate: String) -> Bool {
+        let lower = candidate.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://"),
+              URL(string: candidate)?.host != nil else {
+            return false
+        }
+        return true
+    }
 
     /// Parses a `curl ...` shell snippet to extract HTTP method, target URL, header count, and body presence.
     static func parseCurlCommand(_ raw: String) -> ParsedCurlRequest? {
@@ -592,29 +717,93 @@ enum SmartDataDetector {
             return nil
         }
 
+        // Bound work on huge DevTools cURL dumps while keeping full headers/URL intact.
+        let bounded = trimmed.utf8.count > 32_768 ? String(trimmed.prefix(32_768)) : trimmed
         // Collapse line continuations (`\` + newline)
-        let flattened = trimmed
+        let flattened = bounded
             .replacingOccurrences(of: "\\\r\n", with: " ")
             .replacingOccurrences(of: "\\\n", with: " ")
 
-        let urls = extractURLs(from: flattened)
-        guard let targetURL = urls.first else { return nil }
-        let fullRange = NSRange(flattened.startIndex..<flattened.endIndex, in: flattened)
+        let tokens = tokenizeShellCommand(flattened)
+        guard tokens.count >= 2 else { return nil }
 
-        // Detect explicit -X / --request method
         var method: String?
-        if let match = curlMethodRegex?.firstMatch(in: flattened, range: fullRange),
-           let range = Range(match.range(at: 1), in: flattened) {
-            method = String(flattened[range]).uppercased()
+        var targetURL: String?
+        var headerCount = 0
+        var hasBody = false
+
+        var idx = 1
+        while idx < tokens.count {
+            let tok = tokens[idx]
+            if tok == "-X" || tok == "--request" {
+                if idx + 1 < tokens.count {
+                    let candidate = tokens[idx + 1]
+                    if candidate.allSatisfy(\.isLetter) && !candidate.isEmpty {
+                        method = candidate.uppercased()
+                    }
+                    idx += 2
+                    continue
+                }
+            } else if tok.hasPrefix("-X"), tok.count > 2 {
+                let candidate = String(tok.dropFirst(2))
+                if candidate.allSatisfy(\.isLetter) {
+                    method = candidate.uppercased()
+                }
+            } else if tok.hasPrefix("--request=") {
+                let candidate = String(tok.dropFirst("--request=".count))
+                if candidate.allSatisfy(\.isLetter) && !candidate.isEmpty {
+                    method = candidate.uppercased()
+                }
+            } else if tok == "-H" || tok == "--header" {
+                headerCount += 1
+                idx += 2
+                continue
+            } else if tok.hasPrefix("-H"), tok.count > 2 {
+                headerCount += 1
+            } else if tok.hasPrefix("--header=") {
+                headerCount += 1
+            } else if curlBodyFlags.contains(tok) {
+                hasBody = true
+                idx += 2
+                continue
+            } else if tok.hasPrefix("-d") && tok.count > 2
+                        || tok.hasPrefix("-F") && tok.count > 2
+                        || tok.hasPrefix("--data=")
+                        || tok.hasPrefix("--data-raw=")
+                        || tok.hasPrefix("--data-binary=")
+                        || tok.hasPrefix("--data-urlencode=")
+                        || tok.hasPrefix("--json=")
+                        || tok.hasPrefix("--form=") {
+                hasBody = true
+            } else if tok == "--url" {
+                if idx + 1 < tokens.count {
+                    if targetURL == nil && isValidHTTPURL(tokens[idx + 1]) {
+                        targetURL = tokens[idx + 1]
+                    }
+                    idx += 2
+                    continue
+                }
+            } else if tok.hasPrefix("--url=") {
+                let candidate = String(tok.dropFirst("--url=".count))
+                if targetURL == nil && isValidHTTPURL(candidate) {
+                    targetURL = candidate
+                }
+            } else if curlValueSkippingFlags.contains(tok) {
+                idx += 2
+                continue
+            } else if !tok.hasPrefix("-") {
+                if targetURL == nil && isValidHTTPURL(tok) {
+                    targetURL = tok
+                }
+            }
+            idx += 1
         }
 
-        let headerCount = curlHeaderRegex?.numberOfMatches(in: flattened, range: fullRange) ?? 0
-        let hasBody = curlBodyRegex?.firstMatch(in: flattened, range: fullRange) != nil
-
+        guard let resolvedURL = targetURL else { return nil }
         let resolvedMethod = method ?? (hasBody ? "POST" : "GET")
         return ParsedCurlRequest(
             method: resolvedMethod,
-            url: targetURL,
+            url: resolvedURL,
             headerCount: headerCount,
             hasBody: hasBody
         )
@@ -679,10 +868,10 @@ enum SmartDataDetector {
 
         let formatted: String
         let rounded = value.rounded()
-        if abs(value - rounded) < 1e-9 && abs(value) < 1e15 {
-            formatted = String(Int64(rounded))
-        } else if value != 0 && abs(value) < 1e-6 {
+        if value != 0 && (abs(value) < 1e-6 || abs(value) >= 1e15) {
             formatted = String(format: "%g", value)
+        } else if abs(value - rounded) < 1e-9 {
+            formatted = String(Int64(rounded))
         } else {
             let str = String(format: "%.6f", value)
             var end = str.endIndex

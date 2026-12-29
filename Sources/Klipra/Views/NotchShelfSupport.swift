@@ -45,76 +45,72 @@ enum NotchTab: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Style-Aware Surface Token Palette (8 Curated Visual Styles)
+// MARK: - Style-Aware Surface Token Palette (Sculptural Precision Liquid Palettes)
 
 struct NotchStylePalette {
     let style: NotchVisualStyle
 
     var cardFill: Color {
         switch style {
-        case .obsidian: return Color.white.opacity(0.055)
-        case .frostedGlass: return Color.white.opacity(0.115)
-        case .aurora: return Color(red: 0.14, green: 0.11, blue: 0.24).opacity(0.56)
-        case .minimal: return Color.white.opacity(0.05)
-        case .titanium: return Color(red: 0.24, green: 0.26, blue: 0.30).opacity(0.46)
-        case .cyberNeon: return Color(red: 0.08, green: 0.12, blue: 0.22).opacity(0.72)
-        case .sunsetGlow: return Color(red: 0.24, green: 0.12, blue: 0.16).opacity(0.56)
-        case .emeraldGlass: return Color(red: 0.06, green: 0.22, blue: 0.18).opacity(0.48)
+        case .obsidian: return Color.white.opacity(0.052)
+        case .frostedGlass: return Color.white.opacity(0.095)
+        case .aurora: return Color(red: 0.11, green: 0.12, blue: 0.20).opacity(0.58)
+        case .minimal: return Color.white.opacity(0.045)
+        case .titanium: return Color(red: 0.20, green: 0.21, blue: 0.24).opacity(0.44)
+        case .cyberNeon: return Color(red: 0.06, green: 0.11, blue: 0.17).opacity(0.68)
+        case .sunsetGlow: return Color(red: 0.18, green: 0.10, blue: 0.12).opacity(0.56)
+        case .emeraldGlass: return Color(red: 0.05, green: 0.16, blue: 0.14).opacity(0.52)
         }
     }
 
     var tabContainerFill: Color {
         switch style {
-        case .frostedGlass: return Color.white.opacity(0.12)
-        case .titanium: return Color.white.opacity(0.10)
-        case .cyberNeon: return (Color(hex: "#22D3EE") ?? .cyan).opacity(0.08)
-        case .sunsetGlow: return (Color(hex: "#FB923C") ?? .orange).opacity(0.10)
-        case .emeraldGlass: return (Color(hex: "#34D399") ?? .green).opacity(0.10)
-        default: return Color.white.opacity(0.07)
+        case .frostedGlass: return Color.white.opacity(0.09)
+        case .titanium: return Color.white.opacity(0.085)
+        default: return Color.white.opacity(0.06)
         }
     }
 
     var activeTabFill: Color {
         switch style {
-        case .aurora: return (Color(hex: "#818CF8") ?? .indigo).opacity(0.32)
-        case .cyberNeon: return (Color(hex: "#06B6D4") ?? .cyan).opacity(0.28)
-        case .sunsetGlow: return (Color(hex: "#F97316") ?? .orange).opacity(0.34)
-        case .emeraldGlass: return (Color(hex: "#10B981") ?? .green).opacity(0.32)
-        case .titanium: return Color.white.opacity(0.22)
-        case .frostedGlass: return Color.white.opacity(0.24)
-        default: return Color.white.opacity(0.18)
+        case .aurora: return Color(red: 0.45, green: 0.50, blue: 0.88).opacity(0.28)
+        case .cyberNeon: return Color(red: 0.18, green: 0.68, blue: 0.78).opacity(0.24)
+        case .sunsetGlow: return Color(red: 0.88, green: 0.46, blue: 0.26).opacity(0.28)
+        case .emeraldGlass: return Color(red: 0.16, green: 0.68, blue: 0.52).opacity(0.26)
+        case .titanium: return Color.white.opacity(0.18)
+        case .frostedGlass: return Color.white.opacity(0.20)
+        default: return Color.white.opacity(0.15)
         }
     }
 
     var dividerTint: Color {
         switch style {
-        case .aurora: return (Color(hex: "#C084FC") ?? .purple).opacity(0.24)
-        case .cyberNeon: return (Color(hex: "#22D3EE") ?? .cyan).opacity(0.26)
-        case .sunsetGlow: return (Color(hex: "#FDBA74") ?? .orange).opacity(0.26)
-        case .emeraldGlass: return (Color(hex: "#34D399") ?? .green).opacity(0.24)
-        case .titanium: return Color.white.opacity(0.18)
-        case .frostedGlass: return Color.white.opacity(0.16)
-        default: return Color.white.opacity(0.10)
+        case .aurora: return Color(red: 0.58, green: 0.62, blue: 0.92).opacity(0.16)
+        case .cyberNeon: return Color(red: 0.22, green: 0.76, blue: 0.86).opacity(0.16)
+        case .sunsetGlow: return Color(red: 0.94, green: 0.58, blue: 0.40).opacity(0.16)
+        case .emeraldGlass: return Color(red: 0.24, green: 0.78, blue: 0.60).opacity(0.16)
+        case .titanium: return Color.white.opacity(0.13)
+        case .frostedGlass: return Color.white.opacity(0.13)
+        default: return Color.white.opacity(0.085)
         }
     }
 
     var specularTopOpacity: Double {
         switch style {
-        case .titanium: return 0.38
-        case .frostedGlass, .emeraldGlass: return 0.34
-        case .cyberNeon, .sunsetGlow: return 0.25
-        case .aurora: return 0.22
-        case .minimal: return 0.10
-        case .obsidian: return 0.16
+        case .titanium: return 0.30
+        case .frostedGlass, .emeraldGlass: return 0.26
+        case .cyberNeon, .sunsetGlow: return 0.20
+        case .aurora: return 0.18
+        case .minimal: return 0.08
+        case .obsidian: return 0.14
         }
     }
 
     var rimLineWidth: CGFloat {
         switch style {
-        case .aurora, .cyberNeon, .sunsetGlow: return 1.55
-        case .titanium, .emeraldGlass: return 1.35
-        case .frostedGlass: return 1.25
-        case .obsidian, .minimal: return 1.1
+        case .aurora, .cyberNeon, .sunsetGlow: return 1.15
+        case .titanium, .emeraldGlass, .frostedGlass: return 1.05
+        case .obsidian, .minimal: return 1.0
         }
     }
 
@@ -126,20 +122,21 @@ struct NotchStylePalette {
     }
 }
 
-/// Isolates the periodic border rotation clock so ticks only redraw the stroked outline.
+/// Static iridescent specular edge highlight (0% idle CPU/GPU — replaces 20fps periodic polling).
 struct NotchAnimatedRimView<S: Shape>: View {
     let shape: S
     let colors: [Color]
     let lineWidth: CGFloat
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { context in
-            let angle = Angle.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7.0) / 7.0 * 360.0)
-            shape.stroke(
-                AngularGradient(colors: colors, center: .center, angle: angle),
-                lineWidth: lineWidth
-            )
-        }
+        shape.stroke(
+            LinearGradient(
+                colors: colors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            lineWidth: lineWidth
+        )
     }
 }
 
@@ -289,8 +286,8 @@ final class NotchShelfModel: ObservableObject {
     func items(from store: ClipboardStore) -> [ClipItem] {
         let parsed = ParsedSearchQuery.parse(searchQuery)
         let hasQuery = !parsed.isEmpty
-        let matchContext = parsed.dateWindow != nil ? ParsedSearchQuery.MatchContext() : nil
-        let cacheable = parsed.dateWindow != .last7Days
+        let matchContext = parsed.hasDateFilter ? ParsedSearchQuery.MatchContext() : nil
+        let cacheable = parsed.dateWindow != .last7Days && !parsed.excludedDateWindows.contains(.last7Days)
         let key = ItemsCacheKey(
             storeID: ObjectIdentifier(store),
             clipsVersion: store.clipsVersion,

@@ -48,16 +48,32 @@ struct DataURIPayload: Equatable {
         ByteCountFormatter.string(fromByteCount: Int64(originalByteCount), countStyle: .file)
     }
 
-    private func normalizedAlt(for title: String) -> String {
-        let safeAlt = title
-            .replacingOccurrences(of: "\"", with: "")
+    private func normalizedAlt(for title: String, format: DataURIFormat) -> String {
+        var safeAlt = title
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        if safeAlt.isEmpty { return "image" }
+        switch format {
+        case .htmlImg:
+            safeAlt = safeAlt
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+        case .markdown:
+            safeAlt = safeAlt
+                .replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
+        default:
+            safeAlt = safeAlt.replacingOccurrences(of: "\"", with: "")
+        }
         return safeAlt.isEmpty ? "image" : safeAlt
     }
 
     func formatted(as format: DataURIFormat, title: String) -> String {
-        let alt = normalizedAlt(for: title)
+        let alt = normalizedAlt(for: title, format: format)
 
         switch format {
         case .dataURI:
@@ -76,7 +92,7 @@ struct DataURIPayload: Equatable {
     /// Computes exact formatted character count in O(1) without allocating multi-MB strings.
     func formattedCharacterCount(for format: DataURIFormat, title: String) -> Int {
         let dataURILength = 5 + mimeType.count + 8 + rawBase64.count // "data:" + mime + ";base64," + base64
-        let alt = normalizedAlt(for: title)
+        let alt = normalizedAlt(for: title, format: format)
         switch format {
         case .dataURI:
             return dataURILength
@@ -98,7 +114,7 @@ struct DataURIPayload: Equatable {
             return formatted(as: format, title: title)
         }
 
-        let alt = normalizedAlt(for: title)
+        let alt = normalizedAlt(for: title, format: format)
         let prefix: String
         let suffix: String
         switch format {
@@ -185,6 +201,7 @@ enum MediaUtilities {
         pixelSize: Int = 640,
         correctionLevel: String = "M"
     ) -> Data? {
+        guard pixelSize > 96 else { return nil }
         guard let qr = generateQRCode(
             from: string,
             dimension: CGFloat(pixelSize - 96),
@@ -331,38 +348,39 @@ enum MediaUtilities {
         let height = cgSource.height
         guard width > 0, height > 0 else { return nil }
 
-        let graySpace = CGColorSpaceCreateDeviceGray()
-        guard let grayCtx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: graySpace,
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ) else { return nil }
-
-        grayCtx.interpolationQuality = .high
-        grayCtx.draw(cgSource, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let grayCG = grayCtx.makeImage() else { return nil }
-
-        // Render back into standard RGB bitmap so NSPasteboard PNG/TIFF consumers always render cleanly
+        // Desaturate in premultiplied RGBA so transparent pixels (icons, rounded screenshots, window shadows)
+        // keep their alpha channel intact instead of compositing onto opaque black.
         let rgbSpace = CGColorSpaceCreateDeviceRGB()
-        guard let rgbCtx = CGContext(
-            data: nil,
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = CGContext(
+            data: &pixels,
             width: width,
             height: height,
             bitsPerComponent: 8,
-            bytesPerRow: 0,
+            bytesPerRow: width * 4,
             space: rgbSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return NSImage(cgImage: grayCG, size: NSSize(width: width, height: height))
+        ) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cgSource, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var i = 0
+        while i < pixels.count {
+            let alpha = Int(pixels[i + 3])
+            if alpha == 0 {
+                pixels[i] = 0
+                pixels[i + 1] = 0
+                pixels[i + 2] = 0
+            } else {
+                // Luminance is linear, so weighted sum on premultiplied channels remains premultiplied.
+                let luma = UInt8(min(alpha, (77 * Int(pixels[i]) + 150 * Int(pixels[i + 1]) + 29 * Int(pixels[i + 2]) + 128) >> 8))
+                pixels[i] = luma
+                pixels[i + 1] = luma
+                pixels[i + 2] = luma
+            }
+            i += 4
         }
-        rgbCtx.draw(grayCG, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let finalCG = rgbCtx.makeImage() else {
-            return NSImage(cgImage: grayCG, size: NSSize(width: width, height: height))
-        }
+        guard let finalCG = ctx.makeImage() else { return nil }
         return NSImage(cgImage: finalCG, size: NSSize(width: width, height: height))
     }
 
@@ -414,13 +432,19 @@ enum MediaUtilities {
     )
 
     static func extractSVGDimensions(from svgMarkup: String) -> String? {
-        let range = NSRange(svgMarkup.startIndex..<svgMarkup.endIndex, in: svgMarkup)
+        // Inspect ONLY the root `<svg ...>` opening tag so child `<rect>` / `<symbol>` attributes never override it.
+        guard let openStart = svgMarkup.range(of: "<svg", options: [.caseInsensitive]),
+              let openEnd = svgMarkup[openStart.lowerBound...].firstIndex(of: ">") else {
+            return nil
+        }
+        let header = String(svgMarkup[openStart.lowerBound...openEnd])
+        let range = NSRange(header.startIndex..<header.endIndex, in: header)
         if let vbRegex = Self.svgViewBoxRegex,
-           let match = vbRegex.firstMatch(in: svgMarkup, range: range),
-           let wRange = Range(match.range(at: 1), in: svgMarkup),
-           let hRange = Range(match.range(at: 2), in: svgMarkup),
-           let w = Double(svgMarkup[wRange]),
-           let h = Double(svgMarkup[hRange]),
+           let match = vbRegex.firstMatch(in: header, range: range),
+           let wRange = Range(match.range(at: 1), in: header),
+           let hRange = Range(match.range(at: 2), in: header),
+           let w = Double(header[wRange]),
+           let h = Double(header[hRange]),
            w > 0, h > 0 {
             let wStr = w.rounded() == w ? "\(Int(w))" : String(format: "%.1f", w)
             let hStr = h.rounded() == h ? "\(Int(h))" : String(format: "%.1f", h)
@@ -429,11 +453,14 @@ enum MediaUtilities {
 
         if let wRegex = Self.svgWidthRegex,
            let hRegex = Self.svgHeightRegex,
-           let wm = wRegex.firstMatch(in: svgMarkup, range: range),
-           let hm = hRegex.firstMatch(in: svgMarkup, range: range),
-           let wr = Range(wm.range(at: 1), in: svgMarkup),
-           let hr = Range(hm.range(at: 1), in: svgMarkup) {
-            return "\(svgMarkup[wr]) × \(svgMarkup[hr])"
+           let wm = wRegex.firstMatch(in: header, range: range),
+           let hm = hRegex.firstMatch(in: header, range: range),
+           let wr = Range(wm.range(at: 1), in: header),
+           let hr = Range(hm.range(at: 1), in: header),
+           let w = Double(header[wr]),
+           let h = Double(header[hr]),
+           w > 0, h > 0 {
+            return "\(header[wr]) × \(header[hr])"
         }
         return nil
     }

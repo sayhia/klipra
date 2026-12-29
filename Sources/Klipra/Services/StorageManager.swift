@@ -27,6 +27,43 @@ final class StorageManager {
     private let missingLock = NSLock()
     private var missingImageFilenames: Set<String> = []
     private var missingThumbnailFilenames: Set<String> = []
+    /// Tracks filenames currently being written by `saveImage` so `removeOrphanedMedia` never deletes in-flight media.
+    private var inFlightImageFilenames: Set<String> = []
+    private var inFlightThumbnailFilenames: Set<String> = []
+    /// Deduplicates concurrent `loadImageAsync` decodes for the same filename.
+    private let decodeWaitersLock = NSLock()
+    private var inFlightDecodeWaiters: [String: [CheckedContinuation<NSImage?, Never>]] = [:]
+    private static let decodeConcurrencyLimit = DispatchSemaphore(value: 2)
+
+    /// Validates that a stored media or thumbnail filename is a single safe path component inside `Media/` or `Thumbnails/`.
+    static func sanitizedMediaFilename(_ filename: String?) -> String? {
+        guard let filename, !filename.isEmpty,
+              filename != ".", filename != "..",
+              !filename.contains("/"),
+              !filename.contains("\\"),
+              !filename.contains(":"),
+              !filename.contains("\0"),
+              (filename as NSString).lastPathComponent == filename else {
+            return nil
+        }
+        return filename
+    }
+
+    private func markInFlight(_ filename: String, thumbnail: Bool, active: Bool) {
+        missingLock.lock()
+        defer { missingLock.unlock() }
+        if thumbnail {
+            if active { inFlightThumbnailFilenames.insert(filename) } else { inFlightThumbnailFilenames.remove(filename) }
+        } else {
+            if active { inFlightImageFilenames.insert(filename) } else { inFlightImageFilenames.remove(filename) }
+        }
+    }
+
+    private func snapshotInFlightFilenames() -> (images: Set<String>, thumbnails: Set<String>) {
+        missingLock.lock()
+        defer { missingLock.unlock() }
+        return (inFlightImageFilenames, inFlightThumbnailFilenames)
+    }
 
     private func isMarkedMissing(_ name: String, thumbnail: Bool) -> Bool {
         missingLock.lock()
@@ -103,9 +140,19 @@ final class StorageManager {
 
     private func ensureDirectories() {
         let fm = FileManager.default
-        try? fm.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: mediaDirectory, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: thumbnailsDirectory, withIntermediateDirectories: true)
+        let attrs: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        for dir in [baseDirectory, mediaDirectory, thumbnailsDirectory] {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: attrs)
+            Self.restrictDirectoryPermissions(dir)
+        }
+    }
+
+    private static func restrictDirectoryPermissions(_ url: URL) {
+        _ = chmod(url.path, 0o700)
+    }
+
+    private static func restrictFilePermissions(_ url: URL) {
+        _ = chmod(url.path, 0o600)
     }
 
     // MARK: - Clips Persistence
@@ -195,12 +242,14 @@ final class StorageManager {
             _ = unlink(backupTmpURL.path)
             let linked = link(primaryURL.path, backupTmpURL.path) == 0
             if linked || (try? fm.copyItem(at: primaryURL, to: backupTmpURL)) != nil {
+                Self.restrictFilePermissions(backupTmpURL)
                 if rename(backupTmpURL.path, backupURL.path) != 0 {
                     _ = unlink(backupTmpURL.path)
                 }
             }
         }
         try? data.write(to: primaryURL, options: [.atomic])
+        Self.restrictFilePermissions(primaryURL)
     }
 
     func waitForPendingWrites() {
@@ -223,9 +272,24 @@ final class StorageManager {
     }
 
     func saveCollections(_ collections: [ClipCollection]) {
+        ioQueue.sync {
+            self.writeCollectionsOnIOQueue(collections)
+        }
+    }
+
+    /// Encodes and writes collections on `ioQueue`, keeping disk I/O off the main thread.
+    func saveCollectionsAsync(_ collections: [ClipCollection]) {
+        let snapshot = collections
+        ioQueue.async { [weak self] in
+            self?.writeCollectionsOnIOQueue(snapshot)
+        }
+    }
+
+    private func writeCollectionsOnIOQueue(_ collections: [ClipCollection]) {
         ensureDirectories()
-        guard let data = try? encoder.encode(collections) else { return }
+        guard let data = try? ioSettingsEncoder.encode(collections) else { return }
         try? data.write(to: collectionsFileURL, options: [.atomic])
+        Self.restrictFilePermissions(collectionsFileURL)
     }
 
     // MARK: - Settings Persistence
@@ -264,6 +328,7 @@ final class StorageManager {
         ensureDirectories()
         guard let data = try? ioSettingsEncoder.encode(settings) else { return }
         try? data.write(to: settingsFileURL, options: [.atomic])
+        Self.restrictFilePermissions(settingsFileURL)
     }
 
     // MARK: - Media Storage
@@ -289,6 +354,13 @@ final class StorageManager {
 
         let imageFilename = "\(id.uuidString).png"
         let thumbFilename = "\(id.uuidString)_thumb.jpg"
+
+        markInFlight(imageFilename, thumbnail: false, active: true)
+        markInFlight(thumbFilename, thumbnail: true, active: true)
+        defer {
+            markInFlight(imageFilename, thumbnail: false, active: false)
+            markInFlight(thumbFilename, thumbnail: true, active: false)
+        }
 
         let imageURL = mediaDirectory.appendingPathComponent(imageFilename)
         let thumbURL = thumbnailsDirectory.appendingPathComponent(thumbFilename)
@@ -326,18 +398,29 @@ final class StorageManager {
         )
     }
 
+    func safeImageURL(for filename: String?) -> URL? {
+        guard let safe = Self.sanitizedMediaFilename(filename) else { return nil }
+        return mediaDirectory.appendingPathComponent(safe)
+    }
+
+    func safeThumbnailURL(for filename: String?) -> URL? {
+        guard let safe = Self.sanitizedMediaFilename(filename) else { return nil }
+        return thumbnailsDirectory.appendingPathComponent(safe)
+    }
+
     func imageURL(for filename: String) -> URL {
-        mediaDirectory.appendingPathComponent(filename)
+        mediaDirectory.appendingPathComponent(Self.sanitizedMediaFilename(filename) ?? "__invalid_media__")
     }
 
     func thumbnailURL(for filename: String) -> URL {
-        thumbnailsDirectory.appendingPathComponent(filename)
+        thumbnailsDirectory.appendingPathComponent(Self.sanitizedMediaFilename(filename) ?? "__invalid_thumb__")
     }
 
     /// Clones stored image and optional thumbnail files directly on disk without decoding or re-encoding.
     func copyMedia(imageFilename: String, thumbnailFilename: String?, to newID: UUID) -> (imageFilename: String, thumbnailFilename: String?)? {
+        guard let safeImageFilename = Self.sanitizedMediaFilename(imageFilename) else { return nil }
         let fm = FileManager.default
-        let srcImageURL = mediaDirectory.appendingPathComponent(imageFilename)
+        let srcImageURL = mediaDirectory.appendingPathComponent(safeImageFilename)
         guard fm.fileExists(atPath: srcImageURL.path) else { return nil }
         let ext = srcImageURL.pathExtension.isEmpty ? "png" : srcImageURL.pathExtension
         let newImageFilename = "\(newID.uuidString).\(ext)"
@@ -348,13 +431,13 @@ final class StorageManager {
             return nil
         }
         clearMissing(newImageFilename, thumbnail: false)
-        if let cached = fullImageCache.object(forKey: imageFilename as NSString) {
+        if let cached = fullImageCache.object(forKey: safeImageFilename as NSString) {
             fullImageCache.setObject(cached, forKey: newImageFilename as NSString, cost: estimatedByteCost(for: cached))
         }
 
         var newThumbFilename: String?
-        if let thumbnailFilename {
-            let srcThumbURL = thumbnailsDirectory.appendingPathComponent(thumbnailFilename)
+        if let safeThumbFilename = Self.sanitizedMediaFilename(thumbnailFilename) {
+            let srcThumbURL = thumbnailsDirectory.appendingPathComponent(safeThumbFilename)
             if fm.fileExists(atPath: srcThumbURL.path) {
                 let thumbExt = srcThumbURL.pathExtension.isEmpty ? "jpg" : srcThumbURL.pathExtension
                 let candidate = "\(newID.uuidString)_thumb.\(thumbExt)"
@@ -362,7 +445,7 @@ final class StorageManager {
                 if (try? fm.copyItem(at: srcThumbURL, to: dstThumbURL)) != nil {
                     newThumbFilename = candidate
                     clearMissing(candidate, thumbnail: true)
-                    if let cachedThumb = thumbnailCache.object(forKey: thumbnailFilename as NSString) {
+                    if let cachedThumb = thumbnailCache.object(forKey: safeThumbFilename as NSString) {
                         thumbnailCache.setObject(cachedThumb, forKey: candidate as NSString, cost: estimatedByteCost(for: cachedThumb))
                     }
                 }
@@ -372,7 +455,7 @@ final class StorageManager {
     }
 
     func loadImage(filename: String?) -> NSImage? {
-        guard let filename else { return nil }
+        guard let filename = Self.sanitizedMediaFilename(filename) else { return nil }
         let key = filename as NSString
         if let cached = fullImageCache.object(forKey: key) {
             return cached
@@ -384,29 +467,55 @@ final class StorageManager {
 
     /// Returns the full-size image only if it is already decoded in memory; never touches disk.
     func cachedImage(filename: String?) -> NSImage? {
-        guard let filename else { return nil }
+        guard let filename = Self.sanitizedMediaFilename(filename) else { return nil }
         return fullImageCache.object(forKey: filename as NSString)
     }
 
+    private struct StorageBox: @unchecked Sendable {
+        let manager: StorageManager
+    }
+
     /// Reads and decodes the full-size image on a background queue, so large screenshots
-    /// never block the main thread. Shares `fullImageCache` with `loadImage(filename:)`.
+    /// never block the main thread. Shares `fullImageCache` with `loadImage(filename:)`,
+    /// bounds concurrent decodes, and deduplicates in-flight requests for the same file.
     func loadImageAsync(filename: String?) async -> NSImage? {
-        guard let filename else { return nil }
+        guard let filename = Self.sanitizedMediaFilename(filename) else { return nil }
         if let cached = fullImageCache.object(forKey: filename as NSString) {
             return cached
         }
         guard !isMarkedMissing(filename, thumbnail: false) else { return nil }
         let url = mediaDirectory.appendingPathComponent(filename)
-        let decoded = await withCheckedContinuation { continuation in
+        let box = StorageBox(manager: self)
+        return await withCheckedContinuation { continuation in
+            decodeWaitersLock.lock()
+            if inFlightDecodeWaiters[filename] != nil {
+                inFlightDecodeWaiters[filename]?.append(continuation)
+                decodeWaitersLock.unlock()
+                return
+            }
+            inFlightDecodeWaiters[filename] = [continuation]
+            decodeWaitersLock.unlock()
+
             Self.decodeQueue.async {
-                continuation.resume(returning: Self.decodeFullImage(at: url))
+                Self.decodeConcurrencyLimit.wait()
+                let decoded = Self.decodeFullImage(at: url)
+                Self.decodeConcurrencyLimit.signal()
+
+                let manager = box.manager
+                let result: NSImage?
+                if let cached = manager.fullImageCache.object(forKey: filename as NSString) {
+                    result = cached
+                } else {
+                    result = manager.cacheDecodedFullImage(decoded, filename: filename)
+                }
+                manager.decodeWaitersLock.lock()
+                let waiters = manager.inFlightDecodeWaiters.removeValue(forKey: filename) ?? []
+                manager.decodeWaitersLock.unlock()
+                for waiter in waiters {
+                    waiter.resume(returning: result)
+                }
             }
         }
-        // Another caller may have decoded the same file meanwhile; keep a single cached instance.
-        if let cached = fullImageCache.object(forKey: filename as NSString) {
-            return cached
-        }
-        return cacheDecodedFullImage(decoded, filename: filename)
     }
 
     private static let decodeQueue = DispatchQueue(
@@ -474,6 +583,7 @@ final class StorageManager {
 
     /// Loads both an `NSImage` (reusing `fullImageCache`) and its raw disk bytes in a single file read on cache miss.
     func loadImageWithRawData(filename: String) -> (image: NSImage?, data: Data?) {
+        guard let filename = Self.sanitizedMediaFilename(filename) else { return (nil, nil) }
         let key = filename as NSString
         let cached = fullImageCache.object(forKey: key)
         if cached == nil && isMarkedMissing(filename, thumbnail: false) {
@@ -495,10 +605,48 @@ final class StorageManager {
         return (decoded, rawData)
     }
 
+    /// Returns a thumbnail only if it is already resident in memory; never performs disk I/O.
+    func cachedThumbnail(item: ClipItem) -> NSImage? {
+        guard let thumb = Self.sanitizedMediaFilename(item.thumbnailFilename) else { return nil }
+        return thumbnailCache.object(forKey: thumb as NSString)
+    }
+
+    /// Decodes a thumbnail off the main thread into a native bitmap so rapid scrolling never stalls UI.
+    func loadThumbnailAsync(item: ClipItem) async -> NSImage? {
+        guard let thumb = Self.sanitizedMediaFilename(item.thumbnailFilename) else { return nil }
+        let key = thumb as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached
+        }
+        guard !isMarkedMissing(thumb, thumbnail: true) else { return nil }
+        let url = thumbnailsDirectory.appendingPathComponent(thumb)
+        let box = StorageBox(manager: self)
+        return await withCheckedContinuation { continuation in
+            Self.decodeQueue.async {
+                let decoded = Self.decodeFullImage(at: url)
+                let manager = box.manager
+                let cacheKey = thumb as NSString
+                let result: NSImage?
+                if let cached = manager.thumbnailCache.object(forKey: cacheKey) {
+                    result = cached
+                } else if let decoded {
+                    let img = NSImage(cgImage: decoded.cgImage, size: decoded.size)
+                    let cost = decoded.cgImage.bytesPerRow * decoded.cgImage.height
+                    manager.thumbnailCache.setObject(img, forKey: cacheKey, cost: cost)
+                    result = img
+                } else {
+                    manager.markMissing(thumb, thumbnail: true)
+                    result = nil
+                }
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
     /// - Parameter allowFullImageFallback: when the thumbnail file is missing, fall back to a synchronous
     ///   full-size load. Pass `false` from views that load the full image asynchronously themselves.
     func loadThumbnail(item: ClipItem, allowFullImageFallback: Bool = true) -> NSImage? {
-        if let thumb = item.thumbnailFilename {
+        if let thumb = Self.sanitizedMediaFilename(item.thumbnailFilename) {
             let key = thumb as NSString
             if let cached = thumbnailCache.object(forKey: key) {
                 return cached
@@ -538,11 +686,11 @@ final class StorageManager {
 
     func deleteMedia(for item: ClipItem) {
         let fm = FileManager.default
-        if let img = item.imageFilename {
+        if let img = Self.sanitizedMediaFilename(item.imageFilename) {
             fullImageCache.removeObject(forKey: img as NSString)
             try? fm.removeItem(at: mediaDirectory.appendingPathComponent(img))
         }
-        if let thumb = item.thumbnailFilename {
+        if let thumb = Self.sanitizedMediaFilename(item.thumbnailFilename) {
             thumbnailCache.removeObject(forKey: thumb as NSString)
             try? fm.removeItem(at: thumbnailsDirectory.appendingPathComponent(thumb))
         }
@@ -550,30 +698,41 @@ final class StorageManager {
 
     /// Removes any image or thumbnail files on disk that are no longer referenced by active clips.
     @discardableResult
-    func pruneOrphanedMedia(keeping clips: [ClipItem]) -> Int {
+    func pruneOrphanedMedia(
+        keeping clips: [ClipItem],
+        extraImageFilenames: Set<String> = [],
+        extraThumbnailFilenames: Set<String> = []
+    ) -> Int {
         guard !lastClipsLoadWasIncomplete else { return 0 }
-        let validImages = Set(clips.compactMap(\.imageFilename))
-        let validThumbs = Set(clips.compactMap(\.thumbnailFilename))
+        let validImages = Set(clips.compactMap { Self.sanitizedMediaFilename($0.imageFilename) }).union(extraImageFilenames)
+        let validThumbs = Set(clips.compactMap { Self.sanitizedMediaFilename($0.thumbnailFilename) }).union(extraThumbnailFilenames)
         let snapshotTime = Date()
         return ioQueue.sync {
             removeOrphanedMedia(validImages: validImages, validThumbs: validThumbs, olderThan: snapshotTime)
         }
     }
 
-    func pruneOrphanedMediaAsync(keeping clips: [ClipItem]) {
+    func pruneOrphanedMediaAsync(
+        keeping clips: [ClipItem],
+        extraImageFilenames: Set<String> = [],
+        extraThumbnailFilenames: Set<String> = []
+    ) {
         guard !lastClipsLoadWasIncomplete else { return }
-        let validImages = Set(clips.compactMap(\.imageFilename))
-        let validThumbs = Set(clips.compactMap(\.thumbnailFilename))
+        let validImages = Set(clips.compactMap { Self.sanitizedMediaFilename($0.imageFilename) }).union(extraImageFilenames)
+        let validThumbs = Set(clips.compactMap { Self.sanitizedMediaFilename($0.thumbnailFilename) }).union(extraThumbnailFilenames)
         let snapshotTime = Date()
         ioQueue.async { [weak self] in
             _ = self?.removeOrphanedMedia(validImages: validImages, validThumbs: validThumbs, olderThan: snapshotTime)
         }
     }
 
-    /// Files modified at or after `cutoff` are kept: they may belong to a clip captured after the keep-list
-    /// snapshot was taken (images are written synchronously on the main thread while this runs on ioQueue).
+    /// Files modified at or after `cutoff`, or currently in flight in `saveImage`, are kept so background
+    /// image captures that haven't landed in `clips` yet are never deleted.
     private func removeOrphanedMedia(validImages: Set<String>, validThumbs: Set<String>, olderThan cutoff: Date) -> Int {
         let fm = FileManager.default
+        let inFlight = snapshotInFlightFilenames()
+        let keepImages = validImages.union(inFlight.images)
+        let keepThumbs = validThumbs.union(inFlight.thumbnails)
         var removedCount = 0
 
         func sweep(_ directory: URL, keeping valid: Set<String>) {
@@ -587,8 +746,8 @@ final class StorageManager {
                 }
             }
         }
-        sweep(mediaDirectory, keeping: validImages)
-        sweep(thumbnailsDirectory, keeping: validThumbs)
+        sweep(mediaDirectory, keeping: keepImages)
+        sweep(thumbnailsDirectory, keeping: keepThumbs)
         return removedCount
     }
 
@@ -666,6 +825,10 @@ final class StorageManager {
             [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary
         }
         CGImageDestinationAddImage(destination, cgImage, options)
-        return CGImageDestinationFinalize(destination)
+        let ok = CGImageDestinationFinalize(destination)
+        if ok {
+            Self.restrictFilePermissions(url)
+        }
+        return ok
     }
 }

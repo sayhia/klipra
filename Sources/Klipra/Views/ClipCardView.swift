@@ -4,13 +4,18 @@ import UniformTypeIdentifiers
 
 struct ClipCardView: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let item: ClipItem
     let isSelected: Bool
     let quickSlotNumber: Int?
     let onSelect: () -> Void
     let onPaste: () -> Void
     let onPreview: () -> Void
+
+    private var isDark: Bool { colorScheme == .dark }
 
     @State private var isHovered: Bool = false
     @State private var showQRPopover: Bool = false
@@ -86,53 +91,53 @@ struct ClipCardView: View {
                 height: store.settings.cardDensity.cardHeight
             )
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.94))
+                RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous)
+                    .fill(KlipraTheme.cardSurface(isDark: isDark, isSelected: isSelected, isHovered: isHovered, reduceTransparency: reduceTransparency))
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isMultiSelected ? Color.accentColor.opacity(0.05) : Color.clear)
+                RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous)
+                    .fill(isMultiSelected ? Color.accentColor.opacity(0.06) : Color.clear)
                     .allowsHitTesting(false)
             )
             .overlay(
-                KlipraGlassRimOverlay(cornerRadius: 12, lineWidth: 0.8)
-                    .opacity(isSelected || isHovered ? 0.95 : 0.55)
+                KlipraGlassRimOverlay(cornerRadius: KlipraTheme.Radius.card, lineWidth: 0.75)
+                    .opacity(isSelected || isHovered || colorSchemeContrast == .increased ? 0.90 : 0.45)
             )
             .overlay {
                 let isQueued = store.queuePosition(for: item.id) != nil
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                let highContrast = colorSchemeContrast == .increased
+                RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous)
                     .strokeBorder(
                         (isSelected || isMultiSelected)
-                            ? Color.accentColor
+                            ? Color.accentColor.opacity(highContrast ? 1.0 : 0.88)
                             : (isQueued
                                 ? (store.isQueuePaused ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen)).opacity(0.75)
-                                : (isHovered ? Color.primary.opacity(0.22) : Color.primary.opacity(0.10))),
-                        lineWidth: (isSelected || isMultiSelected) ? 2.0 : (isQueued ? 1.5 : 0.8)
+                                : (isHovered ? Color.primary.opacity(highContrast ? 0.34 : (isDark ? 0.18 : 0.14)) : Color.primary.opacity(highContrast ? 0.24 : (isDark ? 0.08 : 0.07)))),
+                        lineWidth: (isSelected || isMultiSelected) ? 1.65 : (isQueued ? 1.35 : (highContrast ? 1.0 : 0.75))
                     )
             }
             .shadow(
-                color: Color.black.opacity(isSelected ? 0.18 : (isHovered ? 0.14 : 0.08)),
-                radius: isSelected ? 9 : (isHovered ? 6 : 3),
-                y: isSelected ? 3.5 : (isHovered ? 2.5 : 1.5)
+                color: Color.black.opacity(isDark ? (isSelected ? 0.32 : (isHovered ? 0.22 : 0.14)) : (isSelected ? 0.12 : (isHovered ? 0.08 : 0.045))),
+                radius: isSelected ? 10 : (isHovered ? 6 : 3),
+                y: isSelected ? 4 : (isHovered ? 2.5 : 1.5)
             )
         }
-        .offset(y: (!reduceMotion && !showPasteFlash && (isHovered || isSelected)) ? (isSelected ? -2 : -1.5) : 0)
-        .scaleEffect((showPasteFlash && !reduceMotion) ? 0.98 : 1.0)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isHovered)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
-        .animation(reduceMotion ? nil : KlipraMotion.micro, value: isMultiSelected)
+        .offset(y: (!reduceMotion && !showPasteFlash && (isHovered || isSelected)) ? (isSelected ? -2.5 : -1.5) : 0)
+        .scaleEffect((showPasteFlash && !reduceMotion) ? 0.985 : 1.0)
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
+        .animation(KlipraMotion.selectionSnap(reduceMotion: reduceMotion), value: isSelected)
+        .animation(reduceMotion ? nil : KlipraMotion.selectionSnap, value: isMultiSelected)
         .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: showPasteFlash)
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.card, style: .continuous))
         .onAppear { MouseDownModifierRecorder.installIfNeeded() }
         .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
+            if hovering {
+                guard KlipraInputArbitrator.shared.shouldAcceptPointerHover() else { return }
+                if !isHovered { isHovered = true }
+            } else if isHovered {
+                isHovered = false
             }
-        }
-        .onDisappear {
-            isHovered = false
-            showPasteFlash = false
         }
         .onTapGesture(count: 2) {
             pasteFlashToken += 1
@@ -345,7 +350,7 @@ struct ClipCardView: View {
         ZStack(alignment: .bottomLeading) {
             CheckerboardBackground(squareSize: 9)
 
-            if let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
+            ClipThumbnailImage(item: item, storage: store.storage) { thumb in
                 Image(nsImage: thumb)
                     .resizable()
                     .scaledToFill()
@@ -354,14 +359,16 @@ struct ClipCardView: View {
                         height: store.settings.cardDensity.cardHeight - 70
                     )
                     .clipped()
-            } else {
+            } placeholder: {
                 VStack(spacing: 6) {
                     Image(systemName: item.type.systemImage)
                         .font(.system(size: 26))
                         .foregroundStyle(.secondary)
-                    Text(store.t(.imageUnavailable))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if item.thumbnailFilename == nil {
+                        Text(store.t(.imageUnavailable))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -455,8 +462,7 @@ struct ClipCardView: View {
                 maskedSecretBody
             } else {
                 let raw = item.textContent ?? ""
-                let lang = SyntaxHighlighter.detectLanguage(raw)
-                let lineCount = SmartDataDetector.lineCount(of: raw)
+                let meta = ClipCodeCardCache.metadata(for: item)
                 ZStack(alignment: .topTrailing) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(SyntaxHighlighter.highlight(raw, maxLines: 8))
@@ -468,10 +474,10 @@ struct ClipCardView: View {
                     .background(Color.primary.opacity(0.04))
 
                     HStack(spacing: 4) {
-                        Text(lang.uppercased())
+                        Text(meta.language.uppercased())
                             .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
-                        Text("\(lineCount)L")
+                        Text("\(meta.lineCount)L")
                             .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(.tertiary)
@@ -797,7 +803,7 @@ struct ClipCardView: View {
                 Image(systemName: item.type.systemImage)
                     .font(.system(size: 9))
                 Text(item.type == .code
-                     ? SyntaxHighlighter.detectLanguage(item.textContent ?? "")
+                     ? ClipCodeCardCache.metadata(for: item).language
                      : item.type.localizedName(in: store.language))
                     .font(.system(size: 9.5, weight: .medium))
             }
@@ -886,7 +892,7 @@ struct ClipCardView: View {
                         tooltip: "\(store.t(item.isPinned ? .unpin : .pin)) (\(shortcuts.pinClip.compactKeys))"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                        withAnimation(KlipraMotion.structural(reduceMotion: reduceMotion)) {
                             store.togglePin(item)
                         }
                     }
@@ -899,7 +905,7 @@ struct ClipCardView: View {
                         tooltip: "\(store.t(.delete)) (\(shortcuts.deleteClip.compactKeys))"
                     ) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                        withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                        withAnimation(KlipraMotion.structural(reduceMotion: reduceMotion)) {
                             store.deleteClip(item)
                         }
                     }
@@ -920,32 +926,40 @@ struct ClipCardView: View {
 
     // MARK: - Drag & Context Menu
 
+    static let internalClipDragTypeID = "com.local.klipra.clip-id"
+    static let internalClipDragUTType = UTType(internalClipDragTypeID) ?? .data
+
     private func dragItemProvider() -> NSItemProvider {
+        let provider: NSItemProvider
         switch item.type {
         case .image, .screenshot:
             if let filename = item.imageFilename {
                 let url = store.storage.imageURL(for: filename)
-                if let provider = NSItemProvider(contentsOf: url) {
-                    return provider
-                }
+                provider = NSItemProvider(contentsOf: url) ?? NSItemProvider(object: (item.ocrText ?? item.displayTitle) as NSString)
+            } else {
+                provider = NSItemProvider(object: (item.ocrText ?? item.displayTitle) as NSString)
             }
-            return NSItemProvider(object: (item.ocrText ?? item.displayTitle) as NSString)
 
         case .file:
             if let path = item.filePaths?.first {
                 let url = URL(fileURLWithPath: path)
-                if let provider = NSItemProvider(contentsOf: url) {
-                    return provider
-                }
+                provider = NSItemProvider(contentsOf: url) ?? NSItemProvider(object: item.displayTitle as NSString)
+            } else {
+                provider = NSItemProvider(object: item.displayTitle as NSString)
             }
-            return NSItemProvider(object: item.displayTitle as NSString)
 
         case .color:
-            return NSItemProvider(object: (item.colorHex ?? item.textContent ?? "") as NSString)
+            provider = NSItemProvider(object: (item.colorHex ?? item.textContent ?? "") as NSString)
 
         case .text, .link, .code, .svg:
-            return NSItemProvider(object: (item.textContent ?? "") as NSString)
+            provider = NSItemProvider(object: (item.textContent ?? "") as NSString)
         }
+        let clipIDData = Data(item.id.uuidString.utf8)
+        provider.registerDataRepresentation(forTypeIdentifier: Self.internalClipDragTypeID, visibility: .ownProcess) { completion in
+            completion(clipIDData, nil)
+            return nil
+        }
+        return provider
     }
 
     @ViewBuilder
@@ -1168,12 +1182,12 @@ private struct ColorCardCopyChip: View {
             action()
             copyToken += 1
             let expected = copyToken
-            withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+            withAnimation(KlipraMotion.iconMorph(reduceMotion: reduceMotion)) {
                 didCopy = true
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) {
                 guard copyToken == expected else { return }
-                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
+                withAnimation(KlipraMotion.iconMorph(reduceMotion: reduceMotion)) {
                     didCopy = false
                 }
             }
@@ -1182,7 +1196,7 @@ private struct ColorCardCopyChip: View {
                 if didCopy {
                     Image(systemName: "checkmark")
                         .font(.system(size: 8, weight: .bold))
-                        .transition(KlipraMotion.scaleFade(scale: 0.7, reduceMotion: reduceMotion))
+                        .transition(KlipraMotion.scaleFade(scale: 0.85, reduceMotion: reduceMotion))
                 }
                 Text(label)
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
@@ -1231,12 +1245,12 @@ private struct SmartCopyChipButton: View {
             action()
             copyToken += 1
             let expected = copyToken
-            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+            withAnimation(KlipraMotion.iconMorph(reduceMotion: reduceMotion)) {
                 didCopy = true
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) {
                 guard copyToken == expected else { return }
-                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                withAnimation(KlipraMotion.iconMorph(reduceMotion: reduceMotion)) {
                     didCopy = false
                 }
             }
@@ -1246,7 +1260,7 @@ private struct SmartCopyChipButton: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Color(nsColor: .systemGreen))
-                        .transition(KlipraMotion.scaleFade(scale: 0.75, reduceMotion: reduceMotion))
+                        .transition(KlipraMotion.scaleFade(scale: 0.85, reduceMotion: reduceMotion))
                 } else if let icon {
                     Image(systemName: icon)
                         .font(.system(size: 9.5, weight: .medium))
@@ -1283,6 +1297,32 @@ private struct SmartCopyChipButton: View {
         }
         .help(tooltip)
         .accessibilityLabel(tooltip)
+    }
+}
+
+/// Cached language + line count for `.code` cards, keyed by clip ID + contentHash so long 500 KB
+/// code clips are never re-scanned or re-hashed twice per SwiftUI render.
+@MainActor
+private enum ClipCodeCardCache {
+    struct Metadata {
+        let language: String
+        let lineCount: Int
+    }
+
+    private static var entries: [String: Metadata] = [:]
+    private static let maxEntries = 256
+
+    static func metadata(for item: ClipItem) -> Metadata {
+        let key = "\(item.id.uuidString)|\(item.contentHash)"
+        if let hit = entries[key] { return hit }
+        let raw = item.textContent ?? ""
+        let meta = Metadata(
+            language: SyntaxHighlighter.detectLanguage(raw),
+            lineCount: SmartDataDetector.lineCount(of: raw)
+        )
+        if entries.count >= maxEntries { entries.removeAll(keepingCapacity: true) }
+        entries[key] = meta
+        return meta
     }
 }
 

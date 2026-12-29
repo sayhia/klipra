@@ -90,6 +90,8 @@ final class UpdateService: ObservableObject {
     private var activeDownloadSession: URLSession?
     private var activeDownloadTask: URLSessionDownloadTask?
     private var downloadDelegate: UpdateDownloadDelegate?
+    private var checksumTask: Task<Void, Never>?
+    private var downloadGeneration: Int = 0
     private var isEnabledProvider: (() -> Bool)?
 
     private init() {}
@@ -236,12 +238,14 @@ final class UpdateService: ObservableObject {
         }
 
         cancelActiveDownload()
+        downloadGeneration &+= 1
+        let generation = downloadGeneration
         status = .downloading(progress: 0.0, release: release)
 
         let delegate = UpdateDownloadDelegate(
             onProgress: { [weak self] progress in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.downloadGeneration == generation else { return }
                     if case .downloading(_, let rel) = self.status {
                         self.status = .downloading(progress: max(0, min(1, progress)), release: rel)
                     }
@@ -249,36 +253,56 @@ final class UpdateService: ObservableObject {
             },
             onFinished: { [weak self] tempZipURL in
                 Task { @MainActor [weak self] in
-                    guard let self else {
+                    guard let self, self.downloadGeneration == generation else {
                         try? FileManager.default.removeItem(at: tempZipURL)
                         return
                     }
-                    do {
-                        let expectedSHA256 = try await Self.fetchExpectedSHA256(
-                            checksumsURL: checksumsURL,
-                            assetName: assetName,
-                            userAgent: "Klipra/\(self.currentVersion)"
-                        )
-                        self.installDownloadedArchive(
-                            tempZipURL,
-                            expectedSHA256: expectedSHA256,
-                            release: release,
-                            targetAppURL: appURL,
-                            beforeTerminate: beforeTerminate
-                        )
-                    } catch {
-                        try? FileManager.default.removeItem(at: tempZipURL)
-                        self.activeDownloadSession?.finishTasksAndInvalidate()
-                        self.activeDownloadSession = nil
-                        self.activeDownloadTask = nil
-                        self.downloadDelegate = nil
-                        self.status = .failed(error.localizedDescription)
+                    let task = Task { @MainActor [weak self] in
+                        guard let self, self.downloadGeneration == generation else {
+                            try? FileManager.default.removeItem(at: tempZipURL)
+                            return
+                        }
+                        do {
+                            let expectedSHA256 = try await Self.fetchExpectedSHA256(
+                                checksumsURL: checksumsURL,
+                                assetName: assetName,
+                                userAgent: "Klipra/\(self.currentVersion)"
+                            )
+                            guard !Task.isCancelled, self.downloadGeneration == generation else {
+                                try? FileManager.default.removeItem(at: tempZipURL)
+                                return
+                            }
+                            self.checksumTask = nil
+                            self.installDownloadedArchive(
+                                tempZipURL,
+                                expectedSHA256: expectedSHA256,
+                                release: release,
+                                targetAppURL: appURL,
+                                beforeTerminate: beforeTerminate
+                            )
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempZipURL)
+                            guard self.downloadGeneration == generation else { return }
+                            self.checksumTask = nil
+                            self.activeDownloadSession?.finishTasksAndInvalidate()
+                            self.activeDownloadSession = nil
+                            self.activeDownloadTask = nil
+                            self.downloadDelegate = nil
+                            if (error as? CancellationError) != nil || (error as? URLError)?.code == .cancelled {
+                                return
+                            }
+                            self.status = .failed(error.localizedDescription)
+                        }
                     }
+                    self.checksumTask = task
                 }
             },
             onError: { [weak self] error in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.downloadGeneration == generation else { return }
+                    if (error as? URLError)?.code == .cancelled {
+                        return
+                    }
                     self.activeDownloadSession?.invalidateAndCancel()
                     self.activeDownloadSession = nil
                     self.activeDownloadTask = nil
@@ -301,6 +325,9 @@ final class UpdateService: ObservableObject {
     }
 
     func cancelActiveDownload() {
+        downloadGeneration &+= 1
+        checksumTask?.cancel()
+        checksumTask = nil
         activeDownloadTask?.cancel()
         activeDownloadSession?.invalidateAndCancel()
         activeDownloadTask = nil
@@ -418,8 +445,9 @@ final class UpdateService: ObservableObject {
             let xattr = Process()
             xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
             xattr.arguments = ["-cr", stagedApp.path]
-            try? xattr.run()
-            xattr.waitUntilExit()
+            if (try? xattr.run()) != nil {
+                xattr.waitUntilExit()
+            }
 
             // 4. Spawn detached helper script that waits for current PID exit, atomically swaps bundles, and relaunches
             let backupPath = targetAppURL.path + ".klipra-backup"
@@ -434,6 +462,10 @@ final class UpdateService: ObservableObject {
                 sleep 0.25
                 i=$((i + 1))
             done
+            if kill -0 "$PID" 2>/dev/null; then
+                rm -rf "$ROOT"
+                exit 1
+            fi
             rm -rf "$BACKUP"
             if mv "$TARGET" "$BACKUP"; then
                 if mv "$STAGED" "$TARGET"; then
@@ -441,6 +473,7 @@ final class UpdateService: ObservableObject {
                     rm -rf "$BACKUP" "$ROOT"
                     /usr/bin/open -n "$TARGET"
                 else
+                    rm -rf "$TARGET"
                     mv "$BACKUP" "$TARGET"
                     rm -rf "$ROOT"
                 fi
@@ -646,6 +679,15 @@ private final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
+        if let http = downloadTask.response as? HTTPURLResponse,
+           !(200...299).contains(http.statusCode) {
+            onError(NSError(
+                domain: "KlipraUpdate",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "Update download failed (HTTP \(http.statusCode))."]
+            ))
+            return
+        }
         // Move out of URLSession's ephemeral location synchronously before delegate returns!
         let preserved = FileManager.default.temporaryDirectory
             .appendingPathComponent("KlipraDownload_\(UUID().uuidString).zip")

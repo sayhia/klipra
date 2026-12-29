@@ -365,12 +365,12 @@ struct ParsedColor: Equatable {
             // `%` is stripped from saturation/lightness only; alpha keeps it so "50%" means 0.5.
             let stripPercent: (String) -> String = { $0.hasSuffix("%") ? String($0.dropLast()) : $0 }
             guard parts.count == 3 || parts.count == 4,
-                  let hRaw = Double(parts[0]),
-                  let sRaw = Double(stripPercent(parts[1])),
-                  let lRaw = Double(stripPercent(parts[2])),
+                  let hRaw = Double(parts[0]), hRaw.isFinite,
+                  let sRaw = Double(stripPercent(parts[1])), sRaw.isFinite,
+                  let lRaw = Double(stripPercent(parts[2])), lRaw.isFinite,
                   sRaw >= 0, sRaw <= 100, lRaw >= 0, lRaw <= 100 else { return nil }
             guard let a = parts.count == 4 ? parseCSSAlpha(parts[3]) : 1.0,
-                  a >= 0, a <= 1 else { return nil }
+                  a.isFinite, a >= 0, a <= 1 else { return nil }
 
             let h = ((hRaw.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
             let s = sRaw / 100.0
@@ -404,26 +404,14 @@ struct ParsedColor: Equatable {
             guard parts.count == 3 || parts.count == 4 else { return nil }
             let lToken = parts[0]
             let isPercentL = lToken.hasSuffix("%")
-            guard let lNum = Double(isPercentL ? String(lToken.dropLast()) : lToken),
-                  let chroma = Double(parts[1]),
-                  let hueDeg = Double(parts[2]),
+            guard let lNum = Double(isPercentL ? String(lToken.dropLast()) : lToken), lNum.isFinite,
+                  let chroma = Double(parts[1]), chroma.isFinite,
+                  let hueDeg = Double(parts[2]), hueDeg.isFinite,
                   chroma >= 0, chroma <= 0.5 else { return nil }
             let okL = isPercentL ? (lNum / 100.0) : lNum
             guard okL >= 0, okL <= 1 else { return nil }
-            let alpha: Double
-            if parts.count == 4 {
-                let aTok = parts[3]
-                if aTok.hasSuffix("%"), let p = Double(aTok.dropLast()) {
-                    alpha = p / 100.0
-                } else if let v = Double(aTok) {
-                    alpha = v
-                } else {
-                    return nil
-                }
-            } else {
-                alpha = 1.0
-            }
-            guard alpha >= 0, alpha <= 1 else { return nil }
+            guard let alpha = parts.count == 4 ? parseCSSAlpha(parts[3]) : 1.0,
+                  alpha.isFinite, alpha >= 0, alpha <= 1 else { return nil }
 
             let rad = hueDeg * .pi / 180.0
             let okA = chroma * cos(rad)

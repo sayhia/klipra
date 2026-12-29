@@ -102,24 +102,26 @@ extension NotchShelfView {
             // Recessed Spotlight / Raycast Glass Search Capsule (100% below physical notch!)
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isSearchFocused ? ambientAccent : .white.opacity(0.55))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isSearchFocused ? .white.opacity(0.92) : .white.opacity(0.48))
 
                 TextField(store.t(.notchCommandSearchPlaceholder), text: $notchModel.searchQuery)
                     .textFieldStyle(.plain)
                     .focused($isSearchFocused)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(.white)
 
                 if !items.isEmpty {
-                    Text("\(selectedIndex + 1)/\(items.count)")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    Text(verbatim: "\(selectedIndex + 1)/\(items.count)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(.white.opacity(0.45))
                         .contentTransition(.numericText())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.07), in: Capsule())
+                        .background(Color.white.opacity(0.06), in: Capsule())
                 }
 
                 if !notchModel.searchQuery.isEmpty {
@@ -130,7 +132,7 @@ extension NotchShelfView {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.58))
+                            .foregroundStyle(.white.opacity(0.54))
                     }
                     .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
                     .klipraHoverEffect(idleOpacity: 0.82, hoverOpacity: 1.0)
@@ -141,27 +143,16 @@ extension NotchShelfView {
             .padding(.horizontal, 12)
             .frame(height: 36)
             .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.white.opacity(isSearchFocused ? 0.105 : 0.075))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(isSearchFocused ? 0.095 : 0.06))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isSearchFocused
-                            ? LinearGradient(
-                                colors: [ambientAccent.opacity(0.75), ambientAccent.opacity(0.30)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            : LinearGradient(
-                                colors: [Color.white.opacity(0.15), Color.white.opacity(0.06)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                        lineWidth: isSearchFocused ? 1.0 : 0.75
+                        isSearchFocused ? Color.white.opacity(0.24) : Color.white.opacity(0.09),
+                        lineWidth: isSearchFocused ? 0.9 : 0.65
                     )
             )
-            .shadow(color: isSearchFocused ? ambientAccent.opacity(0.16) : .clear, radius: 8, y: 2)
             .padding(.horizontal, 16)
             .padding(.top, 4)
 
@@ -259,8 +250,7 @@ extension NotchShelfView {
                                             withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
                                         },
                                         onPreview: {
-                                            store.selectClipIfNeeded(item.id)
-                                            store.previewClipID = item.id
+                                            onPreviewRequest(item)
                                         },
                                         dragProvider: { notchItemDragProvider(for: item) }
                                     )
@@ -283,10 +273,10 @@ extension NotchShelfView {
                         .onChange(of: notchModel.selectionScrollTick) { _, _ in
                             if let newID = notchModel.selectedItemID {
                                 if reduceMotion {
-                                    proxy.scrollTo(newID, anchor: .center)
+                                    proxy.scrollTo(newID)
                                 } else {
-                                    withAnimation(motionAnim) {
-                                        proxy.scrollTo(newID, anchor: .center)
+                                    withAnimation(KlipraMotion.selectionSnap) {
+                                        proxy.scrollTo(newID)
                                     }
                                 }
                             }
@@ -301,12 +291,10 @@ extension NotchShelfView {
                         .padding(.vertical, 8)
 
                     // Right Column (62%): Live High-Fidelity Preview Inspector
+                    // Zero-Jitter Preview: fixed container & instant content swap (no .id() crossfade flicker).
                     if let active = selectedItem {
                         splitInspectorDetailPane(for: active)
-                            .id(active.id)
-                            .transition(.opacity)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .animation(KlipraMotion.contentSwitch, value: active.id)
                     } else {
                         Spacer()
                     }
@@ -332,8 +320,7 @@ extension NotchShelfView {
                     }
                     shortcutHintBadge(key: "Space", label: store.t(.quickPreview)) {
                         if let item = selectedItem {
-                            store.selectClipIfNeeded(item.id)
-                            store.previewClipID = item.id
+                            onPreviewRequest(item)
                         }
                     }
                     shortcutHintBadge(key: "⌘M", label: store.t(shelfMode.next.l10nKey)) {
@@ -347,295 +334,6 @@ extension NotchShelfView {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-        }
-    }
-
-    func commandPodRow(item: ClipItem, index: Int) -> some View {
-        let isSelected = notchModel.selectedItemID == item.id
-        let isPasted = notchModel.recentlyPastedID == item.id
-        let isPinSparkling = notchModel.pinnedSparkleID == item.id
-        let isSecret = store.settings.maskSensitiveTokens
-            && (item.type == .text || item.type == .code)
-            && SensitiveContentDetector.isLikelySecret(item.textContent ?? "")
-        let rowAccent = accentColor(for: item)
-        let queuePos = store.queuePosition(for: item.id)
-        let hasOCR = (item.type == .image || item.type == .screenshot) && !(item.ocrText ?? "").isEmpty
-
-        return HStack(spacing: 10) {
-            // Crisp monochrome active indicator bar
-            ZStack {
-                if isSelected {
-                    Capsule()
-                        .fill(Color.white.opacity(0.78))
-                        .frame(width: 2.5, height: 20)
-                        .matchedGeometryEffect(id: "commandActiveBar", in: tabNamespace)
-                }
-            }
-            .frame(width: 2.5, height: 20)
-
-            // Leading 32×32 Crisp Squircle Preview Tile
-            notchSquircleIconTile(item: item, size: 32, cornerRadius: 8, isSecret: isSecret, isPasted: isPasted, accent: rowAccent)
-
-            // Title (with live Spotlight search-match highlighting) + refined metadata hierarchy
-            VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 5) {
-                    if isPasted {
-                        Text(store.t(.notchPastedBadge))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#34D399") ?? .green)
-                            .lineLimit(1)
-                    } else if isSecret {
-                        Text("••••••••••••")
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.86))
-                            .lineLimit(1)
-                    } else if !notchModel.searchQuery.isEmpty {
-                        Text(SyntaxHighlighter.highlightSearchMatches(in: item.displayTitle, query: notchModel.searchQuery))
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.86))
-                            .lineLimit(1)
-                    } else {
-                        Text(item.displayTitle)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.86))
-                            .lineLimit(1)
-                    }
-
-                    if hasOCR {
-                        Text("OCR")
-                            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.86))
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    } else if item.type == .color,
-                              let hex = item.colorHex ?? ParsedColor.parse(item.textContent ?? "")?.hexString {
-                        Text(hex.uppercased())
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                    }
-                }
-
-                HStack(spacing: 4.5) {
-                    Circle()
-                        .fill(rowAccent.opacity(0.92))
-                        .frame(width: 4.5, height: 4.5)
-                    Text(item.type.localizedName(in: store.settings.language))
-                        .foregroundStyle(.white.opacity(isSelected ? 0.72 : 0.50))
-                    if let app = item.sourceAppName, !app.isEmpty {
-                        Text("·")
-                            .foregroundStyle(.white.opacity(0.28))
-                        Text(app)
-                            .lineLimit(1)
-                    }
-                    Text("·")
-                        .foregroundStyle(.white.opacity(0.28))
-                    Text(item.localizedRelativeTimestamp(in: store.settings.language))
-                        .monospacedDigit()
-                    if let res = item.resolutionText {
-                        Text("·")
-                            .foregroundStyle(.white.opacity(0.28))
-                        Text(res)
-                            .monospacedDigit()
-                    } else if let chars = item.characterCount, chars > 0 {
-                        Text("·")
-                            .foregroundStyle(.white.opacity(0.28))
-                        Text(store.tf(.charsCountFormat, chars))
-                            .monospacedDigit()
-                    }
-                }
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.45))
-            }
-
-            Spacer(minLength: 6)
-
-            // Trailing badges & selected quick actions
-            if isPasted {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
-            } else {
-                HStack(spacing: 4) {
-                    if let qPos = queuePos {
-                        Text("#\(qPos)")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background((store.isQueuePaused ? (Color(hex: "#F59E0B") ?? .orange) : (Color(hex: "#10B981") ?? .green)).opacity(0.85), in: Capsule())
-                    }
-
-                    if isSelected {
-                        NotchCommandCircleButton(
-                            systemName: queuePos != nil ? "checkmark.circle.fill" : "text.badge.plus",
-                            activeTint: store.isQueuePaused ? (Color(hex: "#FBBF24") ?? .orange) : (Color(hex: "#34D399") ?? .green),
-                            isActive: queuePos != nil,
-                            idleOpacity: 0.70,
-                            tooltip: store.t(queuePos != nil ? .removeFromQueue : .addToQueue)
-                        ) {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
-                        }
-
-                        NotchCommandCircleButton(
-                            systemName: item.isPinned ? "pin.fill" : "pin",
-                            activeTint: Color(hex: "#FBBF24") ?? .orange,
-                            isActive: item.isPinned,
-                            idleOpacity: 0.68,
-                            tooltip: store.t(item.isPinned ? .unpin : .pinToTop)
-                        ) {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(motionAnim) { store.togglePin(item) }
-                            notchModel.triggerPinSparkle(for: item.id)
-                        }
-
-                        NotchCommandCircleButton(
-                            systemName: "eye",
-                            activeTint: .white,
-                            isActive: false,
-                            idleOpacity: 0.75,
-                            tooltip: store.t(.quickPreview)
-                        ) {
-                            store.selectClipIfNeeded(item.id)
-                            store.previewClipID = item.id
-                        }
-
-                        Text("⏎")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.95))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(rowAccent.opacity(0.42), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(.white.opacity(0.22), lineWidth: 0.6)
-                            )
-                    } else {
-                        if item.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
-                        }
-                        if index < 9 {
-                            Text("⌘\(index + 1)")
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.36))
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 2.5)
-                                .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 10)
-        .padding(.vertical, 6.5)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(
-                    isSelected
-                        ? AnyShapeStyle(
-                            LinearGradient(
-                                colors: [rowAccent.opacity(0.24), rowAccent.opacity(0.09)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        : AnyShapeStyle(Color.clear)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(
-                    isPinSparkling
-                        ? LinearGradient(colors: [Color(hex: "#FBBF24") ?? .orange, Color(hex: "#F59E0B") ?? .orange], startPoint: .top, endPoint: .bottom)
-                        : (isSelected
-                            ? LinearGradient(
-                                colors: [.white.opacity(0.22), rowAccent.opacity(0.48)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            : LinearGradient(colors: [.clear], startPoint: .top, endPoint: .bottom)),
-                    lineWidth: isPinSparkling ? 1.2 : 0.85
-                )
-        )
-        .shadow(color: isSelected ? rowAccent.opacity(0.14) : .clear, radius: 8, y: 2)
-        .contentShape(Rectangle())
-        .animation(KlipraMotion.micro, value: isSelected)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isPinSparkling)
-        .onHover { hovering in
-            if hovering {
-                notchModel.selectItemIfNeeded(item.id)
-            }
-        }
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .onTapGesture {
-            let flags = NSEvent.modifierFlags
-            if flags.contains(.option) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
-                return
-            }
-            if flags.contains(.command) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                notchModel.triggerPastedFeedback(for: item.id)
-                store.copyClipWithoutClosing(item)
-                return
-            }
-            notchModel.selectItemIfNeeded(item.id)
-            notchModel.triggerPastedFeedback(for: item.id)
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-            store.pasteClip(item, asPlainText: flags.contains(.shift))
-        }
-        .onDrag {
-            notchItemDragProvider(for: item)
-        }
-        .contextMenu {
-            notchItemContextMenu(for: item)
-        }
-    }
-
-    @ViewBuilder
-    func notchItemContextMenu(for item: ClipItem) -> some View {
-        let inQueue = store.queuePosition(for: item.id) != nil
-        Button(store.t(.paste)) {
-            notchModel.triggerPastedFeedback(for: item.id)
-            store.pasteClip(item)
-        }
-        Button(store.t(.pastePlainText)) {
-            notchModel.triggerPastedFeedback(for: item.id)
-            store.pasteClip(item, asPlainText: true)
-        }
-        Button(store.t(.copy)) {
-            notchModel.triggerPastedFeedback(for: item.id)
-            store.copyClipWithoutClosing(item)
-        }
-        Button(store.t(.quickPreview)) {
-            store.selectClipIfNeeded(item.id)
-            store.previewClipID = item.id
-        }
-        Divider()
-        Button(store.t(item.isPinned ? .unpin : .pinToTop)) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            withAnimation(motionAnim) { store.togglePin(item) }
-            notchModel.triggerPinSparkle(for: item.id)
-        }
-        Button(store.t(inQueue ? .removeFromQueue : .addToQueue)) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
-        }
-        Divider()
-        Button(store.t(.delete), role: .destructive) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-            withAnimation(motionAnim) { store.deleteClip(item) }
         }
     }
 
@@ -659,87 +357,6 @@ extension NotchShelfView {
             return NSItemProvider(object: url as NSURL)
         }
         return NSItemProvider(object: (item.textContent ?? item.displayTitle) as NSString)
-    }
-
-    @ViewBuilder
-    func notchSquircleIconTile(
-        item: ClipItem,
-        size: CGFloat,
-        cornerRadius: CGFloat,
-        isSecret: Bool,
-        isPasted: Bool,
-        accent: Color
-    ) -> some View {
-        ZStack {
-            if isPasted {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill((Color(hex: "#10B981") ?? .green).opacity(0.24))
-                    .frame(width: size, height: size)
-                Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(Color(hex: "#34D399") ?? .green)
-            } else if isSecret {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill((Color(hex: "#F59E0B") ?? .orange).opacity(0.20))
-                    .frame(width: size, height: size)
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#FBBF24") ?? .orange)
-            } else if (item.type == .image || item.type == .screenshot),
-                      let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(.white.opacity(0.28), lineWidth: 0.65)
-                    )
-            } else if item.type == .color,
-                      let parsed = ParsedColor.parse(item.colorHex ?? item.textContent ?? "") {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(parsed.swiftUIColor)
-                    .frame(width: size, height: size)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(.white.opacity(0.45), lineWidth: 0.8)
-                    )
-                    .shadow(color: parsed.swiftUIColor.opacity(0.45), radius: 4, y: 1)
-            } else if item.type == .file, let path = item.filePaths?.first {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color.white.opacity(0.08))
-                    .frame(width: size, height: size)
-                Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: size * 0.78, height: size * 0.78)
-            } else {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [accent.opacity(0.28), accent.opacity(0.10)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: size, height: size)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(accent.opacity(0.32), lineWidth: 0.65)
-                    )
-                if item.type == .code {
-                    let lang = String(SyntaxHighlighter.detectLanguage(item.textContent ?? "").prefix(4)).uppercased()
-                    Text(lang)
-                        .font(.system(size: max(7, size * 0.24), weight: .heavy, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.92))
-                } else {
-                    Image(systemName: item.type.systemImage)
-                        .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
-            }
-        }
     }
 
     // MARK: - Split Inspector Right-Column Live Preview Pane
@@ -841,8 +458,7 @@ extension NotchShelfView {
                     tint: .white.opacity(0.72),
                     tooltip: "\(store.t(.quickPreview)) (\(store.settings.shortcuts.quickPreview.compactKeys))"
                 ) {
-                    store.selectClipIfNeeded(item.id)
-                    store.previewClipID = item.id
+                    onPreviewRequest(item)
                 }
             }
         }
@@ -886,19 +502,25 @@ extension NotchShelfView {
                 }
                 Spacer(minLength: 0)
             }
-        } else if (item.type == .image || item.type == .screenshot),
-                  let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
+        } else if item.type == .image || item.type == .screenshot {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .bottomTrailing) {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: (item.ocrText?.isEmpty == false) ? 104 : 154)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .frame(maxWidth: .infinity)
-                        .padding(6)
-                        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                    ClipThumbnailImage(item: item, storage: store.storage) { thumb in
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: (item.ocrText?.isEmpty == false) ? 104 : 154)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    } placeholder: {
+                        Image(systemName: item.type.systemImage)
+                            .font(.system(size: 22, weight: .light))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .frame(maxWidth: .infinity, minHeight: 90)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(6)
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
 
                     if let res = item.resolutionText {
                         Text(res)

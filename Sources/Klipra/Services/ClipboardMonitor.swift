@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-struct CapturedClipboardPayload {
+struct CapturedClipboardPayload: @unchecked Sendable {
     enum Content {
         case text(String)
         case image(NSImage, dataHash: String, isScreenshot: Bool)
@@ -13,6 +13,7 @@ struct CapturedClipboardPayload {
     let sourceAppBundleID: String?
 }
 
+@MainActor
 final class ClipboardMonitor {
     /// Strictly concealed password-manager markers (always ignored regardless of payload type).
     private static let strictlyConcealedTypes: Set<NSPasteboard.PasteboardType> = [
@@ -47,40 +48,80 @@ final class ClipboardMonitor {
         NSPasteboard.PasteboardType("NSStringPboardType"),
         NSPasteboard.PasteboardType("NeXT plain ascii pasteboard type")
     ]
-    static let temporaryImageExtensions: Set<String> = [
+    nonisolated static let temporaryImageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "webp", "tiff", "tif", "heic", "heif", "bmp", "gif"
     ]
 
-    private static let knownScreenshotToolKeywords: [String] = [
+    nonisolated private static let knownScreenshotToolKeywords: [String] = [
         "screenshot", "screencapture", "snipaste", "pixpin", "cleanshot",
         "shottr", "xnapper", "ishot", "wechat", "feishu", "lark", "dingtalk", "qq"
     ]
 
-    private var timer: Timer?
+    private static let imageDecodeQueue = DispatchQueue(
+        label: "com.local.klipra.clipboard-image-decode",
+        qos: .userInitiated
+    )
+
+    nonisolated(unsafe) private var timer: Timer?
+    nonisolated(unsafe) private var sleepObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
     private var lastChangeCount: Int = NSPasteboard.general.changeCount
     private var isPaused: Bool = false
+    private var isSystemAsleep: Bool = false
 
     var onCapture: ((CapturedClipboardPayload) -> Void)?
     var settingsProvider: (() -> AppSettings)?
 
     deinit {
-        stop()
+        timer?.invalidate()
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        if let sleepObserver {
+            wsCenter.removeObserver(sleepObserver)
+        }
+        if let wakeObserver {
+            wsCenter.removeObserver(wakeObserver)
+        }
     }
 
     func start() {
         stop()
         lastChangeCount = NSPasteboard.general.changeCount
         let newTimer = Timer(timeInterval: 0.22, repeats: true) { [weak self] _ in
-            self?.pollPasteboard()
+            Task { @MainActor [weak self] in
+                self?.pollPasteboard()
+            }
         }
-        newTimer.tolerance = 0.05
+        // Coalesce wakeups with system ticks to lower idle energy impact.
+        newTimer.tolerance = 0.15
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        sleepObserver = wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isSystemAsleep = true
+            }
+        }
+        wakeObserver = wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isSystemAsleep = false
+                self?.lastChangeCount = NSPasteboard.general.changeCount
+            }
+        }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        if let sleepObserver {
+            wsCenter.removeObserver(sleepObserver)
+            self.sleepObserver = nil
+        }
+        if let wakeObserver {
+            wsCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
     }
 
     func setPaused(_ paused: Bool) {
@@ -96,7 +137,7 @@ final class ClipboardMonitor {
         lastChangeCount = NSPasteboard.general.changeCount
     }
 
-    static func isTemporaryOrCacheImageFile(_ url: URL) -> Bool {
+    nonisolated static func isTemporaryOrCacheImageFile(_ url: URL) -> Bool {
         let lowerPath = url.path.lowercased()
         let isTempDir = lowerPath.contains("/var/folders/")
             || lowerPath.hasPrefix("/tmp/")
@@ -109,7 +150,7 @@ final class ClipboardMonitor {
         return ext.isEmpty || temporaryImageExtensions.contains(ext)
     }
 
-    static func isLikelyScreenshotSource(bundleID: String?, appName: String?) -> Bool {
+    nonisolated static func isLikelyScreenshotSource(bundleID: String?, appName: String?) -> Bool {
         for keyword in knownScreenshotToolKeywords {
             if let bundleID, bundleID.range(of: keyword, options: .caseInsensitive) != nil {
                 return true
@@ -121,17 +162,34 @@ final class ClipboardMonitor {
         return false
     }
 
-    private func extractClipboardImage(
+    private enum RawClipboardImage: @unchecked Sendable {
+        case bytes(Data)
+        case promised(NSImage)
+    }
+
+    /// Reads raw image bytes from NSPasteboard quickly on the main thread without decoding or hashing.
+    private func readRawClipboardImage(
         from pb: NSPasteboard,
         availableTypes: Set<NSPasteboard.PasteboardType>
-    ) -> (image: NSImage, dataHash: String)? {
+    ) -> RawClipboardImage? {
         for pbType in Self.orderedImagePasteboardTypes where availableTypes.contains(pbType) {
-            if let data = pb.data(forType: pbType), !data.isEmpty, let image = NSImage(data: data) {
-                return (image, ContentClassifier.sha256Hex(data))
+            if let data = pb.data(forType: pbType), !data.isEmpty {
+                return .bytes(data)
             }
         }
         // Fallback for lazy/promised pasteboard providers (browsers, Preview, IM screenshot tools)
         if let image = NSImage(pasteboard: pb) {
+            return .promised(image)
+        }
+        return nil
+    }
+
+    nonisolated private static func decodeAndHashImage(_ raw: RawClipboardImage) -> (image: NSImage, dataHash: String)? {
+        switch raw {
+        case .bytes(let data):
+            guard let image = NSImage(data: data) else { return nil }
+            return (image, ContentClassifier.sha256Hex(data))
+        case .promised(let image):
             if let tiff = image.tiffRepresentation, !tiff.isEmpty {
                 return (image, ContentClassifier.sha256Hex(tiff))
             }
@@ -141,12 +199,12 @@ final class ClipboardMonitor {
                     return (image, ContentClassifier.sha256Hex(png))
                 }
             }
+            return nil
         }
-        return nil
     }
 
     private func pollPasteboard() {
-        guard !isPaused else { return }
+        guard !isPaused, !isSystemAsleep else { return }
         let pb = NSPasteboard.general
         let currentCount = pb.changeCount
         guard currentCount != lastChangeCount else { return }
@@ -204,19 +262,28 @@ final class ClipboardMonitor {
             }
         }
 
-        // 2. Check images across all advertised formats and lazy/promised NSImage providers
+        // 2. Check images across all advertised formats and lazy/promised NSImage providers.
+        //    Raw bytes are grabbed synchronously, then decoding + SHA-256 run off the main thread.
         let mayContainImage = hasDirectImageType
             || (!typeSet.isSubset(of: Self.pureTextPasteboardTypes) && pb.canReadObject(forClasses: [NSImage.self], options: nil))
-        if mayContainImage, let extracted = extractClipboardImage(from: pb, availableTypes: typeSet) {
+        if mayContainImage, let rawImage = readRawClipboardImage(from: pb, availableTypes: typeSet) {
             let isOwnAppFront = (bundleID == Bundle.main.bundleIdentifier)
             let isShot = isShotSource() || isOwnAppFront
             let effectiveAppName = isOwnAppFront ? "Screenshot" : appName
             let effectiveBundleID = isOwnAppFront ? "com.apple.screencaptureui" : bundleID
-            onCapture?(CapturedClipboardPayload(
-                content: .image(extracted.image, dataHash: extracted.dataHash, isScreenshot: isShot),
-                sourceAppName: effectiveAppName,
-                sourceAppBundleID: effectiveBundleID
-            ))
+            Self.imageDecodeQueue.async { [weak self] in
+                guard let extracted = Self.decodeAndHashImage(rawImage) else { return }
+                let payload = CapturedClipboardPayload(
+                    content: .image(extracted.image, dataHash: extracted.dataHash, isScreenshot: isShot),
+                    sourceAppName: effectiveAppName,
+                    sourceAppBundleID: effectiveBundleID
+                )
+                DispatchQueue.main.async { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.onCapture?(payload)
+                    }
+                }
+            }
             return
         }
 

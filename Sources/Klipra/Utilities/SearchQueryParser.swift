@@ -20,6 +20,7 @@ struct ParsedSearchQuery: Equatable {
     var requireAnyTag: Bool = false
     var excludeAnyTag: Bool = false
     var dateWindow: SearchDateWindow?
+    var excludedDateWindows: Set<SearchDateWindow> = []
     var requiredTags: [String] = []
     var excludedTags: [String] = []
     var freeTextTokens: [String] = []
@@ -50,6 +51,7 @@ struct ParsedSearchQuery: Equatable {
             && !requireAnyTag
             && !excludeAnyTag
             && dateWindow == nil
+            && excludedDateWindows.isEmpty
             && requiredTags.isEmpty
             && excludedTags.isEmpty
             && freeTextTokens.isEmpty
@@ -70,8 +72,12 @@ struct ParsedSearchQuery: Equatable {
         }
     }
 
+    var hasDateFilter: Bool {
+        dateWindow != nil || !excludedDateWindows.isEmpty
+    }
+
     func matches(_ item: ClipItem, now: Date = Date()) -> Bool {
-        let context = dateWindow != nil ? MatchContext(now: now) : nil
+        let context = hasDateFilter ? MatchContext(now: now) : nil
         return matches(item, context: context)
     }
 
@@ -123,15 +129,14 @@ struct ParsedSearchQuery: Equatable {
         }
         if let window = dateWindow {
             let bounds = context ?? MatchContext()
-            switch window {
-            case .today:
-                if item.lastUsedAt < bounds.startOfToday { return false }
-            case .yesterday:
-                guard let startOfYesterday = bounds.startOfYesterday else { return false }
-                if item.lastUsedAt < startOfYesterday || item.lastUsedAt >= bounds.startOfToday { return false }
-            case .last7Days:
-                guard let startOfWeek = bounds.startOfWeek else { return false }
-                if item.lastUsedAt < startOfWeek { return false }
+            if !Self.itemMatchesDateWindow(item, window: window, bounds: bounds) {
+                return false
+            }
+        }
+        if !excludedDateWindows.isEmpty {
+            let bounds = context ?? MatchContext()
+            for window in excludedDateWindows where Self.itemMatchesDateWindow(item, window: window, bounds: bounds) {
+                return false
             }
         }
         for tag in requiredTags {
@@ -170,21 +175,23 @@ struct ParsedSearchQuery: Equatable {
         for entry in rawTokens {
             let token = entry.text
             let rawLower = token.lowercased()
-            let lower = normalizeOperatorColon(rawLower)
 
-            // Quoted exact phrase always goes to freeTextTokens (or excluded if prefixed with - before quote)
+            // Quoted exact phrase always goes to freeTextTokens (or excluded if prefixed with - before quote),
+            // preserving literal characters such as full-width colons.
             if entry.wasQuoted {
-                if !lower.isEmpty {
+                if !rawLower.isEmpty {
                     if entry.isNegated {
-                        result.excludedTextTokens.append(lower)
+                        result.excludedTextTokens.append(rawLower)
                     } else {
-                        result.freeTextTokens.append(lower)
+                        result.freeTextTokens.append(rawLower)
                     }
                 }
                 continue
             }
 
-            // Negation tokens: -type:image, -app:xcode, -tag:draft, -#draft, -is:pinned, -is:secret, -word
+            let lower = normalizeOperatorColon(rawLower)
+
+            // Negation tokens: -type:image, -app:xcode, -tag:draft, -#draft, -is:pinned, -is:secret, -is:today, -word
             if lower.hasPrefix("-"), lower.count > 1 {
                 let body = String(lower.dropFirst())
                 if body.hasPrefix("type:"), let type = mapClipType(String(body.dropFirst(5))) {
@@ -194,8 +201,10 @@ struct ParsedSearchQuery: Equatable {
                     let app = String(body.dropFirst(4))
                     if !app.isEmpty {
                         result.excludedAppFragments.append(app)
-                        continue
+                    } else {
+                        result.excludedTextTokens.append(body)
                     }
+                    continue
                 } else if body.hasPrefix("tag:") {
                     let tag = ClipItem.normalizeTag(String(body.dropFirst(4)))
                     if !tag.isEmpty {
@@ -227,6 +236,15 @@ struct ParsedSearchQuery: Equatable {
                     continue
                 } else if body == "has:tag" || body == "has:tags" {
                     result.excludeAnyTag = true
+                    continue
+                } else if body == "is:today" {
+                    result.excludedDateWindows.insert(.today)
+                    continue
+                } else if body == "is:yesterday" {
+                    result.excludedDateWindows.insert(.yesterday)
+                    continue
+                } else if body == "is:week" || body == "is:7d" {
+                    result.excludedDateWindows.insert(.last7Days)
                     continue
                 } else {
                     result.excludedTextTokens.append(body)
@@ -336,12 +354,36 @@ struct ParsedSearchQuery: Equatable {
 
             var buf: [Character] = []
             while i < chars.count && !chars[i].isWhitespace {
+                // Support quoted values after operator prefixes like `app:"Google Chrome"` or `-app:"Visual Studio Code"`
+                if isOpeningQuote(chars[i]), let last = buf.last, last == ":" || last == "：" {
+                    let opener = chars[i]
+                    i += 1
+                    while i < chars.count && !isClosingQuote(chars[i], matching: opener) {
+                        buf.append(chars[i])
+                        i += 1
+                    }
+                    if i < chars.count && isClosingQuote(chars[i], matching: opener) { i += 1 }
+                    continue
+                }
                 buf.append(chars[i])
                 i += 1
             }
             tokens.append(RawToken(text: String(buf), wasQuoted: false, isNegated: false))
         }
         return tokens
+    }
+
+    private static func itemMatchesDateWindow(_ item: ClipItem, window: SearchDateWindow, bounds: MatchContext) -> Bool {
+        switch window {
+        case .today:
+            return item.lastUsedAt >= bounds.startOfToday
+        case .yesterday:
+            guard let startOfYesterday = bounds.startOfYesterday else { return false }
+            return item.lastUsedAt >= startOfYesterday && item.lastUsedAt < bounds.startOfToday
+        case .last7Days:
+            guard let startOfWeek = bounds.startOfWeek else { return false }
+            return item.lastUsedAt >= startOfWeek
+        }
     }
 
     private static func isOpeningQuote(_ ch: Character) -> Bool {

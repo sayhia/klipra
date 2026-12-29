@@ -143,7 +143,8 @@ enum PasteService {
     static func simulateCommandVAfterModifierRelease(
         initialDelay: TimeInterval = 0.08,
         maxWait: TimeInterval = 0.45,
-        target: NSRunningApplication? = nil
+        target: NSRunningApplication? = nil,
+        onDidPost: (() -> Void)? = nil
     ) {
         guard hasAccessibilityPermission else { return }
         // Waiting for activation gets a longer budget than waiting for modifier release alone.
@@ -161,10 +162,15 @@ enum PasteService {
                 }
                 return
             }
+            if targetPID != nil && !targetFrontmost {
+                return
+            }
             if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier {
                 return
             }
-            simulateCommandV()
+            if simulateCommandV() {
+                onDidPost?()
+            }
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + initialDelay) {

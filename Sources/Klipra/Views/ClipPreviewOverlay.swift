@@ -3,9 +3,14 @@ import SwiftUI
 
 struct ClipPreviewOverlay: View {
     @EnvironmentObject private var store: ClipboardStore
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let item: ClipItem
     let onClose: () -> Void
+
+    private var isDark: Bool { colorScheme == .dark }
 
     @State private var editedTitle: String = ""
     @State private var editedText: String = ""
@@ -150,11 +155,8 @@ struct ClipPreviewOverlay: View {
 
             Divider().opacity(0.55)
 
-            // Main content preview
+            // Main content preview (Zero-Jitter: fixed frame + instant swap, no crossfade blur during key repeat)
             previewContent
-                .id(item.id)
-                .transition(.opacity)
-                .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: item.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider().opacity(0.55)
@@ -255,14 +257,20 @@ struct ClipPreviewOverlay: View {
             .padding(.vertical, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(KlipraGlassRimOverlay(cornerRadius: 14, lineWidth: 0.9))
+        .background {
+            ZStack {
+                VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, state: .active)
+                KlipraTheme.panelBackdropTint(isDark: isDark, reduceTransparency: reduceTransparency)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.preview, style: .continuous))
+        .overlay(KlipraGlassRimOverlay(cornerRadius: KlipraTheme.Radius.preview, lineWidth: 0.9))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.13), lineWidth: 1)
+            RoundedRectangle(cornerRadius: KlipraTheme.Radius.preview, style: .continuous)
+                .strokeBorder(
+                    Color.primary.opacity(colorSchemeContrast == .increased ? 0.30 : (isDark ? 0.11 : 0.08)),
+                    lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.75
+                )
         )
         .onAppear {
             editedTitle = item.title ?? ""
@@ -294,6 +302,14 @@ struct ClipPreviewOverlay: View {
             } else {
                 imageZoom = max(0.5, min(3.0, imageZoom + delta))
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: QuickPreviewPanelController.cancelEditingNotification)) { _ in
+            if isEditingText {
+                editedText = item.textContent ?? ""
+                isEditingText = false
+            }
+            editedTitle = item.title ?? ""
+            newTagText = ""
         }
         .onDisappear {
             editorFocusToken += 1
@@ -565,8 +581,8 @@ struct ClipPreviewOverlay: View {
                                         .padding(16)
                                 }
                             }
-                        } else if let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-                            // Full image still decoding in the background: show the small thumbnail meanwhile.
+                        } else if let thumb = store.storage.cachedThumbnail(item: item) {
+                            // Full image still decoding in the background: show the cached thumbnail without disk I/O.
                             Image(nsImage: thumb)
                                 .resizable()
                                 .scaledToFit()
@@ -906,9 +922,10 @@ struct ClipPreviewOverlay: View {
 
         case .code:
             let code = item.textContent ?? ""
-            let lang = SyntaxHighlighter.detectLanguage(code)
-            let lineCount = SmartDataDetector.lineCount(of: code)
-            let codeCurl = SmartDataDetector.parseCurlCommand(code)
+            let codeInsights = PreviewCodeInsights.cached(for: item)
+            let lang = codeInsights.language
+            let lineCount = codeInsights.lineCount
+            let codeCurl = codeInsights.parsedCurl
 
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -1085,7 +1102,7 @@ struct ClipPreviewOverlay: View {
 
                         Divider().opacity(0.35)
 
-                        Text(SyntaxHighlighter.highlight(code, maxLines: 400))
+                        Text(codeInsights.highlightedCode)
                             .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1376,7 +1393,7 @@ struct ClipPreviewOverlay: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if showMarkdownRendered,
-                               let renderedMD = try? AttributedString(markdown: rawText, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                               let renderedMD = insights.renderedMarkdown {
                                 Text(renderedMD)
                                     .font(.system(size: 13.5))
                                     .lineSpacing(4)
@@ -2036,6 +2053,18 @@ private final class PreviewTextInsights {
     /// Expanded once, so `{{uuid}}` / time tokens don't change on every re-render, and Copy copies what is shown.
     let templateExpansion: String?
     let isMarkdown: Bool
+    private let rawTextForMarkdown: String
+    private var cachedMarkdown: AttributedString??
+    var renderedMarkdown: AttributedString? {
+        if let cached = cachedMarkdown { return cached }
+        // Cap synchronous Markdown parsing so huge 500KB documents never hitch the main thread.
+        let sample = rawTextForMarkdown.utf8.count > 65_536
+            ? String(rawTextForMarkdown.prefix(65_536))
+            : rawTextForMarkdown
+        let parsed = try? AttributedString(markdown: sample, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        cachedMarkdown = .some(parsed)
+        return parsed
+    }
     let byteSize: String
     let extractedURLs: [String]
     let extractedEmails: [String]
@@ -2060,6 +2089,7 @@ private final class PreviewTextInsights {
         hasTemplate = isText && SnippetTemplateEngine.containsTemplate(rawText)
         templateExpansion = hasTemplate ? SnippetTemplateEngine.expand(rawText) : nil
         isMarkdown = isText && SmartDataDetector.looksLikeMarkdown(rawText)
+        rawTextForMarkdown = isMarkdown ? rawText : ""
         byteSize = ByteCountFormatter.string(fromByteCount: Int64(rawText.utf8.count), countStyle: .file)
         extractedURLs = isText ? SmartDataDetector.extractURLs(from: rawText) : []
         extractedEmails = isText ? SmartDataDetector.extractEmails(from: rawText) : []
@@ -2080,6 +2110,38 @@ private final class PreviewTextInsights {
             return hit
         }
         let computed = PreviewTextInsights(item: item, language: language)
+        cache.setObject(computed, forKey: key)
+        return computed
+    }
+}
+
+/// Cached code preview metadata + syntax-highlighted AttributedString, keyed by clip ID + contentHash.
+private final class PreviewCodeInsights {
+    let language: String
+    let lineCount: Int
+    let parsedCurl: ParsedCurlRequest?
+    let highlightedCode: AttributedString
+
+    private init(item: ClipItem) {
+        let code = item.textContent ?? ""
+        language = SyntaxHighlighter.detectLanguage(code)
+        lineCount = SmartDataDetector.lineCount(of: code)
+        parsedCurl = SmartDataDetector.parseCurlCommand(code)
+        highlightedCode = SyntaxHighlighter.highlight(code, maxLines: 400)
+    }
+
+    private static let cache: NSCache<NSString, PreviewCodeInsights> = {
+        let cache = NSCache<NSString, PreviewCodeInsights>()
+        cache.countLimit = 24
+        return cache
+    }()
+
+    static func cached(for item: ClipItem) -> PreviewCodeInsights {
+        let key = "\(item.id.uuidString)|\(item.contentHash)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        let computed = PreviewCodeInsights(item: item)
         cache.setObject(computed, forKey: key)
         return computed
     }

@@ -14,7 +14,10 @@ final class QuickPreviewPanelController: NSObject {
     nonisolated(unsafe) private var keyMonitor: Any?
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
     private var visibilityToken: Int = 0
+    private var isDismissing: Bool = false
     private var cancellables: Set<AnyCancellable> = []
+
+    nonisolated static let cancelEditingNotification = Notification.Name("klipra.quickPreviewCancelEditing")
 
     var isVisible: Bool {
         panel?.isVisible ?? false
@@ -73,6 +76,8 @@ final class QuickPreviewPanelController: NSObject {
             return
         }
         visibilityToken += 1
+        let wasDismissing = isDismissing
+        isDismissing = false
         let panel = ensurePanel()
         let finalFrame = computeTargetFrame()
 
@@ -98,8 +103,8 @@ final class QuickPreviewPanelController: NSObject {
         } else {
             let activeScreen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
             let switchedScreen = activeScreen != nil && panel.screen != activeScreen
-            let wasDismissing = panel.alphaValue < 0.99
-            if switchedScreen || wasDismissing {
+            let needsRestoreAlpha = wasDismissing || panel.alphaValue < 0.99
+            if switchedScreen || needsRestoreAlpha {
                 let needsMove = switchedScreen || !NSEqualRects(panel.frame, finalFrame)
                 if needsMove && reduceMotion {
                     panel.setFrame(finalFrame, display: true)
@@ -118,18 +123,28 @@ final class QuickPreviewPanelController: NSObject {
         installKeyMonitor()
     }
 
-    func hide() {
+    func hide(instantForPaste: Bool = false) {
         visibilityToken += 1
         let expectedToken = visibilityToken
         removeKeyMonitor()
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible else {
+            isDismissing = false
+            return
+        }
+        if instantForPaste {
+            isDismissing = false
+            panel.alphaValue = 0.0
+            panel.orderOut(nil)
+            return
+        }
+        isDismissing = true
         let reduceMotion = KlipraMotion.systemReduceMotion
         var endFrame = panel.frame
         if !reduceMotion {
             endFrame.origin.y -= 8
         }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduceMotion ? 0.09 : 0.13
+            ctx.duration = reduceMotion ? KlipraMotion.panelReduceMotionDuration : KlipraMotion.panelCancelDismissDuration
             ctx.timingFunction = KlipraMotion.panelDismissTimingFunction()
             panel.animator().alphaValue = 0.0
             if !reduceMotion {
@@ -138,9 +153,21 @@ final class QuickPreviewPanelController: NSObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.visibilityToken == expectedToken, self.store.previewClipID == nil else { return }
+                self.isDismissing = false
                 self.panel?.orderOut(nil)
                 if let timelinePanel = NSApp.windows.first(where: { $0 is QuickPastePanel && $0.isVisible }) {
                     timelinePanel.makeKeyAndOrderFront(nil)
+                } else {
+                    let otherKeyWindowVisible = NSApp.windows.contains {
+                        $0 !== self.panel && $0.isVisible && $0.canBecomeKey
+                    }
+                    if !otherKeyWindowVisible,
+                       NSApp.isActive,
+                       let prev = self.store.previouslyActiveApp,
+                       !prev.isTerminated,
+                       prev.bundleIdentifier != Bundle.main.bundleIdentifier {
+                        prev.activate(options: [])
+                    }
                 }
             }
         })
@@ -229,6 +256,9 @@ final class QuickPreviewPanelController: NSObject {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        if let textView = panel?.firstResponder as? NSTextView, textView.hasMarkedText() {
+            return event
+        }
         let isEditingText = (panel?.firstResponder is NSTextView)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let shortcuts = store.settings.shortcuts
@@ -281,8 +311,13 @@ final class QuickPreviewPanelController: NSObject {
         }
 
         switch event.keyCode {
-        case 53: // Escape -> Close preview
-            store.previewClipID = nil
+        case 53: // Escape -> Exit inline editing first, otherwise close preview
+            if isEditingText {
+                NotificationCenter.default.post(name: Self.cancelEditingNotification, object: nil)
+                panel?.makeFirstResponder(nil)
+            } else {
+                store.previewClipID = nil
+            }
             return nil
 
         case 13: // Cmd+W -> Close preview panel

@@ -28,6 +28,22 @@ final class ScreenshotWatcher {
     private var monitors: [DirectoryMonitor] = []
     private var activeSignature: (paths: [String], customPrefix: String?)?
     private let queue = DispatchQueue(label: "com.klipra.screenshot-watcher", qos: .utility)
+    private let stateLock = NSLock()
+    private var watchGeneration: UInt64 = 0
+
+    private func currentGeneration() -> UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return watchGeneration
+    }
+
+    @discardableResult
+    private func bumpGeneration() -> UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        watchGeneration &+= 1
+        return watchGeneration
+    }
 
     var onScreenshotDetected: ((URL) -> Void)?
 
@@ -123,6 +139,7 @@ final class ScreenshotWatcher {
             return
         }
         stop()
+        let generation = bumpGeneration()
         activeSignature = (paths, loweredPrefix)
 
         for directory in directories {
@@ -137,8 +154,8 @@ final class ScreenshotWatcher {
                 queue: queue
             )
             src.setEventHandler { [weak self, weak monitor] in
-                guard let self, let monitor else { return }
-                self.scanForNewScreenshots(in: monitor, loweredCustomPrefix: loweredPrefix)
+                guard let self, let monitor, self.currentGeneration() == generation else { return }
+                self.scanForNewScreenshots(in: monitor, loweredCustomPrefix: loweredPrefix, generation: generation)
             }
             // Capture `fd` directly by value so `close(fd)` still runs after `stop()` releases `monitor`.
             src.setCancelHandler {
@@ -151,6 +168,7 @@ final class ScreenshotWatcher {
     }
 
     func stop() {
+        bumpGeneration()
         activeSignature = nil
         for monitor in monitors {
             monitor.source?.cancel()
@@ -166,30 +184,31 @@ final class ScreenshotWatcher {
         return Set(entries.filter { Self.isLikelyScreenshotFilename($0, loweredCustomPrefix: loweredCustomPrefix) })
     }
 
-    private func scanForNewScreenshots(in monitor: DirectoryMonitor, loweredCustomPrefix: String?) {
+    private func scanForNewScreenshots(in monitor: DirectoryMonitor, loweredCustomPrefix: String?, generation: UInt64) {
         let current = currentImageFilenames(in: monitor.directory, loweredCustomPrefix: loweredCustomPrefix)
         let added = current.subtracting(monitor.knownFiles)
         monitor.knownFiles = current
 
         for filename in added {
             let fileURL = monitor.directory.appendingPathComponent(filename)
-            deliverScreenshotWithRetry(fileURL, retryDelays: [0.35, 0.9, 1.8, 3.2])
+            deliverScreenshotWithRetry(fileURL, retryDelays: [0.35, 0.9, 1.8, 3.2], generation: generation)
         }
     }
 
     /// Retries validating newly written screenshots with exponential backoff so large 5K Retina PNGs
     /// or iCloud Desktop flush delays are never dropped prematurely.
-    private func deliverScreenshotWithRetry(_ fileURL: URL, retryDelays: [TimeInterval]) {
+    private func deliverScreenshotWithRetry(_ fileURL: URL, retryDelays: [TimeInterval], generation: UInt64) {
         guard let delay = retryDelays.first else { return }
         let remaining = Array(retryDelays.dropFirst())
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self else { return }
+            guard let self, self.currentGeneration() == generation else { return }
             if Self.isReadableCompleteImage(at: fileURL) {
                 DispatchQueue.main.async { [weak self] in
-                    self?.onScreenshotDetected?(fileURL)
+                    guard let self, self.currentGeneration() == generation else { return }
+                    self.onScreenshotDetected?(fileURL)
                 }
             } else if !remaining.isEmpty {
-                self.deliverScreenshotWithRetry(fileURL, retryDelays: remaining)
+                self.deliverScreenshotWithRetry(fileURL, retryDelays: remaining, generation: generation)
             }
         }
     }

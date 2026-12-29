@@ -201,8 +201,8 @@ enum TextTransformer {
         }
     }
 
-    private static let markdownFenceRegex = try? NSRegularExpression(pattern: #"```[a-zA-Z0-9_-]*\n?"#, options: [])
-    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"!?\[([^\]]+)\]\([^\)]+\)"#, options: [])
+    private static let markdownFenceLineRegex = try? NSRegularExpression(pattern: #"^\s{0,3}```[^\r\n]*$"#, options: [])
+    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"!?\[([^\]]*)\]\([^\)]+\)"#, options: [])
     private static let markdownLinePrefixRegex = try? NSRegularExpression(pattern: #"^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+)"#, options: [.anchorsMatchLines])
     private static let urlUnreservedCharacters = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
@@ -225,16 +225,36 @@ enum TextTransformer {
     }
 
     private static func stripMarkdownSyntax(_ input: String) -> String {
-        var result = input
-        // Remove code fences while keeping inner code
-        result = replacingMatches(of: markdownFenceRegex, in: result, with: "")
-        // Convert markdown links [label](url) -> label
-        result = replacingMatches(of: markdownLinkRegex, in: result, with: "$1")
-        // Strip heading markers and blockquotes at start of lines
-        result = replacingMatches(of: markdownLinePrefixRegex, in: result, with: "")
-        // Strip bold/italic/inline code markers
-        result = replacingMatches(of: markdownEmphasisRegex, in: result, with: "$2$4")
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Walk line by line so fenced code blocks keep their inner `#` / `-` / `>` lines untouched while fence markers are removed.
+        let lines = splitLines(input)
+        var outLines: [String] = []
+        outLines.reserveCapacity(lines.count)
+        var inFence = false
+
+        for rawLine in lines {
+            let line = String(rawLine)
+            if let fenceRegex = markdownFenceLineRegex {
+                let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
+                if fenceRegex.firstMatch(in: line, options: [], range: nsRange) != nil {
+                    inFence.toggle()
+                    continue
+                }
+            }
+            if inFence {
+                outLines.append(line)
+            } else {
+                var cleaned = replacingMatches(of: markdownLinkRegex, in: line, with: "$1")
+                cleaned = replacingMatches(of: markdownLinePrefixRegex, in: cleaned, with: "")
+                // Run up to 3 passes for nested emphasis (`***bold italic***`, `**bold _italic_**`).
+                for _ in 0..<3 {
+                    let next = replacingMatches(of: markdownEmphasisRegex, in: cleaned, with: "$2$4")
+                    if next == cleaned { break }
+                    cleaned = next
+                }
+                outLines.append(cleaned)
+            }
+        }
+        return outLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func identifierWords(from input: String) -> [String] {

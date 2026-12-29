@@ -16,11 +16,10 @@ extension NotchShelfView {
             Group {
                 switch item.type {
                 case .image, .screenshot:
-                    // Drawn at most 180×98 pt: the 480 px thumbnail is sharp enough, so skip decoding the full image.
-                    if let fullImg = store.storage.cachedImage(filename: item.imageFilename)
-                        ?? store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
-                        HStack(spacing: 10) {
-                            Image(nsImage: fullImg)
+                    // Drawn at most 180×98 pt: use cached full image or async-decoded thumbnail (zero main-thread disk I/O).
+                    HStack(spacing: 10) {
+                        if let cachedFull = store.storage.cachedImage(filename: item.imageFilename) {
+                            Image(nsImage: cachedFull)
                                 .resizable()
                                 .scaledToFit()
                                 .frame(maxWidth: 180, maxHeight: 98)
@@ -29,27 +28,44 @@ extension NotchShelfView {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
                                 )
-                            if let ocr = item.ocrText, !ocr.isEmpty {
-                                ScrollView {
-                                    Text(ocr)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.white.opacity(0.86))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .textSelection(.enabled)
-                                }
-                            } else {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.displayTitle)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.92))
-                                    if let res = item.resolutionText {
-                                        Text(res)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(.white.opacity(0.60))
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            ClipThumbnailImage(item: item, storage: store.storage) { thumb in
+                                Image(nsImage: thumb)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: 180, maxHeight: 98)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                                    )
+                            } placeholder: {
+                                Image(systemName: item.type.systemImage)
+                                    .font(.system(size: 20, weight: .light))
+                                    .foregroundStyle(.white.opacity(0.45))
+                                    .frame(width: 96, height: 64)
                             }
+                        }
+                        if let ocr = item.ocrText, !ocr.isEmpty {
+                            ScrollView {
+                                Text(ocr)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.white.opacity(0.86))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.displayTitle)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                if let res = item.resolutionText {
+                                    Text(res)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.60))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
 

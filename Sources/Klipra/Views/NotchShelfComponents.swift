@@ -146,10 +146,6 @@ struct NotchDropZoneTile: View {
                 isHovered = hovering
             }
         }
-        .onDisappear {
-            isHovered = false
-            dashPhase = 0
-        }
     }
 
     private func syncMarchingAnts(targeted: Bool, reduced: Bool) {
@@ -280,6 +276,97 @@ struct NotchTileMiniActionButton: View {
 
 // MARK: - Redesigned Interactive Notch Clip Tile
 
+/// Isolated file-tile preview so only `.file` tiles re-render when `NotchFileThumbnailCache` finishes generating a thumbnail.
+private struct NotchFileTilePreview: View {
+    @ObservedObject private var fileThumbnails = NotchFileThumbnailCache.shared
+    let path: String
+    let totalCount: Int
+    let tileWidth: CGFloat
+    let previewHeight: CGFloat
+    let tileAccent: Color
+
+    var body: some View {
+        let ext = URL(fileURLWithPath: path).pathExtension.uppercased()
+        let extraCount = max(0, totalCount - 1)
+        if let fileThumb = fileThumbnails.thumbnail(for: path) {
+            ZStack(alignment: .bottomLeading) {
+                Image(nsImage: fileThumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: tileWidth, height: previewHeight)
+                    .clipped()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.45)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+                HStack(spacing: 4) {
+                    if !ext.isEmpty {
+                        Text(ext)
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(.black.opacity(0.62), in: Capsule())
+                    }
+                    if extraCount > 0 {
+                        Text("+\(extraCount)")
+                            .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(tileAccent.opacity(0.85), in: Capsule())
+                    }
+                }
+                .padding(5)
+            }
+        } else {
+            VStack(spacing: 4) {
+                ZStack {
+                    if extraCount > 0 {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                            .frame(width: 30, height: 34)
+                            .rotationEffect(.degrees(-8))
+                            .offset(x: -5, y: 1)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.white.opacity(0.14))
+                            .frame(width: 30, height: 34)
+                            .rotationEffect(.degrees(7))
+                            .offset(x: 5, y: 1)
+                    }
+                    Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 38, height: 38)
+                }
+                HStack(spacing: 4) {
+                    if !ext.isEmpty {
+                        Text(ext)
+                            .font(.system(size: 8.2, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                    if extraCount > 0 {
+                        Text("×\(totalCount)")
+                            .font(.system(size: 8.2, weight: .heavy, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(tileAccent.opacity(0.78), in: Capsule())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.03))
+        }
+    }
+}
+
 /// Line counts for code tiles, computed once per clip content instead of on every tile render (code clips can
 /// hold up to 500K characters). Keyed by clip ID + content hash, which changes on every edit.
 @MainActor
@@ -300,8 +387,6 @@ enum NotchTileLineCountCache {
 
 struct NotchClipTile: View {
     @EnvironmentObject private var store: ClipboardStore
-    /// Re-renders file tiles when their thumbnail finishes generating in the background.
-    @ObservedObject private var fileThumbnails = NotchFileThumbnailCache.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ClipItem
     let tileWidth: CGFloat
@@ -403,12 +488,12 @@ struct NotchClipTile: View {
             }
             .frame(width: tileWidth, height: tileHeight)
             .background(tileBackgroundFill)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.tile, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: KlipraTheme.Radius.tile, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(isSelected || isHovered ? 0.28 : 0.10), Color.white.opacity(0.0)],
+                            colors: [Color.white.opacity(isSelected || isHovered ? 0.24 : 0.09), Color.white.opacity(0.0)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -417,33 +502,34 @@ struct NotchClipTile: View {
                     .allowsHitTesting(false)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(borderStrokeColor, lineWidth: (isSelected || isRecentlyPasted || isPinSparkling) ? 1.5 : 0.8)
+                RoundedRectangle(cornerRadius: KlipraTheme.Radius.tile, style: .continuous)
+                    .strokeBorder(borderStrokeColor, lineWidth: (isSelected || isRecentlyPasted || isPinSparkling) ? 1.35 : 0.75)
             )
             .shadow(
                 color: tileShadowColor,
-                radius: isSelected ? 7 : (isHovered ? 5 : 0),
-                y: isSelected ? 2.5 : 1.5
+                radius: isSelected ? 6 : (isHovered ? 4 : 0),
+                y: isSelected ? 2 : 1.5
             )
         }
         .offset(y: (isHovered && !isRecentlyPasted && !reduceMotion) ? -2 : 0)
         .scaleEffect(reduceMotion ? 1.0 : tileScale)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isHovered)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
+        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovered)
+        .animation(KlipraMotion.selectionSnap(reduceMotion: reduceMotion), value: isSelected)
         .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: isRecentlyPasted)
-        .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: isPinSparkling)
+        .animation(KlipraMotion.structural(reduceMotion: reduceMotion), value: isPinSparkling)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.type.localizedName(in: store.settings.language)): \(item.displayTitle)")
         .accessibilityHint(store.t(.notchModifierClickHint))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.tile, style: .continuous))
         .help("\(item.displayTitle)\n\(store.t(.notchModifierClickHint))")
         .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
             if hovering {
+                guard KlipraInputArbitrator.shared.shouldAcceptPointerHover() else { return }
+                if !isHovered { isHovered = true }
                 onSelect()
+            } else if isHovered {
+                isHovered = false
             }
         }
         .onDisappear { isHovered = false }
@@ -461,7 +547,7 @@ struct NotchClipTile: View {
             Divider()
             Button(store.t(.delete), role: .destructive) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                withAnimation(KlipraMotion.contentSwitch) {
+                withAnimation(KlipraMotion.structural(reduceMotion: reduceMotion)) {
                     store.deleteClip(item)
                 }
             }
@@ -672,7 +758,7 @@ struct NotchClipTile: View {
             }
 
         case .image, .screenshot:
-            if let thumb = store.storage.loadThumbnail(item: item, allowFullImageFallback: false) {
+            ClipThumbnailImage(item: item, storage: store.storage) { thumb in
                 ZStack(alignment: .bottomLeading) {
                     Image(nsImage: thumb)
                         .resizable()
@@ -695,7 +781,7 @@ struct NotchClipTile: View {
                             .transition(.opacity)
                     }
                 }
-            } else {
+            } placeholder: {
                 Image(systemName: item.type.systemImage)
                     .font(.system(size: 20))
                     .foregroundStyle(.white.opacity(0.55))
@@ -713,84 +799,13 @@ struct NotchClipTile: View {
 
         case .file:
             if let paths = item.filePaths, let path = paths.first {
-                let ext = URL(fileURLWithPath: path).pathExtension.uppercased()
-                let extraCount = max(0, paths.count - 1)
-                if let fileThumb = fileThumbnails.thumbnail(for: path) {
-                    ZStack(alignment: .bottomLeading) {
-                        Image(nsImage: fileThumb)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: tileWidth, height: previewHeight)
-                            .clipped()
-                        LinearGradient(
-                            colors: [.clear, .black.opacity(0.45)],
-                            startPoint: .center,
-                            endPoint: .bottom
-                        )
-                        HStack(spacing: 4) {
-                            if !ext.isEmpty {
-                                Text(ext)
-                                    .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(.black.opacity(0.62), in: Capsule())
-                            }
-                            if extraCount > 0 {
-                                Text("+\(extraCount)")
-                                    .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(tileAccent.opacity(0.85), in: Capsule())
-                            }
-                        }
-                        .padding(5)
-                    }
-                } else {
-                    VStack(spacing: 4) {
-                        ZStack {
-                            if extraCount > 0 {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.white.opacity(0.10))
-                                    .frame(width: 30, height: 34)
-                                    .rotationEffect(.degrees(-8))
-                                    .offset(x: -5, y: 1)
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.white.opacity(0.14))
-                                    .frame(width: 30, height: 34)
-                                    .rotationEffect(.degrees(7))
-                                    .offset(x: 5, y: 1)
-                            }
-                            Image(nsImage: MediaUtilities.cachedFileIcon(forPath: path))
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 38, height: 38)
-                        }
-                        HStack(spacing: 4) {
-                            if !ext.isEmpty {
-                                Text(ext)
-                                    .font(.system(size: 8.2, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.78))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(Color.white.opacity(0.12), in: Capsule())
-                            }
-                            if extraCount > 0 {
-                                Text("×\(paths.count)")
-                                    .font(.system(size: 8.2, weight: .heavy, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(tileAccent.opacity(0.78), in: Capsule())
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.white.opacity(0.03))
-                }
+                NotchFileTilePreview(
+                    path: path,
+                    totalCount: paths.count,
+                    tileWidth: tileWidth,
+                    previewHeight: previewHeight,
+                    tileAccent: tileAccent
+                )
             }
 
         case .link:
@@ -831,15 +846,18 @@ struct NotchClipTile: View {
             let langTag = SyntaxHighlighter.detectLanguage(codeRaw).uppercased()
             let lineCount = NotchTileLineCountCache.lineCount(for: item)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 3.5) {
-                    Circle().fill(Color(hex: "#FF5F56") ?? .red).frame(width: 5, height: 5)
-                    Circle().fill(Color(hex: "#FFBD2E") ?? .yellow).frame(width: 5, height: 5)
-                    Circle().fill(Color(hex: "#27C93F") ?? .green).frame(width: 5, height: 5)
+                HStack(spacing: 4) {
+                    Text(langTag)
+                        .font(.system(size: 7.4, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     Spacer()
-                    Text("\(langTag) · \(lineCount)L")
-                        .font(.system(size: 7.2, weight: .bold, design: .monospaced))
+                    Text("\(lineCount)L")
+                        .font(.system(size: 7.2, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.50))
+                        .foregroundStyle(.white.opacity(0.42))
                 }
                 if isSensitiveSecret {
                     secretPlaceholder
@@ -850,13 +868,13 @@ struct NotchClipTile: View {
                 } else {
                     Text(highlightedPreviewText(codeRaw))
                         .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#C4B5FD") ?? .white.opacity(0.84))
+                        .foregroundStyle(Color.white.opacity(0.84))
                         .lineLimit(4)
                 }
             }
             .padding(7)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(red: 0.08, green: 0.08, blue: 0.12))
+            .background(Color.white.opacity(0.035))
 
         case .text:
             if isSensitiveSecret {

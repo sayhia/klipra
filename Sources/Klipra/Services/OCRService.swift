@@ -3,6 +3,9 @@ import ImageIO
 import Vision
 
 enum OCRService {
+    /// Serial queue so batch image drops / rapid screenshots never spawn unbounded concurrent Vision ML pipelines.
+    private static let ocrQueue = DispatchQueue(label: "com.local.klipra.ocr", qos: .utility)
+
     /// Normalizes raw OCR lines by trimming trailing whitespace and collapsing runs of empty lines.
     static func cleanRecognizedLines(_ lines: [String]) -> String? {
         var cleaned: [String] = []
@@ -30,7 +33,7 @@ enum OCRService {
     /// decoding entirely off the caller's executor.
     static func recognizeText(in imageURL: URL) async -> String? {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            ocrQueue.async {
                 guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
                     continuation.resume(returning: nil)
                     return

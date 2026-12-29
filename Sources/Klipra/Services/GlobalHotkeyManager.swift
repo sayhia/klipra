@@ -24,6 +24,7 @@ enum GlobalHotkeyAction: UInt32 {
     }
 }
 
+@MainActor
 final class GlobalHotkeyManager {
     private static let signature: OSType = 0x4B4C5052 // "KLPR"
     private static let quickSlotDigitCodes: [(Int, GlobalHotkeyAction)] = [
@@ -37,14 +38,19 @@ final class GlobalHotkeyManager {
         (kVK_ANSI_8, .quickPasteSlot8),
         (kVK_ANSI_9, .quickPasteSlot9)
     ]
-    private var hotKeyRefs: [EventHotKeyRef] = []
-    private var eventHandlerRef: EventHandlerRef?
+    nonisolated(unsafe) private var hotKeyRefs: [EventHotKeyRef] = []
+    nonisolated(unsafe) private var eventHandlerRef: EventHandlerRef?
 
     var onAction: ((GlobalHotkeyAction) -> Void)?
     private var lastRegisteredShortcuts: CustomShortcuts = CustomShortcuts()
     private var hasRegisteredShortcuts: Bool = false
+    private var isSuspendedForRecording: Bool = false
 
     func register(shortcuts: CustomShortcuts) {
+        if isSuspendedForRecording {
+            lastRegisteredShortcuts = shortcuts
+            return
+        }
         if hasRegisteredShortcuts && shortcuts == lastRegisteredShortcuts {
             return
         }
@@ -66,6 +72,8 @@ final class GlobalHotkeyManager {
     }
 
     func setSuspendedForRecording(_ suspended: Bool) {
+        guard isSuspendedForRecording != suspended else { return }
+        isSuspendedForRecording = suspended
         if suspended {
             unregisterAll()
         } else {
@@ -82,7 +90,9 @@ final class GlobalHotkeyManager {
     }
 
     deinit {
-        unregisterAll()
+        for ref in hotKeyRefs {
+            UnregisterEventHotKey(ref)
+        }
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
         }

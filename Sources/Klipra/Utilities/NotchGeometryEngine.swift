@@ -14,6 +14,9 @@ struct NotchScreenMetrics: Equatable {
     /// "automatically hide the menu bar" and a hidden or side Dock have `visibleFrame == frame` all the time,
     /// and would otherwise never see the collapsed pill. Defaults to true for pure-geometry callers and tests.
     var hasScreenCoveringAppWindow: Bool = true
+    /// On hardware-notched MacBooks, native full-screen Spaces still reserve `safeAreaTop` (or cover the full
+    /// frame), so a separate flag tracks whether an actual full-screen app window covers the display.
+    var hasNotchFullScreenWindow: Bool = false
 
     var hasHardwareNotch: Bool { safeAreaTop > 0 }
 
@@ -23,10 +26,22 @@ struct NotchScreenMetrics: Equatable {
         return topDelta < 1.0 && visibleFrame.height >= frame.height - 2.0
     }
 
-    /// Detects native macOS full-screen apps / video players on a non-notch display: the menu bar is hidden
-    /// AND an app window fills the screen.
+    /// True when the Dock is not reserving space on this notched display (prerequisite for a native full-screen Space).
+    private var isNotchFullScreenCandidate: Bool {
+        guard hasHardwareNotch else { return false }
+        let noDock = abs(visibleFrame.minY - frame.minY) < 1.0 && abs(visibleFrame.width - frame.width) < 1.0
+        let coversFull = abs(frame.maxY - visibleFrame.maxY) < 1.0
+        let coversBelowNotch = abs((frame.maxY - safeAreaTop) - visibleFrame.maxY) < 2.0
+        return noDock && (coversFull || coversBelowNotch)
+    }
+
+    /// Detects native macOS full-screen apps / video players:
+    /// - Non-notch displays: menu bar is hidden AND an app window fills the screen.
+    /// - Hardware-notched displays: Dock is absent AND an app window fills the full or below-notch region.
     var isLikelyFullScreen: Bool {
-        guard !hasHardwareNotch else { return false }
+        if hasHardwareNotch {
+            return isNotchFullScreenCandidate && hasNotchFullScreenWindow
+        }
         return isMenuBarHidden && hasScreenCoveringAppWindow
     }
 
@@ -56,18 +71,20 @@ struct NotchScreenMetrics: Equatable {
         )
         // Only pay for the window-list query when the cheap geometry test already suggests full screen.
         if !metrics.hasHardwareNotch && metrics.isMenuBarHidden {
-            metrics.hasScreenCoveringAppWindow = screenHasCoveringAppWindow(screen)
+            metrics.hasScreenCoveringAppWindow = screenHasCoveringAppWindow(screen, safeAreaTop: 0)
+        } else if metrics.hasHardwareNotch && metrics.isNotchFullScreenCandidate {
+            metrics.hasNotchFullScreenWindow = screenHasCoveringAppWindow(screen, safeAreaTop: safeTop)
         }
         return metrics
     }
 
     @MainActor private static var coveringWindowCache: [CGDirectDisplayID: (time: CFAbsoluteTime, value: Bool)] = [:]
 
-    /// Looks for an on-screen, normal-level (layer 0) window of another app whose bounds match the screen.
-    /// Window bounds and layers are readable without Screen Recording permission. Cached for 0.5 s because the
-    /// notch hot-zone logic evaluates screen metrics on mouse movement.
+    /// Looks for a visible, normal-level (layer 0) window of another app whose bounds fill the screen
+    /// (or the below-notch region on a notched display). Window bounds and layers are readable without
+    /// Screen Recording permission. Cached for 0.5 s because hover tracking evaluates screen metrics frequently.
     @MainActor
-    private static func screenHasCoveringAppWindow(_ screen: NSScreen) -> Bool {
+    private static func screenHasCoveringAppWindow(_ screen: NSScreen, safeAreaTop: CGFloat) -> Bool {
         let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         let now = CFAbsoluteTimeGetCurrent()
         if let cached = coveringWindowCache[displayID], now - cached.time < 0.5 {
@@ -87,10 +104,22 @@ struct NotchScreenMetrics: Equatable {
         let covered = windows.contains { info in
             guard (info[kCGWindowLayer as String] as? Int) == 0,
                   (info[kCGWindowOwnerPID as String] as? pid_t) != ownPID,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1.0) > 0,
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict) else { return false }
-            return abs(bounds.minX - screenRectCG.minX) < 1 && abs(bounds.minY - screenRectCG.minY) < 1
-                && abs(bounds.width - screenRectCG.width) < 1 && abs(bounds.height - screenRectCG.height) < 1
+            let matchesFull = abs(bounds.minX - screenRectCG.minX) < 1
+                && abs(bounds.minY - screenRectCG.minY) < 1
+                && abs(bounds.width - screenRectCG.width) < 1
+                && abs(bounds.height - screenRectCG.height) < 1
+            if matchesFull { return true }
+            if safeAreaTop > 0 {
+                let belowNotchHeight = screenRectCG.height - safeAreaTop
+                return abs(bounds.minX - screenRectCG.minX) < 1
+                    && abs(bounds.minY - (screenRectCG.minY + safeAreaTop)) < 2
+                    && abs(bounds.width - screenRectCG.width) < 1
+                    && abs(bounds.height - belowNotchHeight) < 2
+            }
+            return false
         }
         coveringWindowCache[displayID] = (now, covered)
         return covered
@@ -286,7 +315,7 @@ enum NotchGeometryEngine {
             panelHeight = 26
             interactiveTopHeight = 9
         } else {
-            let notchAwareWidth = hasNotch ? max(312, screen.hardwareNotchWidth + 136) : 204
+            let notchAwareWidth = hasNotch ? max(324, screen.hardwareNotchWidth + 152) : 212
             let magneticExtraW: CGFloat = request.isHoveringPill ? 16 : (request.isMagneticNear ? 10 : 0)
             let magneticExtraH: CGFloat = request.isHoveringPill ? 3.5 : (request.isMagneticNear ? 2.5 : 0)
             shellWidth = min(notchAwareWidth + magneticExtraW, maxSafeShellWidth)

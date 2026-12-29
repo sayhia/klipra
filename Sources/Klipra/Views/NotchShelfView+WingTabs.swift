@@ -143,8 +143,7 @@ extension NotchShelfView {
                                         withAnimation(motionAnim) { store.toggleInPasteQueue(item) }
                                     },
                                     onPreview: {
-                                        store.selectClipIfNeeded(item.id)
-                                        store.previewClipID = item.id
+                                        onPreviewRequest(item)
                                     },
                                     dragProvider: { notchItemDragProvider(for: item) }
                                 )
@@ -204,7 +203,13 @@ extension NotchShelfView {
                 ) {
                     withAnimation(motionAnim) {
                         notchModel.showSearchField.toggle()
-                        if notchModel.showSearchField { notchModel.searchFocusTick += 1 }
+                        if notchModel.showSearchField {
+                            notchModel.searchFocusTick += 1
+                        } else {
+                            notchModel.searchQuery = ""
+                            notchModel.quickTypeFilter = nil
+                            isSearchFocused = false
+                        }
                     }
                 }
                 Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.6, height: 11)

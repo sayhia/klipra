@@ -43,6 +43,12 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
 
+# Generate external dSYM bundle for crash log symbolication without bloating the distributed .app
+if command -v dsymutil >/dev/null 2>&1; then
+  rm -rf "$BUILD_DIR/$APP_NAME.app.dSYM"
+  dsymutil "$MACOS_DIR/$APP_NAME" -o "$BUILD_DIR/$APP_NAME.app.dSYM" 2>/dev/null || true
+fi
+
 # Generate crisp native macOS AppIcon.icns directly in Swift (PNG-backed ICNS)
 swift - "$RESOURCES_DIR/AppIcon.icns" << 'SWIFT_EOF'
 import AppKit
@@ -176,6 +182,8 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Klipra uses Apple Events to re-activate your previous application before pasting selected clipboard items.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 Klipra. All rights reserved.</string>
     <key>NSHighResolutionCapable</key>

@@ -2,10 +2,25 @@ import AppKit
 import SwiftUI
 import WebKit
 
-struct VisualEffectBackground: NSViewRepresentable {
+struct VisualEffectBackground: View {
     var material: NSVisualEffectView.Material = .hudWindow
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
     var state: NSVisualEffectView.State = .active
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            VisualEffectRepresentable(material: material, blendingMode: blendingMode, state: state)
+        }
+    }
+}
+
+private struct VisualEffectRepresentable: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode
+    var state: NSVisualEffectView.State
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -19,6 +34,45 @@ struct VisualEffectBackground: NSViewRepresentable {
         if nsView.material != material { nsView.material = material }
         if nsView.blendingMode != blendingMode { nsView.blendingMode = blendingMode }
         if nsView.state != state { nsView.state = state }
+    }
+}
+
+/// Memory-first async thumbnail loader: returns instantly on cache hit and decodes off the main thread on miss,
+/// preventing scroll hitches when browsing screenshot-heavy histories.
+struct ClipThumbnailImage<Content: View, Placeholder: View>: View {
+    let item: ClipItem
+    let storage: StorageManager
+    @ViewBuilder let content: (NSImage) -> Content
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loaded: (filename: String, image: NSImage)?
+
+    private var cachedOrLoaded: NSImage? {
+        if let cached = storage.cachedThumbnail(item: item) {
+            return cached
+        }
+        if let thumb = item.thumbnailFilename, let loaded, loaded.filename == thumb {
+            return loaded.image
+        }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let image = cachedOrLoaded {
+                content(image)
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: item.thumbnailFilename) {
+            guard let thumb = item.thumbnailFilename, storage.cachedThumbnail(item: item) == nil else {
+                return
+            }
+            if let img = await storage.loadThumbnailAsync(item: item), !Task.isCancelled {
+                loaded = (thumb, img)
+            }
+        }
     }
 }
 
@@ -133,15 +187,149 @@ func makeIsolatedHostingContainer<Content: View>(
     return container
 }
 
-// MARK: - Unified Motion Tokens & Micro-Interaction Primitives (Rounds 201-203)
+// MARK: - Unified Design Tokens (Klipra Precision Liquid System)
+
+enum KlipraTheme {
+    enum Radius {
+        static let panel: CGFloat = 20
+        static let preview: CGFloat = 18
+        static let card: CGFloat = 14
+        static let tile: CGFloat = 13
+        static let control: CGFloat = 9
+        static let chip: CGFloat = 7
+        static let badge: CGFloat = 5
+    }
+
+    static func panelBackdropTint(isDark: Bool, reduceTransparency: Bool = false) -> Color {
+        if reduceTransparency {
+            return isDark
+                ? Color(red: 0.085, green: 0.088, blue: 0.102)
+                : Color(red: 0.965, green: 0.968, blue: 0.976)
+        }
+        return isDark
+            ? Color(red: 0.075, green: 0.078, blue: 0.092).opacity(0.76)
+            : Color(red: 0.975, green: 0.978, blue: 0.988).opacity(0.84)
+    }
+
+    static func popoverBackdropTint(isDark: Bool, reduceTransparency: Bool = false) -> Color {
+        if reduceTransparency {
+            return isDark
+                ? Color(red: 0.092, green: 0.096, blue: 0.110)
+                : Color(red: 0.975, green: 0.978, blue: 0.984)
+        }
+        return isDark
+            ? Color(red: 0.082, green: 0.085, blue: 0.100).opacity(0.82)
+            : Color(red: 0.985, green: 0.987, blue: 0.992).opacity(0.88)
+    }
+
+    static func cardSurface(isDark: Bool, isSelected: Bool, isHovered: Bool, reduceTransparency: Bool = false) -> Color {
+        if reduceTransparency {
+            if isDark {
+                if isSelected { return Color(red: 0.175, green: 0.180, blue: 0.205) }
+                if isHovered { return Color(red: 0.150, green: 0.155, blue: 0.178) }
+                return Color(red: 0.125, green: 0.130, blue: 0.148)
+            } else {
+                return Color.white
+            }
+        }
+        if isDark {
+            if isSelected { return Color(red: 0.155, green: 0.160, blue: 0.182).opacity(0.96) }
+            if isHovered { return Color(red: 0.135, green: 0.140, blue: 0.160).opacity(0.94) }
+            return Color(red: 0.115, green: 0.120, blue: 0.138).opacity(0.90)
+        } else {
+            if isSelected { return Color.white.opacity(0.98) }
+            if isHovered { return Color.white.opacity(0.95) }
+            return Color.white.opacity(0.88)
+        }
+    }
+
+    static func hairline(isDark: Bool, increasedContrast: Bool = false) -> Color {
+        if increasedContrast {
+            return isDark ? Color.white.opacity(0.28) : Color.black.opacity(0.24)
+        }
+        return isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075)
+    }
+
+    static func subtleFill(isDark: Bool) -> Color {
+        isDark ? Color.white.opacity(0.065) : Color.black.opacity(0.04)
+    }
+
+    static func hoverFill(isDark: Bool) -> Color {
+        isDark ? Color.white.opacity(0.115) : Color.black.opacity(0.075)
+    }
+}
+
+// MARK: - Keyboard vs. Pointer Input Mode Arbitrator (Zero Hover-Jump During Key Navigation)
+
+enum KlipraInputMode: Equatable {
+    case keyboard
+    case pointer
+}
+
+/// Arbitrates keyboard vs. mouse hover selection across Timeline, Notch Shelf, and Menu Bar.
+/// Entering keyboard navigation locks out stationary hover events until the pointer genuinely
+/// translates more than `pointerUnlockDistance` (3 pt), preventing selection jitter during scroll.
+@MainActor
+final class KlipraInputArbitrator {
+    static let shared = KlipraInputArbitrator()
+    static let pointerUnlockDistance: CGFloat = 3.0
+
+    private(set) var mode: KlipraInputMode = .pointer
+    private var lockedPointerLocation: NSPoint = .zero
+
+    init() {}
+
+    func registerKeyboardNavigation(currentMouseLocation: NSPoint = NSEvent.mouseLocation) {
+        mode = .keyboard
+        lockedPointerLocation = currentMouseLocation
+    }
+
+    func registerPointerInteraction(currentMouseLocation: NSPoint = NSEvent.mouseLocation) {
+        mode = .pointer
+        lockedPointerLocation = currentMouseLocation
+    }
+
+    /// Returns `true` if a hover event should update selection, unlocking `.keyboard` mode only
+    /// once the physical pointer has moved more than 3 pt from its position when keyboard nav began.
+    func shouldAcceptPointerHover(currentMouseLocation: NSPoint = NSEvent.mouseLocation) -> Bool {
+        if mode == .pointer {
+            return true
+        }
+        let dx = currentMouseLocation.x - lockedPointerLocation.x
+        let dy = currentMouseLocation.y - lockedPointerLocation.y
+        if hypot(dx, dy) > Self.pointerUnlockDistance {
+            mode = .pointer
+            lockedPointerLocation = currentMouseLocation
+            return true
+        }
+        return false
+    }
+}
+
+// MARK: - Unified Motion Tokens & Micro-Interaction Primitives
 
 enum KlipraMotion {
     static let hover: Animation = .easeOut(duration: 0.12)
     static let micro: Animation = .easeOut(duration: 0.14)
+    static let iconMorph: Animation = .easeOut(duration: 0.15)
     static let contentSwitch: Animation = .easeOut(duration: 0.16)
-    static let snappySpring: Animation = .spring(response: 0.24, dampingFraction: 0.84)
-    static let gentleSpring: Animation = .spring(response: 0.30, dampingFraction: 0.86)
-    static let detentSpring: Animation = .spring(response: 0.16, dampingFraction: 0.76)
+    /// Instant/ultra-crisp highlight transition for high-frequency list/card selection (zero trailing blur).
+    static let selectionSnap: Animation = .easeOut(duration: 0.05)
+    /// Critically damped structural spring for delete / pin / reorder (220ms, bounce: 0).
+    static let structuralSpring: Animation = .spring(duration: 0.22, bounce: 0.0)
+    /// Critically damped slider spring for tab / collection pills (200ms, bounce: 0).
+    static let tabSliderSpring: Animation = .spring(duration: 0.20, bounce: 0.0)
+    static let snappySpring: Animation = .spring(duration: 0.20, bounce: 0.0)
+    static let gentleSpring: Animation = .spring(duration: 0.24, bounce: 0.0)
+    static let detentSpring: Animation = .spring(duration: 0.16, bounce: 0.08)
+    /// Organic Dynamic Island expand/collapse curves (hydraulic unfold, critically damped close).
+    static let notchExpandSpring: Animation = .spring(duration: 0.34, bounce: 0.12)
+    static let notchCollapseSpring: Animation = .spring(duration: 0.24, bounce: 0.0)
+    static let notchMagneticSpring: Animation = .spring(duration: 0.22, bounce: 0.06)
+
+    static let panelSummonDuration: TimeInterval = 0.20
+    static let panelCancelDismissDuration: TimeInterval = 0.13
+    static let panelReduceMotionDuration: TimeInterval = 0.09
 
     static func hover(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : hover
@@ -149,6 +337,22 @@ enum KlipraMotion {
 
     static func micro(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : micro
+    }
+
+    static func iconMorph(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? .easeOut(duration: 0.09) : iconMorph
+    }
+
+    static func selectionSnap(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : selectionSnap
+    }
+
+    static func structural(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.09) : structuralSpring
+    }
+
+    static func tabSlider(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.09) : tabSliderSpring
     }
 
     static func contentSwitch(reduceMotion: Bool) -> Animation? {
@@ -168,11 +372,11 @@ enum KlipraMotion {
     }
 
     static func styleSwitch(reduceMotion: Bool) -> Animation {
-        reduceMotion ? micro : .easeInOut(duration: 0.22)
+        reduceMotion ? micro : .easeInOut(duration: 0.20)
     }
 
-    static let ambientGlow: Animation = .easeInOut(duration: 0.35)
-    static let ambientAura: Animation = .easeInOut(duration: 0.42)
+    static let ambientGlow: Animation = .easeInOut(duration: 0.30)
+    static let ambientAura: Animation = .easeInOut(duration: 0.34)
     static let equalizerPulse: Animation = .easeInOut(duration: 0.48).repeatForever(autoreverses: true)
     static let recordingBreath: Animation = .easeInOut(duration: 1.4).repeatForever(autoreverses: true)
     static let statusPulse: Animation = .easeOut(duration: 1.25).repeatForever(autoreverses: false)
@@ -181,13 +385,18 @@ enum KlipraMotion {
     static func shellExpandedTransition(isLinear: Bool, reduceMotion: Bool) -> AnyTransition {
         if isLinear || reduceMotion {
             return .asymmetric(
-                insertion: .opacity.combined(with: .offset(y: reduceMotion ? 0 : -4)).animation(.easeOut(duration: 0.14)),
-                removal: .opacity.animation(.easeIn(duration: 0.10))
+                insertion: .opacity.animation(.easeOut(duration: 0.13)),
+                removal: .opacity.animation(.easeIn(duration: 0.08))
             )
         }
         return .asymmetric(
-            insertion: .opacity.animation(.easeOut(duration: 0.20).delay(0.03)),
-            removal: .opacity.animation(.easeIn(duration: 0.11))
+            insertion: .opacity
+                .combined(with: .offset(y: -6))
+                .combined(with: .scale(scale: 0.97, anchor: .top))
+                .animation(.spring(duration: 0.30, bounce: 0.06).delay(0.035)),
+            removal: .opacity
+                .combined(with: .scale(scale: 0.97, anchor: .top))
+                .animation(.easeIn(duration: 0.10))
         )
     }
 
@@ -196,17 +405,17 @@ enum KlipraMotion {
             return .opacity.animation(.easeOut(duration: 0.10))
         }
         return .asymmetric(
-            insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.08)),
-            removal: .opacity.animation(.easeIn(duration: 0.09))
+            insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.08)),
+            removal: .opacity.animation(.easeIn(duration: 0.07))
         )
     }
 
     static func panelTimingFunction() -> CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+        CAMediaTimingFunction(controlPoints: 0.23, 1.0, 0.32, 1.0)
     }
 
     static func panelDismissTimingFunction() -> CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: 0.4, 0.0, 1.0, 1.0)
+        CAMediaTimingFunction(controlPoints: 0.23, 1.0, 0.32, 1.0)
     }
 
     static func scaleFade(scale: CGFloat = 0.88, anchor: UnitPoint = .center, reduceMotion: Bool) -> AnyTransition {
@@ -306,21 +515,27 @@ struct KlipraShakeEffect: GeometryEffect {
 /// Subtle adaptive glass rim stroke giving floating HUDs refined top-edge specular separation.
 struct KlipraGlassRimOverlay: View {
     let cornerRadius: CGFloat
-    var lineWidth: CGFloat = 0.9
+    var lineWidth: CGFloat = 0.85
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
         let isDark = colorScheme == .dark
+        let highContrast = colorSchemeContrast == .increased
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .strokeBorder(
                 LinearGradient(
-                    colors: isDark
-                        ? [Color.white.opacity(0.22), Color.white.opacity(0.10), Color.white.opacity(0.06)]
-                        : [Color.white.opacity(0.75), Color.black.opacity(0.10), Color.black.opacity(0.13)],
+                    colors: highContrast
+                        ? (isDark
+                            ? [Color.white.opacity(0.42), Color.white.opacity(0.28)]
+                            : [Color.black.opacity(0.32), Color.black.opacity(0.36)])
+                        : (isDark
+                            ? [Color.white.opacity(0.20), Color.white.opacity(0.08), Color.white.opacity(0.04)]
+                            : [Color.white.opacity(0.85), Color.black.opacity(0.07), Color.black.opacity(0.10)]),
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                lineWidth: lineWidth
+                lineWidth: highContrast ? max(1.1, lineWidth) : lineWidth
             )
             .allowsHitTesting(false)
     }
