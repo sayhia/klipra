@@ -35,8 +35,13 @@ final class GlobalPasteKeyMonitor {
     @discardableResult
     func start() -> Bool {
         if let tap = currentTap() {
-            CGEvent.tapEnable(tap: tap, enable: true)
-            return true
+            if CFMachPortIsValid(tap) {
+                CGEvent.tapEnable(tap: tap, enable: true)
+                if CGEvent.tapIsEnabled(tap: tap) {
+                    return true
+                }
+            }
+            stop()
         }
 
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)

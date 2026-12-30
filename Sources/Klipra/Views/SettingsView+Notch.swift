@@ -60,7 +60,7 @@ extension SettingsView {
                     .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: mode)
                     .animation(KlipraMotion.styleSwitch(reduceMotion: reduceMotion), value: style)
                     .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: displayMode)
-                    .animation(KlipraMotion.contentSwitch, value: enabled)
+                    .animation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion), value: enabled)
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .onTapGesture {
                         guard enabled else { return }
@@ -477,7 +477,11 @@ private struct NotchModeOptionCard<Wireframe: View>: View {
     let wireframe: Wireframe
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
+
+    private var activeHover: Bool { isEnabled && isHovering }
 
     var body: some View {
         Button(action: action) {
@@ -502,22 +506,26 @@ private struct NotchModeOptionCard<Wireframe: View>: View {
             .frame(maxWidth: .infinity, minHeight: 84)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovering ? 0.075 : 0.04))
+                    .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(activeHover ? 0.075 : 0.04))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
+                        selected ? Color.accentColor : Color.primary.opacity(activeHover ? 0.18 : 0.08),
                         lineWidth: selected ? 1.4 : 0.8
                     )
             )
-            .animation(KlipraMotion.hover, value: isHovering)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: activeHover)
         }
         .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
         .onHover { hovering in
-            if isHovering != hovering {
-                isHovering = hovering
+            let next = isEnabled && hovering
+            if isHovering != next {
+                isHovering = next
             }
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { isHovering = false }
         }
         .onDisappear { isHovering = false }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -532,8 +540,11 @@ private struct NotchMaterialOptionCard: View {
     let borderWidth: CGFloat
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
+
+    private var activeHover: Bool { isEnabled && isHovering }
 
     var body: some View {
         Button(action: action) {
@@ -563,19 +574,22 @@ private struct NotchMaterialOptionCard: View {
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(isHovering ? 0.07 : 0.04))
+                    .fill(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(activeHover ? 0.07 : 0.04))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        selected ? Color.accentColor : Color.primary.opacity(isHovering ? 0.18 : 0.08),
+                        selected ? Color.accentColor : Color.primary.opacity(activeHover ? 0.18 : 0.08),
                         lineWidth: selected ? 1.4 : 0.8
                     )
             )
-            .animation(KlipraMotion.hover, value: isHovering)
+            .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: activeHover)
         }
         .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
-        .onHover { isHovering = $0 }
+        .onHover { isHovering = isEnabled && $0 }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { isHovering = false }
+        }
         .onDisappear { isHovering = false }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

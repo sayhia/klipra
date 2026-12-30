@@ -99,27 +99,55 @@ struct NotchScreenMetrics: Equatable {
             height: screen.frame.height
         )
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let mainMenuLayer = Int(CGWindowLevelForKey(.mainMenuWindow))
         let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]]) ?? []
-        let covered = windows.contains { info in
+
+        // On notched displays, if a visible desktop menu bar exists at the top of this screen,
+        // a window filling the below-notch region is a normal maximized/filled desktop window — not Full Screen.
+        let hasVisibleMenuBarOnScreen: Bool = {
+            guard safeAreaTop > 0 else { return false }
+            return windows.contains { info in
+                guard (info[kCGWindowLayer as String] as? Int) == mainMenuLayer,
+                      (info[kCGWindowAlpha as String] as? Double ?? 1.0) > 0,
+                      let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: boundsDict) else { return false }
+                return bounds.width >= screenRectCG.width * 0.5
+                    && bounds.height > 0
+                    && bounds.height <= safeAreaTop + 12
+                    && bounds.minX >= screenRectCG.minX - 2
+                    && bounds.maxX <= screenRectCG.maxX + 2
+                    && bounds.minY >= screenRectCG.minY - 2
+                    && bounds.minY <= screenRectCG.minY + 4
+            }
+        }()
+
+        // Windows are returned front-to-back; inspect only the topmost visible normal-level window
+        // intersecting this display so a buried background maximized window never suppresses the Notch Shelf.
+        var covered = false
+        for info in windows {
             guard (info[kCGWindowLayer as String] as? Int) == 0,
                   (info[kCGWindowOwnerPID as String] as? pid_t) != ownPID,
                   (info[kCGWindowAlpha as String] as? Double ?? 1.0) > 0,
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsDict) else { return false }
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.width > 1,
+                  bounds.height > 1,
+                  bounds.intersects(screenRectCG) else { continue }
             let matchesFull = abs(bounds.minX - screenRectCG.minX) < 1
                 && abs(bounds.minY - screenRectCG.minY) < 1
                 && abs(bounds.width - screenRectCG.width) < 1
                 && abs(bounds.height - screenRectCG.height) < 1
-            if matchesFull { return true }
-            if safeAreaTop > 0 {
+            if matchesFull {
+                covered = true
+            } else if safeAreaTop > 0 && !hasVisibleMenuBarOnScreen {
                 let belowNotchHeight = screenRectCG.height - safeAreaTop
-                return abs(bounds.minX - screenRectCG.minX) < 1
+                covered = abs(bounds.minX - screenRectCG.minX) < 1
                     && abs(bounds.minY - (screenRectCG.minY + safeAreaTop)) < 2
                     && abs(bounds.width - screenRectCG.width) < 1
                     && abs(bounds.height - belowNotchHeight) < 2
             }
-            return false
+            break
         }
         coveringWindowCache[displayID] = (now, covered)
         return covered

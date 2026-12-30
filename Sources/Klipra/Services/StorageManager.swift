@@ -30,10 +30,12 @@ final class StorageManager {
     /// Tracks filenames currently being written by `saveImage` so `removeOrphanedMedia` never deletes in-flight media.
     private var inFlightImageFilenames: Set<String> = []
     private var inFlightThumbnailFilenames: Set<String> = []
-    /// Deduplicates concurrent `loadImageAsync` decodes for the same filename.
+    /// Deduplicates concurrent `loadImageAsync` / `loadThumbnailAsync` decodes for the same filename.
     private let decodeWaitersLock = NSLock()
     private var inFlightDecodeWaiters: [String: [CheckedContinuation<NSImage?, Never>]] = [:]
+    private var inFlightThumbDecodeWaiters: [String: [CheckedContinuation<NSImage?, Never>]] = [:]
     private static let decodeConcurrencyLimit = DispatchSemaphore(value: 2)
+    private static let thumbDecodeConcurrencyLimit = DispatchSemaphore(value: 4)
 
     /// Validates that a stored media or thumbnail filename is a single safe path component inside `Media/` or `Thumbnails/`.
     static func sanitizedMediaFilename(_ filename: String?) -> String? {
@@ -184,6 +186,7 @@ final class StorageManager {
                 preserveUnreadableFile(clipsFileURL)
             }
             try? backupData.write(to: clipsFileURL, options: [.atomic])
+            Self.restrictFilePermissions(clipsFileURL)
             return recovered
         }
 
@@ -352,8 +355,16 @@ final class StorageManager {
             return nil
         }
 
+        let hasAlpha: Bool = {
+            switch sourceCGImage.alphaInfo {
+            case .none, .noneSkipFirst, .noneSkipLast:
+                return false
+            default:
+                return true
+            }
+        }()
         let imageFilename = "\(id.uuidString).png"
-        let thumbFilename = "\(id.uuidString)_thumb.jpg"
+        let thumbFilename = hasAlpha ? "\(id.uuidString)_thumb.png" : "\(id.uuidString)_thumb.jpg"
 
         markInFlight(imageFilename, thumbnail: false, active: true)
         markInFlight(thumbFilename, thumbnail: true, active: true)
@@ -375,9 +386,13 @@ final class StorageManager {
             cost: sourceCGImage.width * sourceCGImage.height * 4
         )
 
-        // Downscale via CGContext and encode directly via ImageIO (avoids TIFF round-trips and lockFocus)
+        // Downscale via CGContext and encode directly via ImageIO (preserve alpha via PNG so transparent assets
+        // never turn black on disk after cache eviction or app relaunch).
         let thumbCGImage = resizedCGImage(sourceCGImage, maxDimension: 480)
-        if writeCGImage(thumbCGImage, to: thumbURL, type: .jpeg, quality: 0.78) {
+        let thumbWritten = hasAlpha
+            ? writeCGImage(thumbCGImage, to: thumbURL, type: .png)
+            : writeCGImage(thumbCGImage, to: thumbURL, type: .jpeg, quality: 0.78)
+        if thumbWritten {
             clearMissing(thumbFilename, thumbnail: true)
         }
         let thumbImage = NSImage(
@@ -612,6 +627,7 @@ final class StorageManager {
     }
 
     /// Decodes a thumbnail off the main thread into a native bitmap so rapid scrolling never stalls UI.
+    /// Bounds concurrent thumbnail decodes and deduplicates in-flight requests for the same file.
     func loadThumbnailAsync(item: ClipItem) async -> NSImage? {
         guard let thumb = Self.sanitizedMediaFilename(item.thumbnailFilename) else { return nil }
         let key = thumb as NSString
@@ -622,8 +638,20 @@ final class StorageManager {
         let url = thumbnailsDirectory.appendingPathComponent(thumb)
         let box = StorageBox(manager: self)
         return await withCheckedContinuation { continuation in
+            decodeWaitersLock.lock()
+            if inFlightThumbDecodeWaiters[thumb] != nil {
+                inFlightThumbDecodeWaiters[thumb]?.append(continuation)
+                decodeWaitersLock.unlock()
+                return
+            }
+            inFlightThumbDecodeWaiters[thumb] = [continuation]
+            decodeWaitersLock.unlock()
+
             Self.decodeQueue.async {
+                Self.thumbDecodeConcurrencyLimit.wait()
                 let decoded = Self.decodeFullImage(at: url)
+                Self.thumbDecodeConcurrencyLimit.signal()
+
                 let manager = box.manager
                 let cacheKey = thumb as NSString
                 let result: NSImage?
@@ -638,7 +666,12 @@ final class StorageManager {
                     manager.markMissing(thumb, thumbnail: true)
                     result = nil
                 }
-                continuation.resume(returning: result)
+                manager.decodeWaitersLock.lock()
+                let waiters = manager.inFlightThumbDecodeWaiters.removeValue(forKey: thumb) ?? []
+                manager.decodeWaitersLock.unlock()
+                for waiter in waiters {
+                    waiter.resume(returning: result)
+                }
             }
         }
     }
@@ -685,14 +718,23 @@ final class StorageManager {
     }
 
     func deleteMedia(for item: ClipItem) {
-        let fm = FileManager.default
+        var urlsToRemove: [URL] = []
         if let img = Self.sanitizedMediaFilename(item.imageFilename) {
             fullImageCache.removeObject(forKey: img as NSString)
-            try? fm.removeItem(at: mediaDirectory.appendingPathComponent(img))
+            markMissing(img, thumbnail: false)
+            urlsToRemove.append(mediaDirectory.appendingPathComponent(img))
         }
         if let thumb = Self.sanitizedMediaFilename(item.thumbnailFilename) {
             thumbnailCache.removeObject(forKey: thumb as NSString)
-            try? fm.removeItem(at: thumbnailsDirectory.appendingPathComponent(thumb))
+            markMissing(thumb, thumbnail: true)
+            urlsToRemove.append(thumbnailsDirectory.appendingPathComponent(thumb))
+        }
+        guard !urlsToRemove.isEmpty else { return }
+        ioQueue.async {
+            let fm = FileManager.default
+            for url in urlsToRemove {
+                try? fm.removeItem(at: url)
+            }
         }
     }
 

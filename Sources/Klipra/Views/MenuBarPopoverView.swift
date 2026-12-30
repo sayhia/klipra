@@ -45,6 +45,7 @@ struct MenuBarPopoverView: View {
     @State private var hasLoadedRecentItems: Bool = false
     @State private var hoveredTab: MenuBarTab? = nil
     @State private var highlightedClipID: UUID? = nil
+    @State private var highlightScrollTick: Int = 0
     @State private var confirmingClearUnpinned: Bool = false
     @State private var clearConfirmToken: Int = 0
     @State private var isHoveringTimelineBtn: Bool = false
@@ -138,6 +139,20 @@ struct MenuBarPopoverView: View {
         cachedRecentItems = computeRecentItems()
         hasLoadedRecentItems = true
         syncHighlightedClip(resetToFirst: resetHighlight)
+        if resetHighlight {
+            highlightScrollTick += 1
+        }
+    }
+
+    private func handleNewlyCapturedClip(_ clipID: UUID) {
+        cachedRecentItems = computeRecentItems()
+        hasLoadedRecentItems = true
+        if cachedRecentItems.contains(where: { $0.id == clipID }) {
+            highlightedClipID = clipID
+            highlightScrollTick += 1
+        } else {
+            syncHighlightedClip(resetToFirst: false)
+        }
     }
 
     /// Constant list height across all tabs & empty states so `MenuBarExtra(.window)` never shrinks or shows black bars.
@@ -166,7 +181,8 @@ struct MenuBarPopoverView: View {
         }
         .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: !store.pasteQueueIDs.isEmpty || store.isQueueRecording)
         .onAppear {
-            refreshRecentItems()
+            KlipraInputArbitrator.shared.registerKeyboardNavigation()
+            refreshRecentItems(resetHighlight: true)
         }
         .onDisappear {
             clearConfirmToken += 1
@@ -183,6 +199,11 @@ struct MenuBarPopoverView: View {
         }
         .onChange(of: quickSearch) { _, _ in
             refreshRecentItems(resetHighlight: true)
+        }
+        .onChange(of: store.latestCaptureEvent) { _, event in
+            if let event {
+                handleNewlyCapturedClip(event.clipID)
+            }
         }
         .onChange(of: store.clipsVersion) { _, _ in
             refreshRecentItems()
@@ -763,13 +784,26 @@ struct MenuBarPopoverView: View {
                             .frame(height: 7)
                     }
                 )
+                .onAppear {
+                    if let currentID = highlightedClipID {
+                        let anchor: UnitPoint? = (items.first?.id == currentID) ? .center : nil
+                        proxy.scrollTo(currentID, anchor: anchor)
+                    }
+                }
+                .onChange(of: highlightScrollTick) { _, _ in
+                    if let currentID = highlightedClipID {
+                        let anchor: UnitPoint? = (recentItems.first?.id == currentID) ? .center : nil
+                        proxy.scrollTo(currentID, anchor: anchor)
+                    }
+                }
                 .onChange(of: highlightedClipID) { _, newID in
                     guard let newID else { return }
+                    let anchor: UnitPoint? = (recentItems.first?.id == newID) ? .center : nil
                     if reduceMotion {
-                        proxy.scrollTo(newID)
+                        proxy.scrollTo(newID, anchor: anchor)
                     } else {
                         withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
-                            proxy.scrollTo(newID)
+                            proxy.scrollTo(newID, anchor: anchor)
                         }
                     }
                 }
@@ -972,7 +1006,6 @@ private struct MenuBarClipRow: View {
                 isHovered = false
             }
         }
-        .onDisappear { isHovered = false }
         .onTapGesture {
             let flags = NSEvent.modifierFlags
             if flags.contains(.option) {

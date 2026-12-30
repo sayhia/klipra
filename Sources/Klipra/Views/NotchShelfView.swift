@@ -269,7 +269,13 @@ struct NotchShelfView: View {
         .onHover { hovering in
             onHoverChanged(hovering)
         }
-        .onDrop(of: [.fileURL, .image, .utf8PlainText, .url], isTargeted: $notchModel.isDropTargeted) { providers in
+        .onDrop(
+            of: [.fileURL, .image, .utf8PlainText, .url],
+            isTargeted: Binding(
+                get: { notchModel.isDropTargeted },
+                set: { notchModel.isDropTargeted = (store.draggingClipID == nil) && $0 }
+            )
+        ) { providers in
             handleDrop(providers: providers)
         }
         .onChange(of: notchModel.isDropTargeted) { _, targeted in
@@ -278,13 +284,13 @@ struct NotchShelfView: View {
             }
         }
         .onChange(of: notchModel.activeTab) { _, _ in
-            notchModel.ensureValidSelection(from: store)
+            notchModel.ensureValidSelectionAndScroll(from: store)
         }
         .onChange(of: notchModel.searchQuery) { _, _ in
-            notchModel.ensureValidSelection(from: store)
+            notchModel.ensureValidSelectionAndScroll(from: store)
         }
         .onChange(of: notchModel.quickTypeFilter) { _, _ in
-            notchModel.ensureValidSelection(from: store)
+            notchModel.ensureValidSelectionAndScroll(from: store)
         }
         .onChange(of: store.clips) { oldClips, _ in
             notchModel.ensureValidSelection(from: store, previousClips: oldClips)

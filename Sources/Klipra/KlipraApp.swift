@@ -184,6 +184,7 @@ final class AppCoordinator: ObservableObject {
         store.$settings
             .map(\.language)
             .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.installMainMenu()
@@ -211,10 +212,10 @@ final class AppCoordinator: ObservableObject {
         appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
 
-        appMenu.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: store.tf(.menuHideAppFormat, appName), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: store.t(.menuHideOthers), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
-        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: store.t(.menuShowAll), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: store.t(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
@@ -222,7 +223,7 @@ final class AppCoordinator: ObservableObject {
 
         // 2. File Menu
         let fileMenuItem = NSMenuItem()
-        let fileMenu = NSMenu(title: "File")
+        let fileMenu = NSMenu(title: store.t(.menuFile))
         let newSnippetItem = NSMenuItem(title: store.t(.newSnippet), action: #selector(menuNewSnippet), keyEquivalent: "n")
         newSnippetItem.target = self
         fileMenu.addItem(newSnippetItem)
@@ -242,15 +243,15 @@ final class AppCoordinator: ObservableObject {
 
         // 3. Edit Menu (standard responder chain for TextFields & Editors)
         let editMenuItem = NSMenuItem()
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        let redoItem = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: store.t(.menuEdit))
+        editMenu.addItem(withTitle: store.t(.menuUndo), action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(withTitle: store.t(.menuRedo), action: Selector(("redo:")), keyEquivalent: "Z")
         redoItem.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: store.t(.menuCut), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: store.t(.copy), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: store.t(.paste), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: store.t(.menuSelectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
         let findItem = NSMenuItem(title: store.t(.searchPlaceholder), action: #selector(menuFocusSearch), keyEquivalent: "f")
         findItem.target = self
@@ -260,11 +261,11 @@ final class AppCoordinator: ObservableObject {
 
         // 4. Window Menu
         let windowMenuItem = NSMenuItem()
-        let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let windowMenu = NSMenu(title: store.t(.menuWindow))
+        windowMenu.addItem(withTitle: store.t(.menuMinimize), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: store.t(.menuZoom), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: store.t(.menuBringAllToFront), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
 
@@ -382,9 +383,10 @@ final class AppCoordinator: ObservableObject {
         window.minSize = NSSize(width: 680, height: 480)
         window.maxSize = NSSize(width: 960, height: 760)
         window.title = "\(store.t(.appName)) — \(store.t(.settings))"
-        if !window.setFrameAutosaveName("KlipraSettingsWindow") {
+        if !window.setFrameUsingName("KlipraSettingsWindow") {
             centerWindowOnActiveScreen(window)
         }
+        window.setFrameAutosaveName("KlipraSettingsWindow")
         window.isReleasedWhenClosed = false
         window.contentView = makeIsolatedHostingContainer(
             rootView: SettingsView(initialSectionRawValue: sectionRawValue).environmentObject(store),

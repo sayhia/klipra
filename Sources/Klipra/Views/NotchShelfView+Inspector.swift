@@ -220,7 +220,12 @@ extension NotchShelfView {
     func copyInspectorText(_ text: String) {
         PasteService.copyRawString(text)
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        notchModel.triggerStyleSwitchBanner("\(store.t(.copied)): \(text)")
+        let singleLine = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let preview = singleLine.count > 40 ? "\(singleLine.prefix(40))…" : singleLine
+        notchModel.triggerStyleSwitchBanner("\(store.t(.copied)): \(preview)")
     }
 
     var inlineQueueStrip: some View {
@@ -246,9 +251,12 @@ extension NotchShelfView {
             }
 
             if let upNext {
+                let isSecret = store.settings.maskSensitiveTokens
+                    && (upNext.type == .text || upNext.type == .code)
+                    && SensitiveContentDetector.isLikelySecret(upNext.textContent ?? "")
                 Text("·")
                     .foregroundStyle(.white.opacity(0.30))
-                Text("#1 \(upNext.displayTitle)")
+                Text("#1 \(isSecret ? "••••••••" : upNext.displayTitle)")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
@@ -301,8 +309,14 @@ extension NotchShelfView {
     }
 
     func openStashFilePicker() {
+        if notchModel.isStashPickerPresented {
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         let wasPinned = notchModel.isPinnedOpen
+        notchModel.isStashPickerPresented = true
         notchModel.isPinnedOpen = true
+        NSApp.activate(ignoringOtherApps: true)
         let openPanel = NSOpenPanel()
         openPanel.allowsMultipleSelection = true
         openPanel.canChooseDirectories = false
@@ -314,6 +328,7 @@ extension NotchShelfView {
                     store.addFilesClip(openPanel.urls, sourceAppName: "Notch Stash")
                     notchModel.triggerDropSuccess()
                 }
+                notchModel.isStashPickerPresented = false
                 notchModel.isPinnedOpen = wasPinned
             }
         }

@@ -33,13 +33,21 @@ final class ClipboardStore: ObservableObject {
     @Published var activeFilter: TimelineFilter = .all
     @Published var selectedSourceApp: String? = nil
     @Published var sortOrder: ClipSortOrder = .recent
+    struct ClipCaptureEvent: Equatable {
+        let revision: UInt64
+        let clipID: UUID
+    }
+
     @Published var selectedClipID: UUID?
+    @Published private(set) var latestCaptureEvent: ClipCaptureEvent? = nil
     @Published var multiSelectedClipIDs: [UUID] = [] {
         didSet {
             multiSelectedClipIDSet = Set(multiSelectedClipIDs)
         }
     }
     @Published var previewClipID: UUID?
+    /// Tracks whether `ClipPreviewOverlay` is currently in inline text-editing mode (non-published to avoid broadcast overhead).
+    var isPreviewInlineEditing: Bool = false
     @Published var isPaused: Bool = false
     let toastState = KlipraToastState()
     var toastMessage: String? {
@@ -53,8 +61,13 @@ final class ClipboardStore: ObservableObject {
     @Published var pasteQueueIDs: [UUID] = [] {
         didSet {
             rebuildPasteQueuePositionMap()
+            if pasteQueueIDs.isEmpty && !oldValue.isEmpty {
+                queueSessionEpoch &+= 1
+                queueHeadPasteboardChangeCount = nil
+                if isQueuePaused { isQueuePaused = false }
+                if queueSessionCompleted != 0 { queueSessionCompleted = 0 }
+            }
             syncQueueCommandVMonitor()
-            if pasteQueueIDs.isEmpty && !oldValue.isEmpty { queueSessionEpoch &+= 1 }
         }
     }
     @Published var isQueueRecording: Bool = false {
@@ -114,6 +127,7 @@ final class ClipboardStore: ObservableObject {
     }()
     private var missingAppBundleIDs: Set<String> = []
     var clipsRevision: UInt64 = 0
+    private var captureRevision: UInt64 = 0
 
     var clipsVersion: UInt64 { clipsRevision }
 
@@ -193,6 +207,7 @@ final class ClipboardStore: ObservableObject {
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
         }
+        queuePasteKeyMonitor.stop()
         queueMonitorRetryTimer?.invalidate()
         secretExpiryTimer?.invalidate()
         toastDismissWorkItem?.cancel()
@@ -503,6 +518,20 @@ final class ClipboardStore: ObservableObject {
     func selectClipIfNeeded(_ id: UUID?) {
         guard selectedClipID != id else { return }
         selectedClipID = id
+    }
+
+    /// Moves focus to a newly captured, promoted, or duplicated clip when visible under active filters,
+    /// and publishes `latestCaptureEvent` so Notch Shelf and Menu Bar stay focused on the newest clip too.
+    func focusNewlyCapturedClip(_ id: UUID) {
+        captureRevision &+= 1
+        latestCaptureEvent = ClipCaptureEvent(revision: captureRevision, clipID: id)
+        if searchQuery.isEmpty && activeFilter == .all && selectedSourceApp == nil {
+            selectClipIfNeeded(id)
+        } else if filteredClips.contains(where: { $0.id == id }) {
+            selectClipIfNeeded(id)
+        } else {
+            ensureValidSelection()
+        }
     }
 
     func clip(withID id: UUID) -> ClipItem? {

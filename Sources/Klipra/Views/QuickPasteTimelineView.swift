@@ -67,6 +67,9 @@ struct QuickPasteTimelineView: View {
         .onChange(of: store.searchQuery) { _, _ in
             store.ensureValidSelection()
         }
+        .onChange(of: store.sortOrder) { _, _ in
+            store.ensureValidSelection()
+        }
         .onChange(of: store.searchFocusTrigger) { _, _ in
             isSearchFocused = true
         }
@@ -274,7 +277,7 @@ struct QuickPasteTimelineView: View {
                                 isTargeted: Binding(
                                     get: { dropTargetedCollectionID == col.id },
                                     set: { targeted in
-                                        if targeted {
+                                        if targeted && store.draggingClipID != nil {
                                             dropTargetedCollectionID = col.id
                                         } else if dropTargetedCollectionID == col.id {
                                             dropTargetedCollectionID = nil
@@ -719,18 +722,41 @@ struct QuickPasteTimelineView: View {
                             .padding(.horizontal, 32)
                             .padding(.vertical, 14)
                         }
-                        .onChange(of: store.selectedClipID) { _, newID in
-                            if let newID {
-                                // Minimal necessary scroll: brings card into the 32pt safe zone without
-                                // forcibly yanking every adjacent card to viewport center.
-                                if reduceMotion {
-                                    proxy.scrollTo(newID)
-                                } else {
-                                    withAnimation(KlipraMotion.selectionSnap) {
-                                        proxy.scrollTo(newID)
-                                    }
-                                }
+                        .onAppear {
+                            scrollToSelected(with: proxy, in: items, animated: false)
+                        }
+                        .onChange(of: visibilityState.isVisible) { _, visible in
+                            guard visible else { return }
+                            let expectedID = store.selectedClipID
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: false)
+                            DispatchQueue.main.async {
+                                guard visibilityState.isVisible, store.selectedClipID == expectedID else { return }
+                                scrollToSelected(with: proxy, in: store.filteredClips, animated: false)
                             }
+                        }
+                        .onChange(of: store.selectedClipID) { _, _ in
+                            guard visibilityState.isVisible else { return }
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: true)
+                        }
+                        .onChange(of: store.latestCaptureEvent) { _, _ in
+                            guard visibilityState.isVisible else { return }
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: true)
+                        }
+                        .onChange(of: store.activeFilter) { _, _ in
+                            guard visibilityState.isVisible else { return }
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: false)
+                        }
+                        .onChange(of: store.selectedSourceApp) { _, _ in
+                            guard visibilityState.isVisible else { return }
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: false)
+                        }
+                        .onChange(of: store.searchQuery) { _, _ in
+                            guard visibilityState.isVisible else { return }
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: false)
+                        }
+                        .onChange(of: store.sortOrder) { _, _ in
+                            guard visibilityState.isVisible else { return }
+                            scrollToSelected(with: proxy, in: store.filteredClips, animated: false)
                         }
                         .klipraHorizontalEdgeFade(leading: 10, trailing: 10)
                     }
@@ -786,6 +812,23 @@ struct QuickPasteTimelineView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func scrollToSelected(with proxy: ScrollViewProxy, in items: [ClipItem], animated: Bool) {
+        let targetID = store.selectedClipID.flatMap { id in
+            items.contains(where: { $0.id == id }) ? id : nil
+        } ?? items.first?.id
+        guard let targetID else { return }
+        // Centering the first card clamps cleanly to scroll offset 0 (preserving leading padding),
+        // while non-leading cards use minimal scroll so adjacent cards aren't yanked to center.
+        let anchor: UnitPoint? = (items.first?.id == targetID) ? .center : nil
+        if animated && !reduceMotion {
+            withAnimation(KlipraMotion.selectionSnap) {
+                proxy.scrollTo(targetID, anchor: anchor)
+            }
+        } else {
+            proxy.scrollTo(targetID, anchor: anchor)
+        }
     }
 
     private func timelineNavButton(systemName: String, action: @escaping () -> Void) -> some View {

@@ -26,7 +26,12 @@ extension ClipboardStore {
     func toggleInPasteQueue(_ item: ClipItem) {
         if let pos = pasteQueuePositionMap[item.id] {
             pasteQueueIDs.remove(at: pos - 1)
-            primePasteboardWithQueueHead()
+            if pasteQueueIDs.isEmpty {
+                isQueuePaused = false
+                queueSessionCompleted = 0
+            } else {
+                primePasteboardWithQueueHead()
+            }
             showToast(t(.toastRemovedFromQueue))
         } else {
             pasteQueueIDs.append(item.id)
@@ -38,7 +43,10 @@ extension ClipboardStore {
     func removeFromPasteQueue(_ itemID: UUID) {
         let wasHead = pasteQueueIDs.first == itemID
         pasteQueueIDs.removeAll { $0 == itemID }
-        if wasHead {
+        if pasteQueueIDs.isEmpty {
+            isQueuePaused = false
+            queueSessionCompleted = 0
+        } else if wasHead {
             primePasteboardWithQueueHead()
         }
     }
@@ -151,6 +159,9 @@ extension ClipboardStore {
         )
         monitor.suppressNextCapture()
         queueHeadPasteboardChangeCount = wrote ? NSPasteboard.general.changeCount : nil
+        if wrote {
+            suppressQueueAdvanceUntil = .distantPast
+        }
     }
 
     func retryQueueCommandVMonitor() {
@@ -227,9 +238,7 @@ extension ClipboardStore {
                 // Optional auto-Tab / auto-Enter after paste for rapid form filling
                 if queueAfterPasteKey != .none && monitorsEnabled {
                     let keyCode: CGKeyCode = queueAfterPasteKey == .tab ? 48 : 36
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                        PasteService.simulateKey(keyCode: keyCode)
-                    }
+                    PasteService.simulateKeyAfterModifierRelease(keyCode: keyCode, initialDelay: 0.04)
                 }
 
                 let remaining = pasteQueueIDs.count
@@ -262,6 +271,11 @@ extension ClipboardStore {
                     clip,
                     suppressFallbackToast: true,
                     onDirectPastePosted: { [weak self] in
+                        guard let self else { return }
+                        if self.queueAfterPasteKey != .none && self.monitorsEnabled {
+                            let keyCode: CGKeyCode = self.queueAfterPasteKey == .tab ? 48 : 36
+                            PasteService.simulateKeyAfterModifierRelease(keyCode: keyCode, initialDelay: 0.08)
+                        }
                         // Prime #2 only AFTER synthetic ⌘V for #1 has actually been posted, and only if
                         // the user has not copied something else in the meantime.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in

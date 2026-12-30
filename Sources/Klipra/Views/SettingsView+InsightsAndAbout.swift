@@ -34,45 +34,47 @@ extension SettingsView {
                 }
 
                 // Content Type Breakdown Bar Chart
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(store.t(.insightsTypeBreakdown))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                if !store.clips.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(store.t(.insightsTypeBreakdown))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
 
-                    let total = max(1, store.clips.count)
-                    VStack(spacing: 6) {
-                        ForEach(ClipType.allCases) { type in
-                            let c = store.count(for: .type(type))
-                            if c > 0 {
-                                HStack(spacing: 8) {
-                                    Image(systemName: type.systemImage)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(type.accentColor)
-                                        .frame(width: 16)
-                                    Text(type.localizedName(in: store.language))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .frame(width: 82, alignment: .leading)
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            Capsule().fill(Color.primary.opacity(0.06))
-                                            Capsule()
-                                                .fill(type.accentColor.opacity(0.82))
-                                                .frame(width: max(6, geo.size.width * CGFloat(c) / CGFloat(total)))
-                                                .animation(KlipraMotion.gentle(reduceMotion: reduceMotion), value: c)
+                        let total = max(1, store.clips.count)
+                        VStack(spacing: 6) {
+                            ForEach(ClipType.allCases) { type in
+                                let c = store.count(for: .type(type))
+                                if c > 0 {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: type.systemImage)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(type.accentColor)
+                                            .frame(width: 16)
+                                        Text(type.localizedName(in: store.language))
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .frame(width: 82, alignment: .leading)
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule().fill(Color.primary.opacity(0.06))
+                                                Capsule()
+                                                    .fill(type.accentColor.opacity(0.82))
+                                                    .frame(width: max(6, geo.size.width * CGFloat(c) / CGFloat(total)))
+                                                    .animation(KlipraMotion.gentle(reduceMotion: reduceMotion), value: c)
+                                            }
                                         }
+                                        .frame(height: 6.5)
+                                        Text("\(c)")
+                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 30, alignment: .trailing)
                                     }
-                                    .frame(height: 6.5)
-                                    Text("\(c)")
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 30, alignment: .trailing)
                                 }
                             }
                         }
+                        .padding(12)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
-                    .padding(12)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
 
                 // Top Source Apps
@@ -101,7 +103,7 @@ extension SettingsView {
                     }
                 }
             }
-            .padding(6)
+            .padding(16)
         }
     }
 

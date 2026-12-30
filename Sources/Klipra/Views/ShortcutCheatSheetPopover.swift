@@ -28,9 +28,10 @@ struct ShortcutCheatSheetPopover: View {
                     row(store.t(.shortcutPasteQueue), "⌘V / \(s.pasteNextQueue.compactKeys)")
                     row(store.t(.shortcutQuickPasteSlots), s.quickPasteSlotsModifier.displayRange)
 
-                    sectionHeader(store.t(.shortcutSelectAll))
+                    sectionHeader(store.t(.menuSelectAll))
                         .padding(.top, 6)
-                    row(store.t(.mergeAndPaste), "⌘Click / ⇧Click")
+                    row(store.t(.shortcutSelectAll), "⌘A")
+                    row(store.t(.shortcutMultiSelect), "⌘Click / ⇧Click")
                     row(store.t(.addToQueue), "\(s.enqueueClip.compactKeys) / ⌥Click")
 
                     sectionHeader(store.t(.tabNotchShelf))

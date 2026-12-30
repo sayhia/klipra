@@ -30,11 +30,24 @@ final class ScreenshotWatcher {
     private let queue = DispatchQueue(label: "com.klipra.screenshot-watcher", qos: .utility)
     private let stateLock = NSLock()
     private var watchGeneration: UInt64 = 0
+    private var isActive: Bool = false
 
     private func currentGeneration() -> UInt64 {
         stateLock.lock()
         defer { stateLock.unlock() }
         return watchGeneration
+    }
+
+    private func isCurrentlyActive() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return isActive
+    }
+
+    private func setActive(_ active: Bool) {
+        stateLock.lock()
+        isActive = active
+        stateLock.unlock()
     }
 
     @discardableResult
@@ -48,7 +61,13 @@ final class ScreenshotWatcher {
     var onScreenshotDetected: ((URL) -> Void)?
 
     deinit {
-        stop()
+        setActive(false)
+        bumpGeneration()
+        for monitor in monitors {
+            monitor.source?.cancel()
+            monitor.source = nil
+        }
+        monitors.removeAll()
     }
 
     static func resolveMacOSScreenshotDirectory() -> URL {
@@ -129,46 +148,68 @@ final class ScreenshotWatcher {
     }
 
     func start() {
-        let directories = Self.resolveWatchedDirectories()
-        let loweredPrefix = Self.customMacOSScreenshotPrefix()?.lowercased()
-        let paths = directories.map { $0.standardizedFileURL.path }
-        if !monitors.isEmpty,
-           let activeSignature,
-           activeSignature.paths == paths,
-           activeSignature.customPrefix == loweredPrefix {
-            return
-        }
-        stop()
-        let generation = bumpGeneration()
-        activeSignature = (paths, loweredPrefix)
-
-        for directory in directories {
-            let fd = open(directory.path, O_EVTONLY)
-            guard fd >= 0 else { continue }
-
-            let initialKnown = currentImageFilenames(in: directory, loweredCustomPrefix: loweredPrefix)
-            let monitor = DirectoryMonitor(directory: directory, knownFiles: initialKnown)
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: fd,
-                eventMask: [.write, .rename, .extend],
-                queue: queue
-            )
-            src.setEventHandler { [weak self, weak monitor] in
-                guard let self, let monitor, self.currentGeneration() == generation else { return }
-                self.scanForNewScreenshots(in: monitor, loweredCustomPrefix: loweredPrefix, generation: generation)
+        setActive(true)
+        queue.async { [weak self] in
+            guard let self, self.isCurrentlyActive() else { return }
+            let directories = Self.resolveWatchedDirectories()
+            let loweredPrefix = Self.customMacOSScreenshotPrefix()?.lowercased()
+            let requestedPaths = directories.map { $0.standardizedFileURL.path }
+            if !self.monitors.isEmpty,
+               let activeSignature = self.activeSignature,
+               activeSignature.paths == requestedPaths,
+               activeSignature.customPrefix == loweredPrefix {
+                return
             }
-            // Capture `fd` directly by value so `close(fd)` still runs after `stop()` releases `monitor`.
-            src.setCancelHandler {
-                close(fd)
+
+            // Bump generation only when we are actually replacing monitors so redundant start() calls never
+            // invalidate existing DispatchSource event handlers.
+            let generation = self.bumpGeneration()
+            self.cancelMonitorsOnQueue()
+
+            var openedPaths: [String] = []
+            for directory in directories {
+                guard self.isCurrentlyActive(), self.currentGeneration() == generation else {
+                    self.cancelMonitorsOnQueue()
+                    return
+                }
+                let fd = open(directory.path, O_EVTONLY)
+                guard fd >= 0 else { continue }
+
+                let initialKnown = self.currentImageFilenames(in: directory, loweredCustomPrefix: loweredPrefix)
+                let monitor = DirectoryMonitor(directory: directory, knownFiles: initialKnown)
+                let src = DispatchSource.makeFileSystemObjectSource(
+                    fileDescriptor: fd,
+                    eventMask: [.write, .rename, .extend],
+                    queue: self.queue
+                )
+                src.setEventHandler { [weak self, weak monitor] in
+                    guard let self, let monitor, self.currentGeneration() == generation else { return }
+                    self.scanForNewScreenshots(in: monitor, loweredCustomPrefix: loweredPrefix, generation: generation)
+                }
+                // Capture `fd` directly by value so `close(fd)` still runs after `stop()` releases `monitor`.
+                src.setCancelHandler {
+                    close(fd)
+                }
+                monitor.source = src
+                self.monitors.append(monitor)
+                openedPaths.append(directory.standardizedFileURL.path)
+                src.resume()
             }
-            monitor.source = src
-            monitors.append(monitor)
-            src.resume()
+
+            // Record only actually opened paths so any temporarily denied directory is retried on next start().
+            self.activeSignature = openedPaths.isEmpty ? nil : (openedPaths, loweredPrefix)
         }
     }
 
     func stop() {
+        setActive(false)
         bumpGeneration()
+        queue.async { [weak self] in
+            self?.cancelMonitorsOnQueue()
+        }
+    }
+
+    private func cancelMonitorsOnQueue() {
         activeSignature = nil
         for monitor in monitors {
             monitor.source?.cancel()

@@ -208,9 +208,41 @@ enum PasteService {
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return
         }
+        down.flags = []
+        up.flags = []
         down.setIntegerValueField(.eventSourceUserData, value: GlobalPasteKeyMonitor.syntheticEventMagic)
         up.setIntegerValueField(.eventSourceUserData, value: GlobalPasteKeyMonitor.syntheticEventMagic)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+    }
+
+    /// Waits briefly for Command/Option/Control to release before posting Tab/Return so rapid ⌘V
+    /// bursts cannot accidentally trigger macOS ⌘+Tab App Switcher.
+    static func simulateKeyAfterModifierRelease(
+        keyCode: CGKeyCode,
+        initialDelay: TimeInterval = 0.04,
+        maxWait: TimeInterval = 0.35
+    ) {
+        guard hasAccessibilityPermission else { return }
+        let deadline = DispatchTime.now() + maxWait
+        func attempt() {
+            let flags = CGEventSource.flagsState(.hidSystemState)
+            let interfering: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate]
+            if !flags.intersection(interfering).isEmpty {
+                if DispatchTime.now() < deadline {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
+                        attempt()
+                    }
+                }
+                return
+            }
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier {
+                return
+            }
+            simulateKey(keyCode: keyCode)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + initialDelay) {
+            attempt()
+        }
     }
 }

@@ -140,6 +140,10 @@ struct ClipCardView: View {
             }
         }
         .onTapGesture(count: 2) {
+            let flags = MouseDownModifierRecorder.modifiersAtLastMouseDown
+            if handleModifierTap(flags: flags) {
+                return
+            }
             pasteFlashToken += 1
             let expected = pasteFlashToken
             withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
@@ -157,25 +161,15 @@ struct ClipCardView: View {
             // Not the live `NSEvent.modifierFlags`: this fires only after the double-click interval, by which
             // time the user may have released ⌘/⇧/⌥ (turning a ⌘-click into a plain click that clears the selection).
             let flags = MouseDownModifierRecorder.modifiersAtLastMouseDown
-            if flags.contains(.option) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
-                    store.toggleInPasteQueue(item)
-                }
-            } else if flags.contains(.command) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.toggleMultiSelect(item)
-            } else if flags.contains(.shift) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                store.rangeMultiSelect(to: item)
-            } else {
-                if !store.multiSelectedClipIDs.isEmpty {
-                    withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
-                        store.clearMultiSelection()
-                    }
-                }
-                onSelect()
+            if handleModifierTap(flags: flags) {
+                return
             }
+            if !store.multiSelectedClipIDs.isEmpty {
+                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
+                    store.clearMultiSelection()
+                }
+            }
+            onSelect()
         }
         .onDrag {
             store.draggingClipID = item.id
@@ -185,13 +179,34 @@ struct ClipCardView: View {
             contextMenuItems
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(item.type.localizedName(in: store.language)): \(item.displayTitle)")
+        .accessibilityLabel("\(item.type.localizedName(in: store.language)): \((isSensitiveSecret && !revealSecretInline) ? store.t(.secretBadge) : item.displayTitle)")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .onDisappear {
             pasteFlashToken += 1
             showPasteFlash = false
             isHovered = false
         }
+    }
+
+    private func handleModifierTap(flags: NSEvent.ModifierFlags) -> Bool {
+        if flags.contains(.option) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                store.toggleInPasteQueue(item)
+            }
+            return true
+        }
+        if flags.contains(.command) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            store.toggleMultiSelect(item)
+            return true
+        }
+        if flags.contains(.shift) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            store.rangeMultiSelect(to: item)
+            return true
+        }
+        return false
     }
 
     // MARK: - Header
@@ -927,7 +942,7 @@ struct ClipCardView: View {
     // MARK: - Drag & Context Menu
 
     static let internalClipDragTypeID = "com.local.klipra.clip-id"
-    static let internalClipDragUTType = UTType(internalClipDragTypeID) ?? .data
+    static let internalClipDragUTType = UTType(exportedAs: internalClipDragTypeID, conformingTo: .data)
 
     private func dragItemProvider() -> NSItemProvider {
         let provider: NSItemProvider

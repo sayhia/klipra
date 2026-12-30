@@ -440,6 +440,10 @@ struct NotchClipTile: View {
         return SensitiveContentDetector.isLikelySecret(raw)
     }
 
+    private var safeDisplayTitle: String {
+        isSensitiveSecret ? store.t(.secretBadge) : item.displayTitle
+    }
+
     private var borderStrokeColor: Color {
         if isRecentlyPasted { return Color(nsColor: .systemGreen) }
         if isPinSparkling { return Color(nsColor: .systemOrange) }
@@ -518,11 +522,11 @@ struct NotchClipTile: View {
         .animation(KlipraMotion.detent(reduceMotion: reduceMotion), value: isRecentlyPasted)
         .animation(KlipraMotion.structural(reduceMotion: reduceMotion), value: isPinSparkling)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.type.localizedName(in: store.settings.language)): \(item.displayTitle)")
+        .accessibilityLabel("\(item.type.localizedName(in: store.settings.language)): \(safeDisplayTitle)")
         .accessibilityHint(store.t(.notchModifierClickHint))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .contentShape(RoundedRectangle(cornerRadius: KlipraTheme.Radius.tile, style: .continuous))
-        .help("\(item.displayTitle)\n\(store.t(.notchModifierClickHint))")
+        .help("\(safeDisplayTitle)\n\(store.t(.notchModifierClickHint))")
         .onHover { hovering in
             if hovering {
                 guard KlipraInputArbitrator.shared.shouldAcceptPointerHover() else { return }
@@ -535,7 +539,8 @@ struct NotchClipTile: View {
         .onDisappear { isHovered = false }
         .onTapGesture { onTap() }
         .onDrag {
-            dragProvider()
+            store.draggingClipID = item.id
+            return dragProvider()
         }
         .contextMenu {
             Button(store.t(.paste)) { onTap() }
@@ -988,39 +993,49 @@ struct NotchClipTile: View {
     }
 
     private func dragProvider() -> NSItemProvider {
+        let provider: NSItemProvider
         switch item.type {
         case .image, .screenshot:
-            if let filename = item.imageFilename {
-                let url = store.storage.imageURL(for: filename)
-                if let p = NSItemProvider(contentsOf: url) { return p }
+            if let filename = item.imageFilename,
+               let p = NSItemProvider(contentsOf: store.storage.imageURL(for: filename)) {
+                provider = p
+            } else {
+                provider = NSItemProvider(object: item.displayTitle as NSString)
             }
-            return NSItemProvider(object: item.displayTitle as NSString)
         case .file:
             if let path = item.filePaths?.first,
                let p = NSItemProvider(contentsOf: URL(fileURLWithPath: path)) {
-                return p
+                provider = p
+            } else {
+                provider = NSItemProvider(object: item.displayTitle as NSString)
             }
-            return NSItemProvider(object: item.displayTitle as NSString)
         case .link:
             if let raw = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
                let url = URL(string: raw) {
-                return NSItemProvider(object: url as NSURL)
+                provider = NSItemProvider(object: url as NSURL)
+            } else {
+                provider = NSItemProvider(object: (item.textContent ?? "") as NSString)
             }
-            return NSItemProvider(object: (item.textContent ?? "") as NSString)
         case .svg:
             let markup = item.textContent ?? ""
-            let provider = NSItemProvider(object: markup as NSString)
+            let p = NSItemProvider(object: markup as NSString)
             if let data = markup.data(using: .utf8) {
-                provider.registerDataRepresentation(forTypeIdentifier: UTType.svg.identifier, visibility: .all) { completion in
+                p.registerDataRepresentation(forTypeIdentifier: UTType.svg.identifier, visibility: .all) { completion in
                     completion(data, nil)
                     return nil
                 }
             }
-            return provider
+            provider = p
         case .color:
-            return NSItemProvider(object: (item.colorHex ?? item.textContent ?? "") as NSString)
+            provider = NSItemProvider(object: (item.colorHex ?? item.textContent ?? "") as NSString)
         default:
-            return NSItemProvider(object: (item.textContent ?? "") as NSString)
+            provider = NSItemProvider(object: (item.textContent ?? "") as NSString)
         }
+        let clipIDData = Data(item.id.uuidString.utf8)
+        provider.registerDataRepresentation(forTypeIdentifier: ClipCardView.internalClipDragTypeID, visibility: .ownProcess) { completion in
+            completion(clipIDData, nil)
+            return nil
+        }
+        return provider
     }
 }

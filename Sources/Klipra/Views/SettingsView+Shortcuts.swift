@@ -177,9 +177,25 @@ extension SettingsView {
             Spacer()
             if combo.wrappedValue != defaultCombo {
                 Button {
+                    let others = isGlobal
+                        ? otherGlobalCombos(excluding: id)
+                        : otherAppCombos(excluding: id)
+                    if others.contains(defaultCombo) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                        store.showToast(store.t(.shortcutConflictToast))
+                        if !reduceMotion {
+                            withAnimation(.linear(duration: 0.30)) {
+                                conflictShakeCounts[id, default: 0] += 1
+                            }
+                        }
+                        return
+                    }
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    withAnimation(KlipraMotion.micro) {
+                    withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                         combo.wrappedValue = defaultCombo
+                    }
+                    if activeRecorderID == id {
+                        activeRecorderID = nil
                     }
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
@@ -385,6 +401,9 @@ private struct ShortcutRecorderPill: View {
             isHovering = false
             liveModifierGlyphs = ""
             monitorBox.stop()
+            if isRecording {
+                onCancel()
+            }
         }
     }
 

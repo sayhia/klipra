@@ -9,6 +9,7 @@ struct NewSnippetSheet: View {
     @State private var content: String = ""
     @State private var pinImmediately: Bool = true
     @State private var selectedCollectionIDs: Set<UUID> = []
+    @State private var expandedTemplatePreview: String = ""
     @State private var focusToken: Int = 0
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isContentFocused: Bool
@@ -97,7 +98,7 @@ struct NewSnippetSheet: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text(SnippetTemplateEngine.expand(content))
+                    Text(expandedTemplatePreview.isEmpty ? SnippetTemplateEngine.expand(content) : expandedTemplatePreview)
                         .font(.system(size: 11, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -112,6 +113,14 @@ struct NewSnippetSheet: View {
                         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
                 )
                 .transition(.opacity)
+                .onAppear {
+                    expandedTemplatePreview = SnippetTemplateEngine.expand(content)
+                }
+                .onChange(of: content) { _, newContent in
+                    expandedTemplatePreview = SnippetTemplateEngine.containsTemplate(newContent)
+                        ? SnippetTemplateEngine.expand(newContent)
+                        : ""
+                }
             }
 
             if !store.collections.isEmpty {

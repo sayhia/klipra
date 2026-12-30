@@ -225,6 +225,7 @@ final class NotchShelfModel: ObservableObject {
     @Published var activeDropSlot: NotchDropAction? = nil
     @Published var isPinnedOpen: Bool = false
     @Published var isDropTargeted: Bool = false
+    var isStashPickerPresented: Bool = false
     @Published var dropSucceeded: Bool = false
     @Published var hasHardwareNotch: Bool = false
     @Published var hardwareNotchWidth: CGFloat = 186
@@ -400,13 +401,32 @@ final class NotchShelfModel: ObservableObject {
                 return
             }
         }
-        selectItemIfNeeded(list.first?.id)
+        selectAndScroll(to: list.first?.id)
     }
 
     func selectAndScroll(to id: UUID?) {
         selectItemIfNeeded(id)
         if id != nil {
             selectionScrollTick += 1
+        }
+    }
+
+    /// Triggers a scroll-into-view for the current selection when its position may have shifted (e.g. tab/filter change).
+    func ensureValidSelectionAndScroll(from store: ClipboardStore) {
+        let before = selectedItemID
+        ensureValidSelection(from: store)
+        if selectedItemID == before, selectedItemID != nil {
+            selectionScrollTick += 1
+        }
+    }
+
+    /// Moves Notch Shelf focus to a newly captured, promoted, or duplicated clip when visible in the active tab/filter.
+    func focusNewlyCapturedClip(_ id: UUID, in store: ClipboardStore) {
+        let list = items(from: store)
+        if list.contains(where: { $0.id == id }) {
+            selectAndScroll(to: id)
+        } else {
+            ensureValidSelection(from: store)
         }
     }
 

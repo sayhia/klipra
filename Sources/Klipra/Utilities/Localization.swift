@@ -612,6 +612,21 @@ enum L10nKey: String, CaseIterable {
     case notchCommandSearchPlaceholder
     case notchGridDropHint
     case notchGridFooterNav
+    case queueCollapseToPill
+    case menuFile
+    case menuEdit
+    case menuWindow
+    case menuHideAppFormat
+    case menuHideOthers
+    case menuShowAll
+    case menuUndo
+    case menuRedo
+    case menuCut
+    case menuSelectAll
+    case menuMinimize
+    case menuZoom
+    case menuBringAllToFront
+    case shortcutMultiSelect
 }
 
 enum L10n {
@@ -1177,12 +1192,27 @@ enum L10n {
         .aboutReportIssue: "Issues",
         .aboutLicenseLabel: "Apache-2.0 License",
         .notchSwitchModeMenu: "Notch Form Mode",
-        .notchCycleModeTooltip: "Switch Notch Form Mode (⌘M)",
+        .notchCycleModeTooltip: "Switch Notch Form Mode",
         .notchModeSwitchedFormat: "Mode: %@",
         .notchAdvancedOptionsLabel: "Advanced Options",
         .notchCommandSearchPlaceholder: "Type to filter clips...",
         .notchGridDropHint: "Drop files or click to stash",
-        .notchGridFooterNav: "2D Navigate"
+        .notchGridFooterNav: "2D Navigate",
+        .queueCollapseToPill: "Collapse to Pill",
+        .menuFile: "File",
+        .menuEdit: "Edit",
+        .menuWindow: "Window",
+        .menuHideAppFormat: "Hide %@",
+        .menuHideOthers: "Hide Others",
+        .menuShowAll: "Show All",
+        .menuUndo: "Undo",
+        .menuRedo: "Redo",
+        .menuCut: "Cut",
+        .menuSelectAll: "Select All",
+        .menuMinimize: "Minimize",
+        .menuZoom: "Zoom",
+        .menuBringAllToFront: "Bring All to Front",
+        .shortcutMultiSelect: "Multi-Select Cards"
     ]
 
     // MARK: - Simplified Chinese (简体中文)
@@ -1728,12 +1758,27 @@ enum L10n {
         .aboutReportIssue: "反馈问题",
         .aboutLicenseLabel: "Apache-2.0 开源协议",
         .notchSwitchModeMenu: "切换刘海形态",
-        .notchCycleModeTooltip: "切换刘海形态与交互 (⌘M)",
+        .notchCycleModeTooltip: "切换刘海形态与交互",
         .notchModeSwitchedFormat: "已切换形态：%@",
         .notchAdvancedOptionsLabel: "高级选项",
         .notchCommandSearchPlaceholder: "直接输入关键词筛选记录...",
         .notchGridDropHint: "拖入文件或点击快速暂存",
-        .notchGridFooterNav: "2D 选格"
+        .notchGridFooterNav: "2D 选格",
+        .queueCollapseToPill: "收起为紧凑胶囊",
+        .menuFile: "文件",
+        .menuEdit: "编辑",
+        .menuWindow: "窗口",
+        .menuHideAppFormat: "隐藏 %@",
+        .menuHideOthers: "隐藏其他",
+        .menuShowAll: "全部显示",
+        .menuUndo: "撤销",
+        .menuRedo: "重做",
+        .menuCut: "剪切",
+        .menuSelectAll: "全选",
+        .menuMinimize: "最小化",
+        .menuZoom: "缩放",
+        .menuBringAllToFront: "前置全部窗口",
+        .shortcutMultiSelect: "多选卡片"
     ]
 
     // MARK: - Traditional Chinese (繁體中文)
@@ -2279,12 +2324,27 @@ enum L10n {
         .aboutReportIssue: "回報問題",
         .aboutLicenseLabel: "Apache-2.0 開源授權",
         .notchSwitchModeMenu: "切換瀏海形態",
-        .notchCycleModeTooltip: "切換瀏海形態與互動 (⌘M)",
+        .notchCycleModeTooltip: "切換瀏海形態與互動",
         .notchModeSwitchedFormat: "已切換形態：%@",
         .notchAdvancedOptionsLabel: "進階選項",
         .notchCommandSearchPlaceholder: "直接輸入關鍵字篩選記錄...",
         .notchGridDropHint: "拖入檔案或點擊快速暫存",
-        .notchGridFooterNav: "2D 選格"
+        .notchGridFooterNav: "2D 選格",
+        .queueCollapseToPill: "收合為精簡膠囊",
+        .menuFile: "檔案",
+        .menuEdit: "編輯",
+        .menuWindow: "視窗",
+        .menuHideAppFormat: "隱藏 %@",
+        .menuHideOthers: "隱藏其他",
+        .menuShowAll: "全部顯示",
+        .menuUndo: "還原",
+        .menuRedo: "重做",
+        .menuCut: "剪下",
+        .menuSelectAll: "全選",
+        .menuMinimize: "縮到最小",
+        .menuZoom: "縮放",
+        .menuBringAllToFront: "將此程式所有視窗移至最前",
+        .shortcutMultiSelect: "多選卡片"
     ]
 
     // MARK: - Japanese (日本語)
@@ -2830,11 +2890,26 @@ enum L10n {
         .aboutReportIssue: "問題を報告",
         .aboutLicenseLabel: "Apache-2.0 ライセンス",
         .notchSwitchModeMenu: "ノッチ形態切替",
-        .notchCycleModeTooltip: "ノッチ形態を切替 (⌘M)",
+        .notchCycleModeTooltip: "ノッチ形態を切替",
         .notchModeSwitchedFormat: "モード：%@",
         .notchAdvancedOptionsLabel: "詳細オプション",
         .notchCommandSearchPlaceholder: "キーワードで絞り込み...",
         .notchGridDropHint: "ファイルをドロップまたはクリックで保存",
-        .notchGridFooterNav: "2D 移動"
+        .notchGridFooterNav: "2D 移動",
+        .queueCollapseToPill: "コンパクト表示に折りたたむ",
+        .menuFile: "ファイル",
+        .menuEdit: "編集",
+        .menuWindow: "ウインドウ",
+        .menuHideAppFormat: "%@ を隠す",
+        .menuHideOthers: "ほかを隠す",
+        .menuShowAll: "すべてを表示",
+        .menuUndo: "取り消す",
+        .menuRedo: "やり直す",
+        .menuCut: "カット",
+        .menuSelectAll: "すべてを選択",
+        .menuMinimize: "しまう",
+        .menuZoom: "拡大/縮小",
+        .menuBringAllToFront: "すべてを手前に移動",
+        .shortcutMultiSelect: "複数カードを選択"
     ]
 }

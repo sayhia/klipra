@@ -246,6 +246,7 @@ extension ClipboardStore {
             correctionLevel: correctionLevel
         ) else { return }
         let safeBase = Self.sanitizedExportFilename(suggestedName, maxLength: 40)
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(safeBase)-QR.png"
         panel.allowedContentTypes = [.png]
@@ -255,7 +256,7 @@ extension ClipboardStore {
                 try pngData.write(to: dest, options: [.atomic])
                 showToast(t(.qrSavedToast))
             } catch {
-                // Ignore save errors cleanly
+                showToast(t(.toastBackupFailed))
             }
         }
     }
@@ -363,20 +364,23 @@ extension ClipboardStore {
         guard FileManager.default.fileExists(atPath: sourceURL.path) else { return }
 
         let sanitizedBase = Self.sanitizedExportFilename(item.displayTitle, strippingExtension: "png")
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(sanitizedBase).png"
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
 
         if panel.runModal() == .OK, let dest = panel.url {
+            if dest.standardizedFileURL == sourceURL.standardizedFileURL {
+                showToast(t(.toastSavedImage))
+                return
+            }
             do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.copyItem(at: sourceURL, to: dest)
+                let data = try Data(contentsOf: sourceURL)
+                try data.write(to: dest, options: [.atomic])
                 showToast(t(.toastSavedImage))
             } catch {
-                // Ignore save errors cleanly
+                showToast(t(.toastBackupFailed))
             }
         }
     }
@@ -541,7 +545,7 @@ extension ClipboardStore {
             }
         }
         clips.insert(copy, at: 0)
-        selectClipIfNeeded(copy.id)
+        focusNewlyCapturedClip(copy.id)
         persistClips()
         showToast(t(.toastClipDuplicated))
     }
@@ -552,9 +556,11 @@ extension ClipboardStore {
 
     func copyImageScaled(_ item: ClipItem, scale: CGFloat = 0.5) {
         guard let filename = item.imageFilename else { return }
+        let sourceURL = storage.imageURL(for: filename)
         let storageRef = StorageHandoff(storage: self.storage)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let img = storageRef.storage.loadImage(filename: filename),
+            // Decode an unshared NSImage off-main so we never touch fullImageCache instances rendered by AppKit.
+            guard let img = NSImage(contentsOf: sourceURL),
                   let scaled = MediaUtilities.resizedImage(img, scale: scale) else { return }
             let w = Int(scaled.size.width)
             let h = Int(scaled.size.height)
@@ -571,9 +577,10 @@ extension ClipboardStore {
 
     func copyImageAsJPEG(_ item: ClipItem, quality: CGFloat = 0.82) {
         guard let filename = item.imageFilename else { return }
+        let sourceURL = storage.imageURL(for: filename)
         let storageRef = StorageHandoff(storage: self.storage)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let img = storageRef.storage.loadImage(filename: filename),
+            guard let img = NSImage(contentsOf: sourceURL),
                   let jpeg = MediaUtilities.jpegData(from: img, quality: quality),
                   let jpegImage = NSImage(data: jpeg) else { return }
             let sizeStr = ByteCountFormatter.string(fromByteCount: Int64(jpeg.count), countStyle: .file)
@@ -590,28 +597,28 @@ extension ClipboardStore {
 
     func copyImageRotated90(_ item: ClipItem) {
         guard let filename = item.imageFilename else { return }
+        let sourceURL = storage.imageURL(for: filename)
         let storageRef = StorageHandoff(storage: self.storage)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let img = storageRef.storage.loadImage(filename: filename),
+            guard let img = NSImage(contentsOf: sourceURL),
                   let rotated = MediaUtilities.rotatedImage90Clockwise(img) else { return }
-            let w = Int(rotated.size.width)
-            let h = Int(rotated.size.height)
             let handoff = ImageHandoff(image: rotated, storage: storageRef.storage)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.monitor.suppressNextCapture()
                 PasteService.copyRawImage(handoff.image)
                 self.monitor.suppressNextCapture()
-                self.showToast(self.tf(.toastCopiedRotatedImage, w, h))
+                self.showToast(self.t(.toastCopiedRotatedImage))
             }
         }
     }
 
     func copyImageGrayscale(_ item: ClipItem) {
         guard let filename = item.imageFilename else { return }
+        let sourceURL = storage.imageURL(for: filename)
         let storageRef = StorageHandoff(storage: self.storage)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let img = storageRef.storage.loadImage(filename: filename),
+            guard let img = NSImage(contentsOf: sourceURL),
                   let gray = MediaUtilities.grayscaleImage(img) else { return }
             let handoff = ImageHandoff(image: gray, storage: storageRef.storage)
             DispatchQueue.main.async { [weak self] in
@@ -626,9 +633,10 @@ extension ClipboardStore {
 
     func copyImageFlipped(_ item: ClipItem, horizontal: Bool) {
         guard let filename = item.imageFilename else { return }
+        let sourceURL = storage.imageURL(for: filename)
         let storageRef = StorageHandoff(storage: self.storage)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let img = storageRef.storage.loadImage(filename: filename),
+            guard let img = NSImage(contentsOf: sourceURL),
                   let flipped = MediaUtilities.flippedImage(img, horizontal: horizontal) else { return }
             let handoff = ImageHandoff(image: flipped, storage: storageRef.storage)
             DispatchQueue.main.async { [weak self] in
@@ -775,6 +783,12 @@ extension ClipboardStore {
     }
 
     func deleteClip(_ item: ClipItem) {
+        let previousFiltered = filteredClips
+        let deletedWasSelected = (selectedClipID == item.id)
+        let oldFilteredIndex = deletedWasSelected
+            ? previousFiltered.firstIndex(where: { $0.id == item.id })
+            : nil
+
         if let idx = clips.firstIndex(where: { $0.id == item.id }) {
             let removed = clips.remove(at: idx)
             var updatedDeleted = recentlyDeleted
@@ -799,7 +813,15 @@ extension ClipboardStore {
         if previewClipID == item.id {
             previewClipID = nil
         }
-        ensureValidSelection()
+        if let oldIdx = oldFilteredIndex {
+            let remaining = filteredClips
+            let visibleIDs = Set(remaining.map(\.id))
+            let neighbour = previousFiltered[(oldIdx + 1)...].first(where: { visibleIDs.contains($0.id) })
+                ?? previousFiltered[..<oldIdx].last(where: { visibleIDs.contains($0.id) })
+            selectClipIfNeeded(neighbour?.id ?? remaining.first?.id)
+        } else {
+            ensureValidSelection()
+        }
         persistClips()
         showToast(t(.toastClipDeletedUndoHint))
     }
@@ -858,11 +880,19 @@ extension ClipboardStore {
         } while batchID != nil && recentlyDeleted.last.map({ deletedBatchIDs[$0.item.id] == batchID }) == true
 
         guard restoredAny else {
-            selectedClipID = lastEntry.item.id
+            if filteredClips.contains(where: { $0.id == lastEntry.item.id }) {
+                selectClipIfNeeded(lastEntry.item.id)
+            } else {
+                ensureValidSelection()
+            }
             return false
         }
         clips = updatedClips
-        selectedClipID = lastEntry.item.id
+        if filteredClips.contains(where: { $0.id == lastEntry.item.id }) {
+            selectClipIfNeeded(lastEntry.item.id)
+        } else {
+            ensureValidSelection()
+        }
         persistClips()
         showToast(t(.toastUndoRestored))
         return true

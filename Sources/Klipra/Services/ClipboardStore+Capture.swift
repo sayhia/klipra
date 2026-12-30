@@ -43,18 +43,22 @@ extension ClipboardStore {
 
     @discardableResult
     func promoteExistingClip(at index: Int, mutate: (inout ClipItem) -> Void) -> ClipItem {
+        let result: ClipItem
         if index == 0 {
             var first = clips[0]
             mutate(&first)
             clips[0] = first
-            return first
+            result = first
+        } else {
+            var updated = clips
+            var item = updated.remove(at: index)
+            mutate(&item)
+            updated.insert(item, at: 0)
+            clips = updated
+            result = item
         }
-        var updated = clips
-        var item = updated.remove(at: index)
-        mutate(&item)
-        updated.insert(item, at: 0)
-        clips = updated
-        return item
+        focusNewlyCapturedClip(result.id)
+        return result
     }
 
     @discardableResult
@@ -118,6 +122,7 @@ extension ClipboardStore {
         for pending in pendingImageSaves.values {
             images.insert("\(pending.id.uuidString).png")
             thumbs.insert("\(pending.id.uuidString)_thumb.jpg")
+            thumbs.insert("\(pending.id.uuidString)_thumb.png")
         }
         return (images, thumbs)
     }
@@ -390,9 +395,7 @@ extension ClipboardStore {
         enqueueIfRecording(item)
         enforceRetentionLimit()
         persistClips()
-        if selectedClipID == nil {
-            selectedClipID = item.id
-        }
+        focusNewlyCapturedClip(item.id)
         if settings.playSoundOnCopy {
             NSSound(named: .init("Tink"))?.play()
         }

@@ -37,7 +37,7 @@ extension SettingsView {
                         Spacer()
                         Button {
                             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                            withAnimation(KlipraMotion.contentSwitch) {
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                 store.settings.ignoredBundleIDs.removeAll { $0 == bundleID }
                             }
                         } label: {
@@ -81,7 +81,7 @@ extension SettingsView {
             return
         }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        withAnimation(KlipraMotion.contentSwitch) {
+        withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
             store.settings.ignoredBundleIDs.append(trimmed)
         }
         newIgnoredBundleID = ""
@@ -136,6 +136,7 @@ extension SettingsView {
                         }
                         Button(store.t(.importBackup)) {
                             store.presentImportBackupPanel()
+                            refreshDiskUsageAfterPersist()
                         }
                         Spacer()
                     }
@@ -151,10 +152,10 @@ extension SettingsView {
                         }
                         Button(store.t(.removeDuplicateClips)) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                            withAnimation(KlipraMotion.contentSwitch) {
+                            withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                 _ = store.removeDuplicateClips()
                             }
-                            refreshDiskUsage()
+                            refreshDiskUsageAfterPersist()
                         }
                         .disabled(store.clips.count < 2)
                         Spacer()
@@ -168,21 +169,21 @@ extension SettingsView {
                             if confirmingClearUnpinned {
                                 clearUnpinnedConfirmToken += 1
                                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                                withAnimation(KlipraMotion.contentSwitch) {
+                                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                     confirmingClearUnpinned = false
                                     store.clearHistory(keepPinned: true)
                                 }
-                                refreshDiskUsage()
+                                refreshDiskUsageAfterPersist()
                             } else {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 clearUnpinnedConfirmToken += 1
                                 let expected = clearUnpinnedConfirmToken
-                                withAnimation(KlipraMotion.micro) {
+                                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                                     confirmingClearUnpinned = true
                                 }
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                                     guard clearUnpinnedConfirmToken == expected else { return }
-                                    withAnimation(KlipraMotion.micro) {
+                                    withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                                         confirmingClearUnpinned = false
                                     }
                                 }
@@ -196,21 +197,21 @@ extension SettingsView {
                             if confirmingClearAll {
                                 clearAllConfirmToken += 1
                                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                                withAnimation(KlipraMotion.contentSwitch) {
+                                withAnimation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion)) {
                                     confirmingClearAll = false
                                     store.clearHistory(keepPinned: false)
                                 }
-                                refreshDiskUsage()
+                                refreshDiskUsageAfterPersist()
                             } else {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                                 clearAllConfirmToken += 1
                                 let expected = clearAllConfirmToken
-                                withAnimation(KlipraMotion.micro) {
+                                withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                                     confirmingClearAll = true
                                 }
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                                     guard clearAllConfirmToken == expected else { return }
-                                    withAnimation(KlipraMotion.micro) {
+                                    withAnimation(KlipraMotion.micro(reduceMotion: reduceMotion)) {
                                         confirmingClearAll = false
                                     }
                                 }
@@ -229,6 +230,14 @@ extension SettingsView {
             clearAllConfirmToken += 1
             confirmingClearUnpinned = false
             confirmingClearAll = false
+        }
+    }
+
+    private func refreshDiskUsageAfterPersist() {
+        refreshDiskUsage()
+        // `store.persistClips()` debounces JSON writes by 0.18s; re-sample once persisted so byte count is accurate.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+            refreshDiskUsage()
         }
     }
 

@@ -176,6 +176,16 @@ final class NotchShelfController: NSObject {
             }
             .store(in: &cancellables)
 
+        // Keep Notch Shelf selection focused on the newest captured/promoted clip across rapid copies
+        store.$latestCaptureEvent
+            .compactMap { $0 }
+            .removeDuplicates()
+            .sink { [weak self] event in
+                guard let self else { return }
+                self.notchModel.focusNewlyCapturedClip(event.clipID, in: self.store)
+            }
+            .store(in: &cancellables)
+
         // Subtle Dynamic Island live pulse whenever a new clip is captured while collapsed
         store.$clips
             .map(\.first)
@@ -446,6 +456,7 @@ final class NotchShelfController: NSObject {
         if expanded {
             shrinkPanelWorkItem?.cancel()
             updatePanelFrame(expanded: true, pulsing: false)
+            KlipraInputArbitrator.shared.registerKeyboardNavigation()
             notchModel.ensureValidSelection(from: store)
 
             // Capture frontmost app & take non-activating key focus (unless mid-drag into the notch)
@@ -753,7 +764,7 @@ final class NotchShelfController: NSObject {
             return event
         }
         let isEditingText = (panel?.firstResponder is NSTextView)
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let shortcuts = store.settings.shortcuts
         let reduceMotion = KlipraMotion.systemReduceMotion
         let selAnim = store.settings.notchAnimationStyle.selectionAnimation(reduceMotion: reduceMotion)
@@ -837,11 +848,16 @@ final class NotchShelfController: NSObject {
 
         // Custom Undo Delete shortcut (default Cmd+Z)
         if (!isEditingText || notchModel.searchQuery.isEmpty), shortcuts.undoDelete.matches(event) {
+            let restoredID = store.recentlyDeleted.last?.item.id
             var restored = false
             withAnimation(selAnim) {
                 restored = store.undoLastDelete()
                 if restored {
-                    notchModel.ensureValidSelection(from: store)
+                    if let restoredID {
+                        notchModel.focusNewlyCapturedClip(restoredID, in: store)
+                    } else {
+                        notchModel.ensureValidSelection(from: store)
+                    }
                 }
             }
             if restored {
@@ -879,8 +895,6 @@ final class NotchShelfController: NSObject {
             performHaptic(.alignment)
             withAnimation(selAnim) {
                 store.duplicateClip(selected)
-                notchModel.selectItemIfNeeded(store.clips.first?.id)
-                notchModel.ensureValidSelection(from: store)
             }
             return nil
         }
@@ -913,9 +927,10 @@ final class NotchShelfController: NSObject {
            (!isEditingText || notchModel.searchQuery.isEmpty),
            let selected = notchModel.selectedItem(in: store) {
             performHaptic(.generic)
+            let beforeDelete = store.clips
             withAnimation(selAnim) {
                 store.deleteClip(selected)
-                notchModel.ensureValidSelection(from: store)
+                notchModel.ensureValidSelection(from: store, previousClips: beforeDelete)
             }
             return nil
         }
@@ -1108,9 +1123,10 @@ final class NotchShelfController: NSObject {
         case 51: // Bare Backspace (when not typing) -> Delete selected item
             if !isEditingText, modifiers.isEmpty, let selected = notchModel.selectedItem(in: store) {
                 performHaptic(.generic)
+                let beforeDelete = store.clips
                 withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
                     store.deleteClip(selected)
-                    notchModel.ensureValidSelection(from: store)
+                    notchModel.ensureValidSelection(from: store, previousClips: beforeDelete)
                 }
                 return nil
             }
@@ -1186,6 +1202,7 @@ final class NotchShelfController: NSObject {
 
         let applyScrollStep: (Int) -> Void = { [weak self] step in
             guard let self else { return }
+            KlipraInputArbitrator.shared.registerKeyboardNavigation()
             let prev = self.notchModel.selectedItemID
             self.notchModel.moveSelection(by: step, in: self.store)
             if self.notchModel.selectedItemID != prev {
@@ -1432,7 +1449,10 @@ final class NotchShelfController: NSObject {
         let inside = zone.inside
         let collapsedRect = zone.collapsedRect
 
-        // Reset Drag-to-Wake flag smoothly once mouse button is released and no active drop target remains
+        // Reset Drag-to-Wake and internal outbound drag flags once mouse button is released
+        if !isDraggingNow && store.draggingClipID != nil {
+            store.draggingClipID = nil
+        }
         if notchModel.isDragWakeActive && !isDraggingNow && !notchModel.isDropTargeted {
             withAnimation(store.settings.notchAnimationStyle.selectionAnimation(
                 reduceMotion: KlipraMotion.systemReduceMotion

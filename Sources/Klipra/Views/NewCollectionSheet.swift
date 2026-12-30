@@ -3,6 +3,7 @@ import SwiftUI
 struct NewCollectionSheet: View {
     @EnvironmentObject private var store: ClipboardStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var editingCollection: ClipCollection? = nil
@@ -29,6 +30,15 @@ struct NewCollectionSheet: View {
         Color(hex: selectedHex) ?? .accentColor
     }
 
+    private var isLowLuminanceInDarkMode: Bool {
+        guard colorScheme == .dark, let parsed = ParsedColor.parse(selectedHex) else { return false }
+        return parsed.luminance < 0.16
+    }
+
+    private var previewForeground: Color {
+        isLowLuminanceInDarkMode ? Color.white.opacity(0.92) : previewColor
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -45,11 +55,16 @@ struct NewCollectionSheet: View {
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
                 }
-                .foregroundStyle(previewColor)
+                .foregroundStyle(previewForeground)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(previewColor.opacity(0.16), in: Capsule())
-                .overlay(Capsule().strokeBorder(previewColor.opacity(0.45), lineWidth: 0.8))
+                .background(previewColor.opacity(isLowLuminanceInDarkMode ? 0.42 : 0.16), in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        isLowLuminanceInDarkMode ? Color.white.opacity(0.32) : previewColor.opacity(0.45),
+                        lineWidth: 0.8
+                    )
+                )
                 .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: selectedHex)
                 .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: selectedIcon)
                 .accessibilityElement(children: .combine)
@@ -73,7 +88,9 @@ struct NewCollectionSheet: View {
                         CollectionIconPickerCell(
                             icon: icon,
                             isSelected: selectedIcon == icon,
-                            accent: previewColor
+                            accent: previewColor,
+                            selectedForeground: previewForeground,
+                            isLowLuminanceInDarkMode: isLowLuminanceInDarkMode
                         ) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                             withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
@@ -159,25 +176,33 @@ private struct CollectionIconPickerCell: View {
     let icon: String
     let isSelected: Bool
     let accent: Color
+    let selectedForeground: Color
+    let isLowLuminanceInDarkMode: Bool
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? accent : .primary.opacity(isHovering ? 1.0 : 0.84))
+                .foregroundStyle(isSelected ? selectedForeground : .primary.opacity(isHovering ? 1.0 : 0.84))
                 .frame(width: 32, height: 32)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isSelected ? accent.opacity(0.22) : Color.primary.opacity(isHovering ? 0.11 : 0.06))
+                        .fill(isSelected ? accent.opacity(isLowLuminanceInDarkMode ? 0.42 : 0.22) : Color.primary.opacity(isHovering ? 0.11 : 0.06))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(isSelected ? accent : Color.primary.opacity(isHovering ? 0.16 : 0.0), lineWidth: isSelected ? 1.4 : 0.8)
+                        .strokeBorder(
+                            isSelected
+                                ? (isLowLuminanceInDarkMode ? Color.white.opacity(0.36) : accent)
+                                : Color.primary.opacity(isHovering ? 0.16 : 0.0),
+                            lineWidth: isSelected ? 1.4 : 0.8
+                        )
                 )
-                .animation(KlipraMotion.hover, value: isHovering)
+                .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHovering)
         }
         .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.90))
         .onHover { isHovering = $0 }

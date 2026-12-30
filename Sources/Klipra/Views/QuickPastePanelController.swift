@@ -107,6 +107,7 @@ final class QuickPastePanelController: NSObject {
         let panel = ensurePanel()
         let finalFrame = computeTargetFrame() ?? panel.frame
 
+        KlipraInputArbitrator.shared.registerKeyboardNavigation()
         store.ensureValidSelection()
         lastShownAt = Date()
 
@@ -417,6 +418,7 @@ final class QuickPastePanelController: NSObject {
                 return nil
             }
             lastDiscreteScrollAt = now
+            KlipraInputArbitrator.shared.registerKeyboardNavigation()
             let step = dominantDelta < 0 ? 1 : -1
             let prev = store.selectedClipID
             store.moveSelection(by: step)
@@ -437,6 +439,7 @@ final class QuickPastePanelController: NSObject {
         scrollAccumulator += dominantDelta
         let threshold: CGFloat = 38
         if abs(scrollAccumulator) >= threshold {
+            KlipraInputArbitrator.shared.registerKeyboardNavigation()
             let step = scrollAccumulator < 0 ? 1 : -1
             let prev = store.selectedClipID
             store.moveSelection(by: step)
@@ -453,7 +456,7 @@ final class QuickPastePanelController: NSObject {
             return event
         }
         let isEditingTextField = (panel?.firstResponder is NSTextView)
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let shortcuts = store.settings.shortcuts
 
         // --- Customizable In-App Shortcuts (checked dynamically first) ---

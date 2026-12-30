@@ -144,7 +144,6 @@ final class ClipboardMonitor {
             || lowerPath.hasPrefix("/private/tmp/")
             || lowerPath.contains("/caches/")
             || lowerPath.contains("/temp/")
-            || lowerPath.contains("/screenshot")
         guard isTempDir else { return false }
         let ext = url.pathExtension.lowercased()
         return ext.isEmpty || temporaryImageExtensions.contains(ext)
@@ -249,9 +248,14 @@ final class ClipboardMonitor {
         if mayContainFileURL,
            let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
+            let firstURL = urls[0]
+            let firstExt = firstURL.pathExtension.lowercased()
+            let isImageOrExtensionless = firstExt.isEmpty || Self.temporaryImageExtensions.contains(firstExt)
+            let isFinder = bundleID == "com.apple.finder"
             let preferRawImage = urls.count == 1
+                && !isFinder
                 && hasDirectImageType
-                && (Self.isTemporaryOrCacheImageFile(urls[0]) || isShotSource())
+                && (Self.isTemporaryOrCacheImageFile(firstURL) || (isShotSource() && isImageOrExtensionless))
             if !preferRawImage {
                 onCapture?(CapturedClipboardPayload(
                     content: .files(urls),

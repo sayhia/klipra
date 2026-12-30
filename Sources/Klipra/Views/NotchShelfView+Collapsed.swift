@@ -179,7 +179,10 @@ extension NotchShelfView {
     @ViewBuilder
     var collapsedContextMenuItems: some View {
         if let latest = store.clips.first {
-            let previewTitle = String(latest.displayTitle.prefix(24))
+            let isSecret = store.settings.maskSensitiveTokens
+                && (latest.type == .text || latest.type == .code)
+                && SensitiveContentDetector.isLikelySecret(latest.textContent ?? "")
+            let previewTitle = isSecret ? "••••••••" : String(latest.displayTitle.prefix(24))
             Button("\(store.t(.notchPasteLatestAction)) · \(previewTitle)") {
                 NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                 store.pasteClip(latest)

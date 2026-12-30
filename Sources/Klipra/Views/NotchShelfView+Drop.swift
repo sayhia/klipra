@@ -33,6 +33,10 @@ extension NotchShelfView {
     }
 
     func handleDrop(providers: [NSItemProvider], action: NotchDropAction = .stash) -> Bool {
+        // Never re-ingest a clip dragged OUT of Klipra's own Notch Shelf or Timeline.
+        if providers.contains(where: { $0.hasItemConformingToTypeIdentifier(ClipCardView.internalClipDragTypeID) }) {
+            return false
+        }
         let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         if !fileProviders.isEmpty {
             let group = DispatchGroup()

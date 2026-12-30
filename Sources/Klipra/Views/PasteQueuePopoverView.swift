@@ -31,6 +31,7 @@ struct PasteQueuePopoverView: View {
                 Spacer()
 
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.toggleQueueRecording()
                 } label: {
                     HStack(spacing: 4) {
@@ -39,7 +40,7 @@ struct PasteQueuePopoverView: View {
                             size: 6.5,
                             isPulsing: store.isQueueRecording
                         )
-                        Text(store.t(.queueRecordingBadge))
+                        Text(store.t(store.isQueueRecording ? .queueRecordingBadge : .queueStartRecording))
                             .font(.system(size: 10.5, weight: .semibold))
                     }
                     .padding(.horizontal, 8)
@@ -186,6 +187,9 @@ struct PasteQueuePopoverView: View {
             }
 
             HStack(spacing: 8) {
+                let pasteKeyHint = (store.isQueueCommandVMonitorActive && !store.isQueuePaused)
+                    ? "⌘V"
+                    : store.settings.shortcuts.pasteNextQueue.compactKeys
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     store.pasteNextFromQueue()
@@ -193,7 +197,7 @@ struct PasteQueuePopoverView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "doc.on.clipboard.fill")
                             .font(.system(size: 11.5))
-                        Text("\(store.t(.pasteNextQueue)) (⌘V)")
+                        Text("\(store.t(.pasteNextQueue)) (\(pasteKeyHint))")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -204,10 +208,13 @@ struct PasteQueuePopoverView: View {
                             .brightness(isHoveringPasteNext && !items.isEmpty ? 0.04 : 0)
                     )
                     .foregroundStyle(.white)
-                    .animation(KlipraMotion.hover, value: isHoveringPasteNext)
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringPasteNext)
                 }
                 .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
                 .onHover { isHoveringPasteNext = $0 }
+                .onChange(of: items.isEmpty) { _, empty in
+                    if empty { isHoveringPasteNext = false }
+                }
                 .help("\(store.t(.pasteNextQueue)) (⌘V / \(store.settings.shortcuts.pasteNextQueue.compactKeys))")
                 .accessibilityLabel(store.t(.pasteNextQueue))
                 .disabled(items.isEmpty)
@@ -228,10 +235,13 @@ struct PasteQueuePopoverView: View {
                             (!clearDisabled && isHoveringClear ? Color.red.opacity(0.12) : Color.primary.opacity(0.08)),
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                         )
-                        .animation(KlipraMotion.hover, value: isHoveringClear)
+                        .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringClear)
                 }
                 .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.95))
                 .onHover { isHoveringClear = $0 }
+                .onChange(of: clearDisabled) { _, disabled in
+                    if disabled { isHoveringClear = false }
+                }
                 .disabled(clearDisabled)
             }
         }

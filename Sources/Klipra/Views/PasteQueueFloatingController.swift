@@ -411,6 +411,7 @@ struct PasteQueueFloatingView: View {
 
                 // REC Toggle Pill
                 Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     store.toggleQueueRecording()
                 } label: {
                     HStack(spacing: 4) {
@@ -441,7 +442,7 @@ struct PasteQueueFloatingView: View {
 
                 QueueMiniIconButton(
                     systemName: "chevron.up",
-                    tooltip: store.t(.close),
+                    tooltip: store.t(.queueCollapseToPill),
                     disabled: false
                 ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -797,6 +798,9 @@ private struct QueueMiniIconButton: View {
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1.0)
         .onHover { isHovering = $0 }
+        .onChange(of: disabled) { _, isDisabled in
+            if isDisabled { isHovering = false }
+        }
         .onDisappear { isHovering = false }
         .help(tooltip)
         .accessibilityLabel(tooltip)

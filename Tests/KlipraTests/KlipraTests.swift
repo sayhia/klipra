@@ -2751,4 +2751,224 @@ final class KlipraTests: XCTestCase {
         XCTAssertNotEqual(KlipraMotion.structural(reduceMotion: true), KlipraMotion.structural(reduceMotion: false))
         XCTAssertNotEqual(KlipraMotion.tabSlider(reduceMotion: true), KlipraMotion.tabSlider(reduceMotion: false))
     }
+
+    @MainActor
+    func testRapidCapturesAndPromotionsAlwaysFocusNewestClip() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraFocusNewest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let notchModel = NotchShelfModel()
+        let first = store.addTextClip("Clip 0")
+        XCTAssertEqual(store.selectedClipID, first.id)
+        notchModel.focusNewlyCapturedClip(first.id, in: store)
+        XCTAssertEqual(notchModel.selectedItemID, first.id)
+
+        // Simulate copying 45 clips in succession (exceeding Notch Shelf's 36-item display window)
+        var last = first
+        for i in 1...45 {
+            last = store.addTextClip("Clip \(i)")
+            XCTAssertEqual(store.selectedClipID, last.id, "Store selection must track newest clip #\(i)")
+            XCTAssertEqual(store.latestCaptureEvent?.clipID, last.id)
+            notchModel.focusNewlyCapturedClip(last.id, in: store)
+            XCTAssertEqual(notchModel.selectedItemID, last.id, "Notch selection must track newest clip #\(i)")
+        }
+
+        // Re-copying an older clip promotes it to the top and focuses it
+        let promoted = store.addTextClip("Clip 0")
+        XCTAssertEqual(promoted.id, first.id)
+        XCTAssertEqual(store.clips.first?.id, first.id)
+        XCTAssertEqual(store.selectedClipID, first.id)
+        XCTAssertEqual(store.latestCaptureEvent?.clipID, first.id)
+        notchModel.focusNewlyCapturedClip(promoted.id, in: store)
+        XCTAssertEqual(notchModel.selectedItemID, first.id)
+
+        // Capturing a clip excluded by an active filter must keep selection on a valid visible clip
+        let pinnedColor = store.addTextClip("#10B981", isPinned: true)
+        store.activeFilter = .pinned
+        store.ensureValidSelection()
+        XCTAssertEqual(store.selectedClipID, pinnedColor.id)
+
+        let unpinnedText = store.addTextClip("Unpinned note while viewing Pinned")
+        XCTAssertEqual(store.latestCaptureEvent?.clipID, unpinnedText.id)
+        XCTAssertEqual(store.selectedClipID, pinnedColor.id)
+
+        // Same for Notch Shelf when viewing Pinned tab
+        notchModel.activeTab = .pinned
+        notchModel.ensureValidSelection(from: store)
+        XCTAssertEqual(notchModel.selectedItemID, pinnedColor.id)
+        notchModel.focusNewlyCapturedClip(unpinnedText.id, in: store)
+        XCTAssertEqual(notchModel.selectedItemID, pinnedColor.id)
+
+        // Deleting a non-first item in Notch Shelf still moves selection to its neighbour
+        store.activeFilter = .all
+        notchModel.activeTab = .recent
+        let beforeDelete = store.clips
+        let targetToDelete = beforeDelete[2]
+        let expectedNeighbour = beforeDelete[3]
+        notchModel.selectItemIfNeeded(targetToDelete.id)
+        store.deleteClip(targetToDelete)
+        notchModel.ensureValidSelection(from: store, previousClips: beforeDelete)
+        XCTAssertEqual(notchModel.selectedItemID, expectedNeighbour.id)
+    }
+
+    @MainActor
+    func testDeleteNeighbourSelectionFilterSafeUndoAndNotchScrollSync() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraDeleteUndoSync_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(storage: StorageManager(baseDirectory: tempDir), startMonitors: false)
+        let notchModel = NotchShelfModel()
+
+        let c0 = store.addTextClip("Item 0")
+        let c1 = store.addTextClip("Item 1")
+        let c2 = store.addTextClip("Item 2")
+        let c3 = store.addTextClip("Item 3")
+        let pinned = store.addTextClip("Pinned Anchor", isPinned: true)
+        // Order in store.clips (newest first): [pinned, c3, c2, c1, c0]
+        XCTAssertEqual(store.filteredClips.map(\.id), [pinned.id, c3.id, c2.id, c1.id, c0.id])
+
+        // 1. Deleting a middle selected clip in Timeline moves selection to the next neighbour (c1), not index 0
+        store.selectClipIfNeeded(c2.id)
+        store.deleteClip(c2)
+        XCTAssertEqual(store.selectedClipID, c1.id)
+
+        // 2. Deleting the trailing selected clip moves selection to its preceding neighbour (c1)
+        store.selectClipIfNeeded(c0.id)
+        store.deleteClip(c0)
+        XCTAssertEqual(store.selectedClipID, c1.id)
+
+        // 3. Undoing an unpinned deletion while filtered to Pinned must keep selection on a visible pinned item
+        store.activeFilter = .pinned
+        store.ensureValidSelection()
+        XCTAssertEqual(store.selectedClipID, pinned.id)
+        XCTAssertTrue(store.undoLastDelete()) // restores c0 (unpinned)
+        XCTAssertEqual(store.selectedClipID, pinned.id)
+
+        // 4. Undoing while in .all focuses the restored clip directly
+        store.activeFilter = .all
+        XCTAssertTrue(store.undoLastDelete()) // restores c2
+        XCTAssertEqual(store.selectedClipID, c2.id)
+
+        // 5. NotchShelfModel.ensureValidSelectionAndScroll advances scroll tick both on fallback and preserved selection
+        notchModel.activeTab = .recent
+        notchModel.selectItemIfNeeded(c3.id)
+        let tickBeforeTabSwitch = notchModel.selectionScrollTick
+        notchModel.activeTab = .pinned
+        notchModel.ensureValidSelectionAndScroll(from: store)
+        XCTAssertEqual(notchModel.selectedItemID, pinned.id)
+        XCTAssertGreaterThan(notchModel.selectionScrollTick, tickBeforeTabSwitch)
+
+        let tickBeforeFilterClear = notchModel.selectionScrollTick
+        notchModel.activeTab = .recent
+        notchModel.ensureValidSelectionAndScroll(from: store)
+        XCTAssertEqual(notchModel.selectedItemID, pinned.id)
+        XCTAssertGreaterThan(notchModel.selectionScrollTick, tickBeforeFilterClear)
+    }
+
+    @MainActor
+    func testOverallPolishFixesQueueResetTransparentThumbnailsMarkdownExportAndTempPathGuard() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KlipraOverallPolish_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = StorageManager(baseDirectory: tempDir)
+        let store = ClipboardStore(storage: storage, startMonitors: false)
+
+        // 1. Removing the last queued item via removeFromPasteQueue or toggleInPasteQueue resets paused/progress state
+        let q1 = store.addTextClip("Queue One")
+        let q2 = store.addTextClip("Queue Two")
+        store.toggleInPasteQueue(q1)
+        store.toggleInPasteQueue(q2)
+        store.toggleQueuePause()
+        store.queueSessionCompleted = 2
+        XCTAssertTrue(store.isQueuePaused)
+
+        store.removeFromPasteQueue(q1.id)
+        XCTAssertTrue(store.isQueuePaused, "Still paused while items remain")
+        store.removeFromPasteQueue(q2.id)
+        XCTAssertTrue(store.pasteQueueIDs.isEmpty)
+        XCTAssertFalse(store.isQueuePaused, "Removing last queue item must clear paused state")
+        XCTAssertEqual(store.queueSessionCompleted, 0, "Removing last queue item must reset progress")
+
+        store.toggleInPasteQueue(q1)
+        store.toggleQueuePause()
+        store.queueSessionCompleted = 1
+        store.toggleInPasteQueue(q1)
+        XCTAssertFalse(store.isQueuePaused)
+        XCTAssertEqual(store.queueSessionCompleted, 0)
+
+        // 2. Transparent PNG thumbnail is saved as .png (preserving alpha instead of turning black as JPEG)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let alphaCtx = CGContext(
+            data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let alphaCG = alphaCtx.makeImage() else {
+            XCTFail("Failed to create alpha CGImage")
+            return
+        }
+        let alphaInfo = try XCTUnwrap(storage.saveImage(NSImage(cgImage: alphaCG, size: NSSize(width: 32, height: 32)), id: UUID()))
+        XCTAssertTrue(alphaInfo.thumbnailFilename.hasSuffix("_thumb.png"))
+
+        guard let opaqueCtx = CGContext(
+            data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ), let opaqueCG = opaqueCtx.makeImage() else {
+            XCTFail("Failed to create opaque CGImage")
+            return
+        }
+        let opaqueInfo = try XCTUnwrap(storage.saveImage(NSImage(cgImage: opaqueCG, size: NSSize(width: 32, height: 32)), id: UUID()))
+        XCTAssertTrue(opaqueInfo.thumbnailFilename.hasSuffix("_thumb.jpg"))
+
+        // 3. Markdown export uses dynamic backtick fences, clean language tags, and angle-bracketed URLs
+        let fencedCode = ClipItem(type: .code, textContent: "<div>\n```js\nconsole.log(1)\n```\n</div>", contentHash: "test-fenced")
+        let parenLink = ClipItem(type: .link, textContent: "https://en.wikipedia.org/wiki/Swift_(programming_language)", contentHash: "test-link")
+        let md = store.buildMarkdownExport(for: [fencedCode, parenLink])
+        XCTAssertTrue(md.contains("````html\n") || md.contains("````\n"), "Must widen fence beyond inner triple backticks")
+        XCTAssertFalse(md.contains("```html / xml"))
+        XCTAssertTrue(md.contains("[https://en.wikipedia.org/wiki/Swift_(programming_language)](<https://en.wikipedia.org/wiki/Swift_(programming_language)>)"))
+
+        // 4. Permanent ~/Pictures/Screenshots paths must not be misclassified as temporary cache files
+        XCTAssertFalse(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/Users/alice/Pictures/Screenshots/Screen Shot.png")))
+        XCTAssertTrue(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/var/folders/ab/cd/T/clip.png")))
+        XCTAssertTrue(ClipboardMonitor.isTemporaryOrCacheImageFile(URL(fileURLWithPath: "/tmp/capture")))
+
+        // 5. Async media deletion evicts cache immediately and removes files once ioQueue drains
+        let dummyClip = ClipItem(
+            type: .image,
+            imageFilename: alphaInfo.imageFilename,
+            thumbnailFilename: alphaInfo.thumbnailFilename,
+            contentHash: "alpha-test"
+        )
+        storage.deleteMedia(for: dummyClip)
+        XCTAssertNil(storage.cachedThumbnail(item: dummyClip))
+        storage.waitForPendingWrites()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.imageURL(for: alphaInfo.imageFilename).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.thumbnailURL(for: alphaInfo.thumbnailFilename).path))
+
+        // 6. Notch mode tooltip no longer hardcodes "(⌘M)" across any locale
+        for lang in [AppLanguage.en, .zhHans, .zhHant, .ja] {
+            XCTAssertFalse(L10n.string(.notchCycleModeTooltip, language: lang).contains("⌘M"))
+            XCTAssertFalse(L10n.string(.queueCollapseToPill, language: lang).isEmpty)
+            XCTAssertFalse(L10n.string(.menuFile, language: lang).isEmpty)
+            XCTAssertFalse(L10n.string(.shortcutMultiSelect, language: lang).isEmpty)
+        }
+
+        // 7. Deleting the last queued clip via deleteClip / clearHistory resets paused & progress via pasteQueueIDs.didSet
+        let q3 = store.addTextClip("Queue Delete Target")
+        store.toggleInPasteQueue(q3)
+        store.toggleQueuePause()
+        store.queueSessionCompleted = 3
+        store.deleteClip(q3)
+        XCTAssertTrue(store.pasteQueueIDs.isEmpty)
+        XCTAssertFalse(store.isQueuePaused)
+        XCTAssertEqual(store.queueSessionCompleted, 0)
+        XCTAssertNil(store.queueHeadPasteboardChangeCount)
+
+        // 8. Internal clip drag UTType uses the dedicated exported identifier rather than generic public.data
+        XCTAssertEqual(ClipCardView.internalClipDragUTType.identifier, ClipCardView.internalClipDragTypeID)
+        XCTAssertNotEqual(ClipCardView.internalClipDragUTType, .data)
+    }
 }

@@ -108,7 +108,7 @@ struct SettingsView: View {
             }
             .id(selectedSection)
             .transition(.opacity)
-            .animation(KlipraMotion.contentSwitch, value: selectedSection)
+            .animation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion), value: selectedSection)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onChange(of: selectedSection) { _, newSection in
                 activeRecorderID = nil

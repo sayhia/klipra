@@ -219,7 +219,7 @@ final class UpdateService: ObservableObject {
     // MARK: - Download, Extract & Atomic Self-Update
 
     func downloadAndInstallUpdate(beforeTerminate: @escaping () -> Void) {
-        guard let release = status.availableRelease else { return }
+        guard case .available(let release) = status else { return }
         // Without a published checksum we cannot verify the archive, so fall back to the manual download page.
         guard let downloadURL = release.downloadURL,
               let assetName = release.assetName,
@@ -360,6 +360,8 @@ final class UpdateService: ObservableObject {
             try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: downloadedZipURL, to: copiedZip)
         } catch {
+            try? FileManager.default.removeItem(at: downloadedZipURL)
+            try? FileManager.default.removeItem(at: stagingRoot)
             status = .failed(error.localizedDescription)
             return
         }

@@ -158,6 +158,7 @@ final class ToastHUDController: NSObject {
 private struct ToastHUDView: View {
     @ObservedObject var toastState: KlipraToastState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private func t(_ key: L10nKey) -> String {
@@ -248,7 +249,7 @@ private struct ToastHUDView: View {
                 .padding(.vertical, 7.5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color(red: 0.075, green: 0.078, blue: 0.092).opacity(highContrast ? 1.0 : 0.94))
+                        .fill(Color(red: 0.075, green: 0.078, blue: 0.092).opacity(highContrast || reduceTransparency ? 1.0 : 0.94))
                 )
                 .overlay(
                     Capsule(style: .continuous)

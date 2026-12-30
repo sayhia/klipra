@@ -163,30 +163,32 @@ struct ClipPreviewOverlay: View {
 
             // Bottom collections & metadata bar
             HStack(spacing: 8) {
-                Text(store.t(.collectionsLabel))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !store.collections.isEmpty {
+                    Text(store.t(.collectionsLabel))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(store.collections) { col in
-                            let selected = item.collectionIDs.contains(col.id)
-                            PreviewCollectionToggleChip(
-                                name: col.name,
-                                icon: col.icon,
-                                accent: col.accentColor,
-                                isSelected: selected
-                            ) {
-                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
-                                    store.toggleCollection(col.id, for: item.id)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(store.collections) { col in
+                                let selected = item.collectionIDs.contains(col.id)
+                                PreviewCollectionToggleChip(
+                                    name: col.name,
+                                    icon: col.icon,
+                                    accent: col.accentColor,
+                                    isSelected: selected
+                                ) {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                    withAnimation(KlipraMotion.snappy(reduceMotion: reduceMotion)) {
+                                        store.toggleCollection(col.id, for: item.id)
+                                    }
                                 }
                             }
                         }
+                        .padding(.trailing, 12)
                     }
-                    .padding(.trailing, 12)
+                    .klipraHorizontalEdgeFade(trailing: 14)
                 }
-                .klipraHorizontalEdgeFade(trailing: 14)
 
                 Spacer()
 
@@ -278,6 +280,9 @@ struct ClipPreviewOverlay: View {
             imageZoom = 1.0
             loadDominantPaletteIfNeeded()
         }
+        .onChange(of: isEditingText) { _, editing in
+            store.isPreviewInlineEditing = editing
+        }
         .onChange(of: item.id) { _, _ in
             editorFocusToken += 1
             copiedCodeToken += 1
@@ -285,6 +290,7 @@ struct ClipPreviewOverlay: View {
             editedTitle = item.title ?? ""
             editedText = item.textContent ?? ""
             isEditingText = false
+            store.isPreviewInlineEditing = false
             showSVGSource = false
             showQRCodePopover = false
             showDataURIPopover = false
@@ -307,9 +313,13 @@ struct ClipPreviewOverlay: View {
             if isEditingText {
                 editedText = item.textContent ?? ""
                 isEditingText = false
+                store.isPreviewInlineEditing = false
             }
             editedTitle = item.title ?? ""
             newTagText = ""
+            isTitleFocused = false
+            isTagFieldFocused = false
+            isTextEditorFocused = false
         }
         .onDisappear {
             editorFocusToken += 1
@@ -318,6 +328,7 @@ struct ClipPreviewOverlay: View {
             copiedCodeFeedback = false
             copiedHeroHexFeedback = false
             isHoveringTitle = false
+            store.isPreviewInlineEditing = false
             if editedTitle != (item.title ?? "") {
                 store.updateClipTitle(editedTitle, for: item.id)
             }
@@ -986,30 +997,22 @@ struct ClipPreviewOverlay: View {
                         Menu {
                             ForEach(TextTransformKind.allCases.filter { $0.group == .casing }) { kind in
                                 Button(store.t(kind.l10nKey)) {
-                                    if let out = TextTransformer.transform(code, kind: kind) {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
-                                    }
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.pasteTransformed(item, kind: kind)
                                 }
                             }
                             Divider()
                             ForEach(TextTransformKind.allCases.filter { $0.group == .lines }) { kind in
                                 Button(store.t(kind.l10nKey)) {
-                                    if let out = TextTransformer.transform(code, kind: kind) {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
-                                    }
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.pasteTransformed(item, kind: kind)
                                 }
                             }
                             Divider()
                             ForEach(TextTransformKind.allCases.filter { $0.group == .developer }) { kind in
                                 Button(store.t(kind.l10nKey)) {
-                                    if let out = TextTransformer.transform(code, kind: kind) {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
-                                    } else {
-                                        store.showToast(store.t(.toastTransformFailed))
-                                    }
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.pasteTransformed(item, kind: kind)
                                 }
                             }
                         } label: {
@@ -1266,30 +1269,22 @@ struct ClipPreviewOverlay: View {
                         Menu {
                             ForEach(TextTransformKind.allCases.filter { $0.group == .casing }) { kind in
                                 Button(store.t(kind.l10nKey)) {
-                                    if let out = TextTransformer.transform(rawText, kind: kind) {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
-                                    }
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.pasteTransformed(item, kind: kind)
                                 }
                             }
                             Divider()
                             ForEach(TextTransformKind.allCases.filter { $0.group == .lines }) { kind in
                                 Button(store.t(kind.l10nKey)) {
-                                    if let out = TextTransformer.transform(rawText, kind: kind) {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
-                                    }
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.pasteTransformed(item, kind: kind)
                                 }
                             }
                             Divider()
                             ForEach(TextTransformKind.allCases.filter { $0.group == .developer }) { kind in
                                 Button(store.t(kind.l10nKey)) {
-                                    if let out = TextTransformer.transform(rawText, kind: kind) {
-                                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                                        store.copyRawValue(out, label: store.t(kind.l10nKey))
-                                    } else {
-                                        store.showToast(store.t(.toastTransformFailed))
-                                    }
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                                    store.pasteTransformed(item, kind: kind)
                                 }
                             }
                         } label: {

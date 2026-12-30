@@ -68,7 +68,7 @@ extension NotchShelfView {
                         systemName: shelfMode.systemImage,
                         tint: ambientAccent,
                         isHighlighted: true,
-                        tooltip: store.t(.notchCycleModeTooltip)
+                        tooltip: "\(store.t(.notchCycleModeTooltip)) (\(store.settings.shortcuts.cycleNotchMode.compactKeys))"
                     ) {
                         cycleShelfModeLive()
                     }
@@ -270,13 +270,20 @@ extension NotchShelfView {
                                     .frame(height: 8)
                             }
                         )
+                        .onAppear {
+                            if let currentID = notchModel.selectedItemID {
+                                let anchor: UnitPoint? = (items.first?.id == currentID) ? .center : nil
+                                proxy.scrollTo(currentID, anchor: anchor)
+                            }
+                        }
                         .onChange(of: notchModel.selectionScrollTick) { _, _ in
                             if let newID = notchModel.selectedItemID {
+                                let anchor: UnitPoint? = (shelfItems.first?.id == newID) ? .center : nil
                                 if reduceMotion {
-                                    proxy.scrollTo(newID)
+                                    proxy.scrollTo(newID, anchor: anchor)
                                 } else {
                                     withAnimation(KlipraMotion.selectionSnap) {
-                                        proxy.scrollTo(newID)
+                                        proxy.scrollTo(newID, anchor: anchor)
                                     }
                                 }
                             }
@@ -338,25 +345,36 @@ extension NotchShelfView {
     }
 
     func notchItemDragProvider(for item: ClipItem) -> NSItemProvider {
+        store.draggingClipID = item.id
+        let provider: NSItemProvider
         if (item.type == .image || item.type == .screenshot),
            let filename = item.imageFilename {
             let url = store.storage.imageURL(for: filename)
             if FileManager.default.fileExists(atPath: url.path) {
-                return NSItemProvider(contentsOf: url) ?? NSItemProvider(object: item.displayTitle as NSString)
+                provider = NSItemProvider(contentsOf: url) ?? NSItemProvider(object: item.displayTitle as NSString)
+            } else {
+                provider = NSItemProvider(object: (item.textContent ?? item.displayTitle) as NSString)
             }
-        }
-        if item.type == .file, let path = item.filePaths?.first {
+        } else if item.type == .file, let path = item.filePaths?.first {
             let url = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: url.path) {
-                return NSItemProvider(contentsOf: url) ?? NSItemProvider(object: path as NSString)
+                provider = NSItemProvider(contentsOf: url) ?? NSItemProvider(object: path as NSString)
+            } else {
+                provider = NSItemProvider(object: path as NSString)
             }
+        } else if item.type == .link,
+                  let raw = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let url = URL(string: raw) {
+            provider = NSItemProvider(object: url as NSURL)
+        } else {
+            provider = NSItemProvider(object: (item.textContent ?? item.displayTitle) as NSString)
         }
-        if item.type == .link,
-           let raw = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
-           let url = URL(string: raw) {
-            return NSItemProvider(object: url as NSURL)
+        let clipIDData = Data(item.id.uuidString.utf8)
+        provider.registerDataRepresentation(forTypeIdentifier: ClipCardView.internalClipDragTypeID, visibility: .ownProcess) { completion in
+            completion(clipIDData, nil)
+            return nil
         }
-        return NSItemProvider(object: (item.textContent ?? item.displayTitle) as NSString)
+        return provider
     }
 
     // MARK: - Split Inspector Right-Column Live Preview Pane

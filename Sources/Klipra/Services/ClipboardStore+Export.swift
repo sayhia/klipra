@@ -146,17 +146,21 @@ extension ClipboardStore {
             switch item.type {
             case .code:
                 let code = item.textContent ?? ""
-                let lang = SyntaxHighlighter.detectLanguage(code).lowercased()
-                lines.append("```\(lang)")
+                let lang = Self.markdownFenceLanguage(for: SyntaxHighlighter.detectLanguage(code))
+                let fence = Self.markdownFence(for: code)
+                lines.append("\(fence)\(lang)")
                 lines.append(code)
-                lines.append("```")
+                lines.append(fence)
             case .svg:
-                lines.append("```xml")
-                lines.append(item.textContent ?? "")
-                lines.append("```")
+                let svg = item.textContent ?? ""
+                let fence = Self.markdownFence(for: svg)
+                lines.append("\(fence)xml")
+                lines.append(svg)
+                lines.append(fence)
             case .link:
                 let url = (item.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                lines.append("[\(url)](\(url))")
+                let needsAngleBrackets = url.contains("(") || url.contains(")") || url.contains(" ")
+                lines.append(needsAngleBrackets ? "[\(url)](<\(url)>)" : "[\(url)](\(url))")
             case .color:
                 let hex = item.colorHex ?? item.textContent ?? ""
                 lines.append("`\(hex)`")
@@ -169,12 +173,13 @@ extension ClipboardStore {
                     lines.append("*Image (\(res))*")
                 }
                 if let ocr = item.ocrText, !ocr.isEmpty {
+                    let fence = Self.markdownFence(for: ocr)
                     lines.append("")
                     lines.append("**OCR Text:**")
                     lines.append("")
-                    lines.append("```text")
+                    lines.append("\(fence)text")
                     lines.append(ocr)
-                    lines.append("```")
+                    lines.append(fence)
                 }
             case .text:
                 lines.append(item.textContent ?? "")
@@ -184,13 +189,36 @@ extension ClipboardStore {
         return lines.joined(separator: "\n")
     }
 
+    private static func markdownFence(for content: String) -> String {
+        var longest = 0
+        var current = 0
+        for ch in content {
+            if ch == "`" {
+                current += 1
+                if current > longest { longest = current }
+            } else {
+                current = 0
+            }
+        }
+        return String(repeating: "`", count: max(3, longest + 1))
+    }
+
+    private static func markdownFenceLanguage(for detected: String) -> String {
+        let lower = detected.lowercased()
+        if lower == "html / xml" { return "html" }
+        return lower.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+#-")).inverted)
+            .first(where: { !$0.isEmpty }) ?? ""
+    }
+
     func exportFilteredClipsAsMarkdown() {
         let targets = filteredClips.isEmpty ? clips : filteredClips
         guard !targets.isEmpty else { return }
         let markdown = buildMarkdownExport(for: targets)
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Klipra-Clips.md"
-        panel.allowedContentTypes = [.plainText]
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText, .plainText]
+        panel.allowsOtherFileTypes = true
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
             do {
@@ -222,10 +250,11 @@ extension ClipboardStore {
 
     private static let codeFileExtensionMap: [String: String] = [
         "json": "json", "swift": "swift", "python": "py", "typescript": "ts",
-        "javascript": "js", "html": "html", "css": "css", "sql": "sql",
-        "bash": "sh", "shell": "sh", "yaml": "yaml", "rust": "rs",
-        "go": "go", "markdown": "md", "xml": "xml", "kotlin": "kt",
-        "java": "java", "c++": "cpp", "c": "c", "ruby": "rb"
+        "javascript": "js", "html": "html", "html / xml": "html", "css": "css",
+        "sql": "sql", "bash": "sh", "shell": "sh", "yaml": "yaml", "toml": "toml",
+        "graphql": "graphql", "rust": "rs", "go": "go", "markdown": "md",
+        "xml": "xml", "kotlin": "kt", "java": "java", "c++": "cpp", "c": "c",
+        "ruby": "rb", "php": "php", "dockerfile": "Dockerfile"
     ]
 
     func exportSingleClipToFile(_ item: ClipItem) {
@@ -233,33 +262,53 @@ extension ClipboardStore {
             saveImageToDisk(item)
             return
         }
-        guard let text = item.textContent, !text.isEmpty else { return }
+        let exportText: String?
+        if let text = item.textContent, !text.isEmpty {
+            exportText = text
+        } else if item.type == .color, let hex = item.colorHex, !hex.isEmpty {
+            exportText = hex
+        } else if item.type == .file, let paths = item.filePaths, !paths.isEmpty {
+            exportText = paths.joined(separator: "\n")
+        } else {
+            exportText = nil
+        }
+        guard let text = exportText else { return }
+
         let ext: String
-        let contentType: UTType
         switch item.type {
         case .svg:
             ext = "svg"
-            contentType = .svg
         case .code:
             let lang = SyntaxHighlighter.detectLanguage(text).lowercased()
             ext = Self.codeFileExtensionMap[lang] ?? "txt"
-            contentType = ext == "json" ? .json : .plainText
         default:
             ext = "txt"
-            contentType = .plainText
         }
 
+        let contentType: UTType = {
+            if ext == "svg" { return .svg }
+            if ext == "json" { return .json }
+            return UTType(filenameExtension: ext) ?? .plainText
+        }()
+
         let safeBase = Self.sanitizedExportFilename(item.displayTitle, strippingExtension: ext, maxLength: 40)
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(safeBase).\(ext)"
-        panel.allowedContentTypes = [contentType]
+        if ext == "Dockerfile" {
+            panel.nameFieldStringValue = "Dockerfile"
+            panel.allowedContentTypes = []
+        } else {
+            panel.nameFieldStringValue = "\(safeBase).\(ext)"
+            panel.allowedContentTypes = contentType == .plainText ? [.plainText] : [contentType, .plainText]
+        }
+        panel.allowsOtherFileTypes = true
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let dest = panel.url {
             do {
                 try text.write(to: dest, atomically: true, encoding: .utf8)
                 showToast(t(.toastClipExported))
             } catch {
-                // Ignore save errors cleanly
+                showToast(t(.toastBackupFailed))
             }
         }
     }

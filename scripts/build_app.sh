@@ -190,6 +190,19 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.local.klipra.clip-id</string>
+            <key>UTTypeDescription</key>
+            <string>Klipra Internal Clip Reference</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 EOF

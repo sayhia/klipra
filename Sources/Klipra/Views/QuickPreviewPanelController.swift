@@ -54,7 +54,7 @@ final class QuickPreviewPanelController: NSObject {
             .sink { [weak self] clipID in
                 if clipID != nil {
                     self?.show()
-                } else {
+                } else if self?.store.previewClipID == nil {
                     self?.hide()
                 }
             }
@@ -90,7 +90,6 @@ final class QuickPreviewPanelController: NSObject {
             panel.setFrame(startFrame, display: true)
             panel.alphaValue = 0.01
             panel.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = reduceMotion ? 0.10 : 0.20
@@ -137,6 +136,7 @@ final class QuickPreviewPanelController: NSObject {
             panel.orderOut(nil)
             return
         }
+        restoreFocusAfterDismiss()
         isDismissing = true
         let reduceMotion = KlipraMotion.systemReduceMotion
         var endFrame = panel.frame
@@ -155,22 +155,25 @@ final class QuickPreviewPanelController: NSObject {
                 guard let self, self.visibilityToken == expectedToken, self.store.previewClipID == nil else { return }
                 self.isDismissing = false
                 self.panel?.orderOut(nil)
-                if let timelinePanel = NSApp.windows.first(where: { $0 is QuickPastePanel && $0.isVisible }) {
-                    timelinePanel.makeKeyAndOrderFront(nil)
-                } else {
-                    let otherKeyWindowVisible = NSApp.windows.contains {
-                        $0 !== self.panel && $0.isVisible && $0.canBecomeKey
-                    }
-                    if !otherKeyWindowVisible,
-                       NSApp.isActive,
-                       let prev = self.store.previouslyActiveApp,
-                       !prev.isTerminated,
-                       prev.bundleIdentifier != Bundle.main.bundleIdentifier {
-                        prev.activate(options: [])
-                    }
-                }
             }
         })
+    }
+
+    private func restoreFocusAfterDismiss() {
+        if let timelinePanel = NSApp.windows.first(where: { $0 is QuickPastePanel && $0.isVisible }) {
+            timelinePanel.makeKeyAndOrderFront(nil)
+            return
+        }
+        let otherKeyWindowVisible = NSApp.windows.contains {
+            $0 !== panel && $0.isVisible && $0.canBecomeKey
+        }
+        if !otherKeyWindowVisible,
+           NSApp.isActive,
+           let prev = store.previouslyActiveApp,
+           !prev.isTerminated,
+           prev.bundleIdentifier != Bundle.main.bundleIdentifier {
+            prev.activate(options: [])
+        }
     }
 
     private func ensurePanel() -> QuickPreviewPanel {
@@ -182,7 +185,7 @@ final class QuickPreviewPanelController: NSObject {
         let initialRect = NSRect(x: 0, y: 0, width: 720, height: 480)
         let newPanel = QuickPreviewPanel(
             contentRect: initialRect,
-            styleMask: [.borderless, .fullSizeContentView],
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -260,7 +263,7 @@ final class QuickPreviewPanelController: NSObject {
             return event
         }
         let isEditingText = (panel?.firstResponder is NSTextView)
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let shortcuts = store.settings.shortcuts
 
         if shortcuts.quickPreview.matches(event), (!isEditingText || shortcuts.quickPreview.carbonModifiers != 0) {
@@ -311,8 +314,8 @@ final class QuickPreviewPanelController: NSObject {
         }
 
         switch event.keyCode {
-        case 53: // Escape -> Exit inline editing first, otherwise close preview
-            if isEditingText {
+        case 53: // Escape -> Exit inline editing first (even if text editor lost focus), otherwise close preview
+            if isEditingText || store.isPreviewInlineEditing {
                 NotificationCenter.default.post(name: Self.cancelEditingNotification, object: nil)
                 panel?.makeFirstResponder(nil)
             } else {

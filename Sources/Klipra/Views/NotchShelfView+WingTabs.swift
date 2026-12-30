@@ -155,6 +155,11 @@ extension NotchShelfView {
                     }
                     .frame(height: 50)
                     .klipraHorizontalEdgeFade(leading: 12, trailing: 16)
+                    .onAppear {
+                        if let currentID = notchModel.selectedItemID {
+                            proxy.scrollTo(currentID, anchor: .center)
+                        }
+                    }
                     .onChange(of: notchModel.selectionScrollTick) { _, _ in
                         if let newID = notchModel.selectedItemID {
                             if reduceMotion {
@@ -217,7 +222,7 @@ extension NotchShelfView {
                     systemName: shelfMode.systemImage,
                     tint: Color.accentColor,
                     isHighlighted: true,
-                    tooltip: store.t(.notchCycleModeTooltip)
+                    tooltip: "\(store.t(.notchCycleModeTooltip)) (\(store.settings.shortcuts.cycleNotchMode.compactKeys))"
                 ) {
                     cycleShelfModeLive()
                 }

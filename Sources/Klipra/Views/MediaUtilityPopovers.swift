@@ -81,7 +81,6 @@ struct QRCodePopoverView: View {
                         .padding(18)
                         .id(correctionLevel)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
-                        .animation(reduceMotion ? nil : KlipraMotion.contentSwitch, value: correctionLevel)
                 } else {
                     VStack(spacing: 8) {
                         Image(systemName: "qrcode")
@@ -103,6 +102,7 @@ struct QRCodePopoverView: View {
                     .padding(8)
             }
             .frame(width: 224, height: 224)
+            .animation(KlipraMotion.contentSwitch(reduceMotion: reduceMotion), value: correctionLevel)
             .onAppear {
                 refreshQRCode()
             }
@@ -160,6 +160,7 @@ struct QRCodePopoverView: View {
 
             // Action Buttons: Copy QR Image + Save PNG
             HStack(spacing: 8) {
+                let qrReady = cachedQRImage != nil
                 Button {
                     store.copyQRCodeImage(from: content, correctionLevel: correctionLevel)
                     triggerImageFeedback()
@@ -176,15 +177,15 @@ struct QRCodePopoverView: View {
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(copiedImageFeedback ? Color(nsColor: .systemGreen) : Color.accentColor)
-                            .brightness(isHoveringCopy ? 0.04 : 0)
+                            .brightness(qrReady && isHoveringCopy ? 0.04 : 0)
                     )
                     .foregroundStyle(.white)
-                    .animation(KlipraMotion.hover, value: isHoveringCopy)
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringCopy)
                 }
                 .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
-                .onHover { isHoveringCopy = $0 }
-                .disabled(cachedQRImage == nil)
-                .opacity(cachedQRImage == nil ? 0.45 : 1.0)
+                .onHover { isHoveringCopy = qrReady && $0 }
+                .disabled(!qrReady)
+                .opacity(qrReady ? 1.0 : 0.45)
 
                 Button {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -200,14 +201,20 @@ struct QRCodePopoverView: View {
                     .padding(.vertical, 7)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(isHoveringSave ? 0.12 : 0.07))
+                            .fill(Color.primary.opacity(qrReady && isHoveringSave ? 0.12 : 0.07))
                     )
-                    .animation(KlipraMotion.hover, value: isHoveringSave)
+                    .animation(KlipraMotion.hover(reduceMotion: reduceMotion), value: isHoveringSave)
                 }
                 .buttonStyle(KlipraTactilePressStyle(pressedScale: 0.96))
-                .onHover { isHoveringSave = $0 }
-                .disabled(cachedQRImage == nil)
-                .opacity(cachedQRImage == nil ? 0.45 : 1.0)
+                .onHover { isHoveringSave = qrReady && $0 }
+                .disabled(!qrReady)
+                .opacity(qrReady ? 1.0 : 0.45)
+            }
+            .onChange(of: cachedQRImage == nil) { _, unavailable in
+                if unavailable {
+                    isHoveringCopy = false
+                    isHoveringSave = false
+                }
             }
         }
         .padding(16)
@@ -294,6 +301,7 @@ struct DataURIPopoverView: View {
     @State private var copiedFeedback = false
     @State private var copyFeedbackToken = 0
     @State private var cachedPayload: DataURIPayload? = nil
+    @State private var didFinishLoading = false
     @State private var isHoveringCopy = false
     @State private var hoveredFormat: DataURIFormat? = nil
 
@@ -377,38 +385,60 @@ struct DataURIPopoverView: View {
             .padding(3)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            // Monospaced Preview Box
-            if let payload {
-                let outputCount = payload.formattedCharacterCount(for: selectedFormat, title: item.displayTitle)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(payload.previewSnippet(for: selectedFormat, title: item.displayTitle, maxLength: 195))
-                        .id(selectedFormat)
-                        .transition(.opacity)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.primary.opacity(0.88))
-                        .lineSpacing(3)
-                        .lineLimit(5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            // Monospaced Preview Box (fixed minHeight prevents layout jump while async encoding runs)
+            Group {
+                if let payload {
+                    let outputCount = payload.formattedCharacterCount(for: selectedFormat, title: item.displayTitle)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(payload.previewSnippet(for: selectedFormat, title: item.displayTitle, maxLength: 195))
+                            .id(selectedFormat)
+                            .transition(.opacity)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .lineSpacing(3)
+                            .lineLimit(5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack {
-                        Text(store.t(selectedFormat.l10nKey))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(store.tf(.charsCountFormat, outputCount))
-                            .font(.system(size: 10, design: .monospaced))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
+                        HStack {
+                            Text(store.t(selectedFormat.l10nKey))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(store.tf(.charsCountFormat, outputCount))
+                                .font(.system(size: 10, design: .monospaced))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if !didFinishLoading {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(store.t(.dataURITitle))
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 84)
+                } else {
+                    VStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 18, weight: .light))
+                            .foregroundStyle(.secondary)
+                        Text(store.t(.toastTransformFailed))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 84)
                 }
-                .padding(10)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                )
             }
+            .padding(10)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
 
             // Primary Copy Button with Animated Confirmation
             Button {
@@ -452,9 +482,11 @@ struct DataURIPopoverView: View {
         .animation(KlipraMotion.snappy(reduceMotion: reduceMotion), value: copiedFeedback)
         .task(id: item.id) {
             cachedPayload = nil
+            didFinishLoading = false
             let loaded = await store.dataURIPayloadAsync(for: item)
             guard !Task.isCancelled else { return }
             cachedPayload = loaded
+            didFinishLoading = true
         }
         .onChange(of: item.id) { _, _ in
             copyFeedbackToken += 1
